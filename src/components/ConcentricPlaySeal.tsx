@@ -225,7 +225,7 @@ export function ConcentricPlaySeal({
           </g>
         )}
 
-        {/* Inner Hand-Inked Woodblock Audio Seal (r=31) */}
+        {/* Inner Hand-Inked Woodblock Audio Seal (r=31, closed circle for zero progress ambiguity) */}
         <g
           style={{
             color: sealColor,
@@ -233,22 +233,24 @@ export function ConcentricPlaySeal({
           }}
         >
           {/* Soft capillary halo */}
-          <path
-            d="M 56 25 A 31 31 0 1 1 35.2 33.0"
+          <circle
+            cx={CX}
+            cy={CY}
+            r="31"
             stroke="currentColor"
             strokeWidth="4.4"
-            strokeLinecap="round"
             style={{
               opacity: isPlaying ? 0.14 : 0.08,
               transition: 'opacity 320ms ease',
             }}
           />
-          {/* Crisp woodblock ink ring */}
-          <path
-            d="M 56 25 A 31 31 0 1 1 35.2 33.0"
+          {/* Crisp closed woodblock ink ring */}
+          <circle
+            cx={CX}
+            cy={CY}
+            r="31"
             stroke="currentColor"
             strokeWidth="1.5"
-            strokeLinecap="round"
             style={{
               opacity: isPlaying ? 0.92 : 0.65,
               transition: 'opacity 320ms ease',
