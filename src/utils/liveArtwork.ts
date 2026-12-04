@@ -1,17 +1,125 @@
-import type { CelestialState } from '../lighting/celestial';
-import { MODE_META, type MentalMode } from '../types/audio';
+import type { CelestialBeam, CelestialState } from '../lighting/celestial';
+import type { MentalMode } from '../types/audio';
 
 export interface MediaArtworkOptions {
   mode: MentalMode;
   isPlaying: boolean;
   celestial: CelestialState;
-  waveSignature?: number[];
 }
 
 export interface DynamicFaviconOptions {
   isPlaying: boolean;
   celestial: CelestialState;
 }
+
+interface CubicSegment {
+  cp1x: number;
+  cp1y: number;
+  cp2x: number;
+  cp2y: number;
+  x: number;
+  y: number;
+}
+
+interface ModeWaveSpec {
+  startX: number;
+  startY: number;
+  segments: CubicSegment[];
+}
+
+/**
+ * Exact sculptural mode wave curves from SanctuaryView's MODE_MICRO_WAVES
+ * (defined in 64x28 space with x in [7..57], center y = 14) so Lock Screen &
+ * Dynamic Island artwork match the Sanctuary micro-waves 1:1.
+ */
+const ARTWORK_MODE_WAVES: Record<
+  MentalMode,
+  { primary: ModeWaveSpec; secondary: ModeWaveSpec }
+> = {
+  // Drift: wide, unhurried horizon swell
+  relax: {
+    primary: {
+      startX: 7,
+      startY: 15.8,
+      segments: [
+        { cp1x: 18, cp1y: 15.8, cp2x: 23, cp2y: 8.8, x: 32, y: 8.8 },
+        { cp1x: 41, cp1y: 8.8, cp2x: 46, cp2y: 15.8, x: 57, y: 15.8 },
+      ],
+    },
+    secondary: {
+      startX: 10.5,
+      startY: 15.6,
+      segments: [
+        { cp1x: 21, cp1y: 18.8, cp2x: 43, cp2y: 18.8, x: 53.5, y: 15.6 },
+      ],
+    },
+  },
+  // Steady: poised symmetric 1.5-cycle sine
+  focus: {
+    primary: {
+      startX: 7,
+      startY: 14,
+      segments: [
+        { cp1x: 12, cp1y: 7.2, cp2x: 18.2, cp2y: 7.2, x: 23.6, y: 14 },
+        { cp1x: 29, cp1y: 20.8, cp2x: 35.2, cp2y: 20.8, x: 40.4, y: 14 },
+        { cp1x: 45.4, cp1y: 7.8, cp2x: 51.4, cp2y: 8.2, x: 57, y: 14 },
+      ],
+    },
+    secondary: {
+      startX: 10,
+      startY: 14,
+      segments: [
+        { cp1x: 19, cp1y: 10.2, cp2x: 27, cp2y: 17.8, x: 36, y: 14 },
+        { cp1x: 44, cp1y: 10.8, cp2x: 50, cp2y: 16.6, x: 54, y: 14 },
+      ],
+    },
+  },
+  // Pulse: kinetic double-crest peaks with brisk central valley
+  'adhd-beta': {
+    primary: {
+      startX: 7,
+      startY: 14.2,
+      segments: [
+        { cp1x: 11.2, cp1y: 14.2, cp2x: 14.4, cp2y: 6.6, x: 19.2, y: 6.6 },
+        { cp1x: 23.8, cp1y: 6.6, cp2x: 26.8, cp2y: 21.2, x: 32, y: 21.2 },
+        { cp1x: 37.2, cp1y: 21.2, cp2x: 40.2, cp2y: 6.6, x: 44.8, y: 6.6 },
+        { cp1x: 49.6, cp1y: 6.6, cp2x: 52.8, cp2y: 14.2, x: 57, y: 14.2 },
+      ],
+    },
+    secondary: {
+      startX: 10,
+      startY: 14,
+      segments: [
+        { cp1x: 16, cp1y: 9.8, cp2x: 22, cp2y: 18.2, x: 32, y: 14 },
+        { cp1x: 42, cp1y: 9.8, cp2x: 48, cp2y: 18.2, x: 54, y: 14 },
+      ],
+    },
+  },
+  // Lucid: fine, crisp high-frequency tapered harmonic ripple
+  'adhd-gamma': {
+    primary: {
+      startX: 7,
+      startY: 14,
+      segments: [
+        { cp1x: 8.8, cp1y: 11.2, cp2x: 12.2, cp2y: 11.2, x: 14.1, y: 14 },
+        { cp1x: 16.0, cp1y: 19.4, cp2x: 19.4, cp2y: 19.4, x: 21.3, y: 14 },
+        { cp1x: 23.2, cp1y: 7.2, cp2x: 26.6, cp2y: 7.2, x: 28.4, y: 14 },
+        { cp1x: 30.3, cp1y: 21.0, cp2x: 33.7, cp2y: 21.0, x: 35.6, y: 14 },
+        { cp1x: 37.5, cp1y: 7.4, cp2x: 40.9, cp2y: 7.4, x: 42.7, y: 14 },
+        { cp1x: 44.6, cp1y: 19.0, cp2x: 48.0, cp2y: 19.0, x: 49.9, y: 14 },
+        { cp1x: 51.8, cp1y: 11.4, cp2x: 55.1, cp2y: 11.4, x: 57, y: 14 },
+      ],
+    },
+    secondary: {
+      startX: 10,
+      startY: 14,
+      segments: [
+        { cp1x: 17, cp1y: 10.2, cp2x: 25, cp2y: 17.8, x: 32, y: 14 },
+        { cp1x: 39, cp1y: 10.2, cp2x: 47, cp2y: 17.8, x: 54, y: 14 },
+      ],
+    },
+  },
+};
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -64,15 +172,71 @@ function drawDampedSineMark(
   ctx.restore();
 }
 
+function paintCelestialBeamWash(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  beam: CelestialBeam,
+): void {
+  if (beam.weight <= 0.002) return;
+
+  // Radial window-light glow from live celestial source position
+  const gx = beam.lightX * size;
+  const gy = beam.lightY * size;
+  const rad = ctx.createRadialGradient(gx, gy, size * 0.04, gx, gy, size * 1.18);
+  rad.addColorStop(0, beam.glowRgba);
+  rad.addColorStop(0.46, beam.glowSecondaryRgba);
+  rad.addColorStop(0.84, 'rgba(38, 36, 32, 0)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Directional lit-corner -> opposite-corner penumbra gradient
+  const radAngle = ((beam.lightAngleDeg - 90) * Math.PI) / 180;
+  const half = size * 0.5;
+  const dx = Math.cos(radAngle) * half;
+  const dy = Math.sin(radAngle) * half;
+  const lin = ctx.createLinearGradient(
+    half - dx,
+    half - dy,
+    half + dx,
+    half + dy,
+  );
+  lin.addColorStop(0, beam.diagonalLitRgba);
+  lin.addColorStop(0.5, 'rgba(38, 36, 32, 0)');
+  lin.addColorStop(1, beam.penumbraRgba);
+  ctx.fillStyle = lin;
+  ctx.fillRect(0, 0, size, size);
+}
+
+function traceModeWavePath(
+  ctx: CanvasRenderingContext2D,
+  spec: ModeWaveSpec,
+): void {
+  const mapX = (sx: number) => 42 + ((sx - 7) / 50) * 428;
+  const mapY = (sy: number) => 316 + (sy - 14) * 11.5;
+
+  ctx.beginPath();
+  ctx.moveTo(mapX(spec.startX), mapY(spec.startY));
+  for (const seg of spec.segments) {
+    ctx.bezierCurveTo(
+      mapX(seg.cp1x),
+      mapY(seg.cp1y),
+      mapX(seg.cp2x),
+      mapY(seg.cp2y),
+      mapX(seg.x),
+      mapY(seg.y),
+    );
+  }
+}
+
 /**
- * Generates a crisp 512x512 cotton-paper album cover PNG data URL for
- * navigator.mediaSession.metadata.artwork matching the live circadian paper & mode.
+ * Generates an iconic, slimmed-down 512x512 full-bleed cotton-paper album cover
+ * for iOS Lock Screen & Dynamic Island: tactile circadian cotton rag texture +
+ * "Sone" EB Garamond wordmark + large sculptural wave of the active mode.
  */
 export function generateMediaArtworkDataUrl({
   mode,
   isPlaying,
   celestial,
-  waveSignature,
 }: MediaArtworkOptions): string {
   if (typeof document === 'undefined') return '';
 
@@ -83,137 +247,140 @@ export function generateMediaArtworkDataUrl({
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // 1. Live cotton paper base
+  // 1. Full-bleed live circadian cotton paper base (no outer border frame)
   ctx.fillStyle = celestial.paperBase;
   ctx.fillRect(0, 0, size, size);
 
-  // 2. Subtle deterministic paper grain + cotton wisps (zero pure black/white)
-  const rand = mulberry32(421988);
-  const { r: fr, g: fg, b: fb } = celestial.fiberShadowRgb;
-  ctx.fillStyle = `rgba(${fr}, ${fg}, ${fb}, 0.045)`;
-  for (let i = 0; i < 650; i++) {
+  // 2. Directional circadian window light & opposite-corner penumbra wash
+  paintCelestialBeamWash(ctx, size, celestial.moonBeam);
+  paintCelestialBeamWash(ctx, size, celestial.sunBeam);
+
+  // 3. Clearly visible cotton rag tooth (multi-tone warm/cool grain + 260 curled cotton fibers)
+  const rand = mulberry32(20260412);
+  const { r: sr, g: sg, b: sb } = celestial.fiberShadowRgb;
+  const { r: br, g: bg, b: bb } = celestial.convexBodyRgb;
+
+  // Fine paper tooth speckles (scaled for Lock Screen & Dynamic Island legibility)
+  for (let i = 0; i < 2400; i++) {
     const gx = rand() * size;
     const gy = rand() * size;
-    const gw = 1 + rand() * 2;
-    ctx.fillRect(gx, gy, gw, 1);
+    const gw = 1 + rand() * 2.2;
+    const gh = 1 + rand() * 1.8;
+    const isShadow = rand() > 0.44;
+    if (isShadow) {
+      const a = (0.04 + rand() * 0.055).toFixed(3);
+      ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${a})`;
+    } else {
+      const a = (0.14 + rand() * 0.14).toFixed(3);
+      ctx.fillStyle = `rgba(${br}, ${bg}, ${bb}, ${a})`;
+    }
+    ctx.fillRect(gx, gy, gw, gh);
   }
-  ctx.strokeStyle = `rgba(${fr}, ${fg}, ${fb}, 0.075)`;
-  ctx.lineWidth = 0.8;
-  for (let i = 0; i < 90; i++) {
+
+  // ~260 deterministic curled cotton fibers casting real directional micro-shadows
+  const castDx = celestial.shadowDx * 1.75;
+  const castDy = celestial.shadowDy * 1.75;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 260; i++) {
     const x0 = rand() * size;
     const y0 = rand() * size;
-    const len = 8 + rand() * 16;
-    const ang = rand() * Math.PI * 2;
+    const len = 11 + rand() * 24;
+    const angle = rand() * Math.PI * 2;
+    const curve = (rand() - 0.5) * len * 0.85;
+    const x1 = x0 + Math.cos(angle) * len;
+    const y1 = y0 + Math.sin(angle) * len;
+    const cx = (x0 + x1) * 0.5 - Math.sin(angle) * curve;
+    const cy = (y0 + y1) * 0.5 + Math.cos(angle) * curve;
+    const w = 0.85 + rand() * 0.85;
+
+    // Directional fiber micro-shadow (alpha ~0.10-0.16)
+    const shadowAlpha = (0.1 + rand() * 0.06).toFixed(3);
+    ctx.strokeStyle = `rgba(${sr}, ${sg}, ${sb}, ${shadowAlpha})`;
+    ctx.lineWidth = w * 1.05;
+    ctx.beginPath();
+    ctx.moveTo(x0 + castDx, y0 + castDy);
+    ctx.quadraticCurveTo(cx + castDx, cy + castDy, x1 + castDx, y1 + castDy);
+    ctx.stroke();
+
+    // Paper-matched convex cotton fiber body (zero bright white lint)
+    const bodyAlpha = (0.28 + rand() * 0.22).toFixed(3);
+    ctx.strokeStyle = `rgba(${br}, ${bg}, ${bb}, ${bodyAlpha})`;
+    ctx.lineWidth = w * 0.9;
     ctx.beginPath();
     ctx.moveTo(x0, y0);
-    ctx.quadraticCurveTo(
-      x0 + Math.cos(ang) * len * 0.5 + (rand() - 0.5) * 6,
-      y0 + Math.sin(ang) * len * 0.5 + (rand() - 0.5) * 6,
-      x0 + Math.cos(ang) * len,
-      y0 + Math.sin(ang) * len,
-    );
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
     ctx.stroke();
   }
 
-  // 3. Quiet editorial hairline frame
-  ctx.strokeStyle = celestial.rule;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(28.5, 28.5, size - 57, size - 57);
-
-  // 4. Sone damped-sine mark + editorial wordmark at top
-  drawDampedSineMark(
-    ctx,
-    size * 0.5 - 39,
-    76,
-    2.8,
-    celestial.ink,
-    isPlaying ? celestial.accent : celestial.ink,
-    isPlaying ? 0.96 : 0.66,
-    1.25,
-  );
-
+  // 4. Clean "Sone" EB Garamond wordmark centered above center (no icon above)
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
   ctx.fillStyle = celestial.ink;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '400 32px "EB Garamond", Georgia, serif';
-  ctx.fillText('Sone', size * 0.5, 160);
+  ctx.font = '400 84px "EB Garamond", Georgia, serif';
+  ctx.fillText('Sone', size * 0.5, 134);
+  ctx.restore();
 
-  // 5. Center 1px acoustic forest sine wave
-  const waveLeft = 64;
-  const waveRight = size - 64;
-  const waveWidth = waveRight - waveLeft;
-  const waveMidY = 272;
-  const amp = isPlaying ? 34 : 18;
+  // 5. Large, bold, centered sculptural wave of the active mode (x: 42..470, y ~ 316)
+  const waveSpec = ARTWORK_MODE_WAVES[mode];
+  const waveColor = isPlaying ? celestial.accent : celestial.ink;
 
-  const points: { x: number; y: number }[] = [];
-  const sampleCount = 72;
-  const sig = waveSignature && waveSignature.length >= 6 ? waveSignature : null;
-  const cycles =
-    mode === 'adhd-gamma'
-      ? 3.5
-      : mode === 'adhd-beta'
-        ? 2.75
-        : mode === 'relax'
-          ? 1.5
-          : 2.15;
-
-  for (let i = 0; i <= sampleCount; i++) {
-    const u = i / sampleCount;
-    const x = waveLeft + u * waveWidth;
-    const env = Math.pow(Math.sin(u * Math.PI), 0.72);
-    let normVal: number;
-    if (sig) {
-      const fIdx = u * (sig.length - 1);
-      const lo = Math.floor(fIdx);
-      const hi = Math.min(sig.length - 1, lo + 1);
-      const frac = fIdx - lo;
-      normVal = sig[lo] * (1 - frac) + sig[hi] * frac;
-    } else {
-      normVal =
-        Math.sin(u * Math.PI * 2 * cycles) * 0.76 +
-        Math.sin(u * Math.PI * 2 * (cycles * 1.55) + 0.8) * 0.24;
-    }
-    points.push({ x, y: waveMidY + normVal * amp * env });
-  }
-
-  // Secondary quiet baseline rule
-  ctx.strokeStyle = celestial.rule;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(waveLeft, waveMidY);
-  ctx.lineTo(waveRight, waveMidY);
-  ctx.stroke();
-
-  // Primary acoustic forest wave
-  ctx.strokeStyle = isPlaying ? celestial.accent : celestial.inkMuted;
-  ctx.lineWidth = isPlaying ? 1.8 : 1.4;
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.beginPath();
-  for (let i = 0; i < points.length; i++) {
-    if (i === 0) ctx.moveTo(points[i].x, points[i].y);
-    else ctx.lineTo(points[i].x, points[i].y);
+  ctx.strokeStyle = waveColor;
+
+  if (isPlaying) {
+    // Soft capillary outer & mid soak strokes
+    traceModeWavePath(ctx, waveSpec.primary);
+    ctx.lineWidth = 18;
+    ctx.globalAlpha = 0.08;
+    ctx.stroke();
+
+    traceModeWavePath(ctx, waveSpec.primary);
+    ctx.lineWidth = 12.5;
+    ctx.globalAlpha = 0.14;
+    ctx.stroke();
+
+    // Secondary ghost twin wave
+    traceModeWavePath(ctx, waveSpec.secondary);
+    ctx.lineWidth = 4.5;
+    ctx.globalAlpha = 0.28;
+    ctx.stroke();
+
+    // Bold primary wave in deep forest ink
+    traceModeWavePath(ctx, waveSpec.primary);
+    ctx.lineWidth = 9.5;
+    ctx.globalAlpha = 0.94;
+    ctx.stroke();
+  } else {
+    // Wider soft capillary-bled multiply soak in warm carbon ink when paused
+    traceModeWavePath(ctx, waveSpec.primary);
+    ctx.lineWidth = 26;
+    ctx.globalAlpha = 0.11;
+    ctx.stroke();
+
+    traceModeWavePath(ctx, waveSpec.primary);
+    ctx.lineWidth = 17;
+    ctx.globalAlpha = 0.17;
+    ctx.stroke();
+
+    // Secondary ghost twin wave
+    traceModeWavePath(ctx, waveSpec.secondary);
+    ctx.lineWidth = 5;
+    ctx.globalAlpha = 0.24;
+    ctx.stroke();
+
+    // Softly soaked core primary wave
+    traceModeWavePath(ctx, waveSpec.primary);
+    ctx.lineWidth = 8.5;
+    ctx.globalAlpha = 0.72;
+    ctx.stroke();
   }
-  ctx.stroke();
 
-  // 6. Mode Name & Whisper Cue
-  const meta = MODE_META[mode];
-  ctx.fillStyle = celestial.ink;
-  ctx.font = '400 46px "EB Garamond", Georgia, serif';
-  ctx.fillText(meta.name, size * 0.5, 376);
-
-  ctx.fillStyle = celestial.inkMuted;
-  ctx.font = 'italic 400 20px "EB Garamond", Georgia, serif';
-  ctx.fillText(meta.cue, size * 0.5, 418);
-
-  // Quiet circadian phase colophon
-  ctx.fillStyle = celestial.inkFaint;
-  ctx.font = '400 13px "Courier Prime", ui-monospace, monospace';
-  ctx.fillText(
-    `${celestial.phaseLabel.toUpperCase()}   ${isPlaying ? 'PLAYING' : 'PAUSED'}`,
-    size * 0.5,
-    458,
-  );
+  ctx.restore();
 
   try {
     return canvas.toDataURL('image/png');

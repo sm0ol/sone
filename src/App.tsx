@@ -76,6 +76,7 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
   const [liveClock, setLiveClock] = useState(true);
+  const [fontsReady, setFontsReady] = useState(false);
   const [minutesOfDay, setMinutesOfDay] = useState<number>(() =>
     getCurrentLocalMinutes(),
   );
@@ -83,6 +84,21 @@ export function App() {
   const waveSnapshotRef = useRef<(() => number[]) | null>(null);
 
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
+
+  useEffect(() => {
+    let active = true;
+    const fontSet = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (!fontSet) {
+      setFontsReady(true);
+      return;
+    }
+    void fontSet.ready.then(() => {
+      if (active) setFontsReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!liveClock) return;
@@ -244,6 +260,25 @@ export function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, [pipIsOpen, pipSyncTheme, celestial]);
 
+  // Sync Lock Screen / MediaSession position state with finite timer
+  const setMediaTimerState = audio.setMediaTimerState;
+  useEffect(() => {
+    setMediaTimerState({
+      mode: timer.state.mode,
+      phase: timer.state.phase,
+      isRunning: timer.state.isRunning,
+      totalSec: timer.state.totalSec,
+      remainingSec: timer.state.remainingSec,
+    });
+  }, [
+    setMediaTimerState,
+    timer.state.mode,
+    timer.state.phase,
+    timer.state.isRunning,
+    timer.state.totalSec,
+    timer.state.remainingSec,
+  ]);
+
   // Update dynamic cotton-paper favicon & MediaSession album artwork on meaningful state changes
   const setMediaArtwork = audio.setMediaArtwork;
   useEffect(() => {
@@ -255,7 +290,6 @@ export function App() {
       mode: audio.config.mode,
       isPlaying: audio.isPlaying,
       celestial,
-      waveSignature: waveSnapshotRef.current?.(),
     });
     if (artworkDataUrl) {
       setMediaArtwork(artworkDataUrl);
@@ -265,6 +299,7 @@ export function App() {
     audio.isPlaying,
     celestial.phaseLabel,
     celestial.paperBase,
+    fontsReady,
     setMediaArtwork,
   ]);
 

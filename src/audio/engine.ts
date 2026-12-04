@@ -68,9 +68,10 @@ function createAudioContext(): AudioContext {
 }
 
 /**
- * Generates a 100% valid 100ms silent 8 kHz 16-bit mono RIFF/WAVE PCM Blob URL.
+ * Generates a 100% valid 10s silent 8 kHz 16-bit mono RIFF/WAVE PCM Blob URL (160 KB).
  * Playing this unmuted silent <audio> loop on a user gesture forces iOS Safari/PWA into the
- * hardware `playback` audio session so Web Audio plays even with the Silent/Mute switch ON.
+ * hardware `playback` audio session so Web Audio plays even with the Silent/Mute switch ON,
+ * while avoiding rapid loop wraps that could interfere with MediaSession position state.
  */
 function createSilentWavBlobUrl(): string | null {
   if (
@@ -84,7 +85,7 @@ function createSilentWavBlobUrl(): string | null {
   const sampleRate = 8000;
   const numChannels = 1;
   const bitsPerSample = 16;
-  const numSamples = 800; // 100ms
+  const numSamples = 80000; // 10 seconds at 8 kHz (160 KB)
   const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
   const blockAlign = numChannels * (bitsPerSample / 8);
   const dataSize = numSamples * blockAlign;

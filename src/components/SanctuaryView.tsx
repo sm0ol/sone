@@ -411,14 +411,6 @@ export function SanctuaryView({
                       className="mode-microwave-primary"
                     />
                   </svg>
-
-                  {/* Tiny 3.5px forest registration ink dot */}
-                  <span
-                    aria-hidden="true"
-                    className={`w-[3.5px] h-[3.5px] rounded-full bg-[var(--accent)] transition-opacity duration-300 ${
-                      active ? 'opacity-100' : 'opacity-0'
-                    }`}
-                  />
                 </button>
               );
             })}
