@@ -277,27 +277,27 @@ export function VerticalInkFader({
             type="button"
             aria-pressed={isActive}
             onClick={onToggle}
-            className="appearance-none group inline-flex items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer transition-colors"
+            className="appearance-none group inline-flex items-center justify-center bg-transparent border-0 p-0 cursor-pointer transition-colors"
           >
-            {shouldShowPip ? (
-              <span
-                aria-hidden="true"
-                className={`w-[5.5px] h-[5.5px] rounded-full border shrink-0 transition-colors ${
-                  isActive
-                    ? tone === 'accent'
-                      ? 'border-[var(--accent)] bg-[var(--accent)]'
-                      : 'border-[var(--ink)] bg-[var(--ink)]'
-                    : 'border-[var(--ink-faint)] bg-transparent group-hover:border-[var(--ink)]'
-                }`}
-              />
-            ) : null}
             <span
-              className={`font-mono-tech text-[11.5px] leading-none transition-colors ${
+              className={`relative font-mono-tech text-[11.5px] leading-none transition-colors ${
                 isActive
                   ? 'text-[var(--ink)]'
                   : 'text-[var(--ink-faint)] group-hover:text-[var(--ink)]'
               }`}
             >
+              {shouldShowPip ? (
+                <span
+                  aria-hidden="true"
+                  className={`absolute -left-2.5 top-1/2 -translate-y-[62%] w-[5px] h-[5px] rounded-full border shrink-0 transition-colors ${
+                    isActive
+                      ? tone === 'accent'
+                        ? 'border-[var(--accent)] bg-[var(--accent)]'
+                        : 'border-[var(--ink)] bg-[var(--ink)]'
+                      : 'border-[var(--ink-faint)] bg-transparent group-hover:border-[var(--ink)]'
+                  }`}
+                />
+              ) : null}
               {label}
             </span>
           </button>
