@@ -312,6 +312,43 @@ body {
     transition: background-color 140ms ease, border-color 140ms ease;
   }
 
+  /* Sanctuary Mode Micro-Wave Signatures — Capillary Ink Physics */
+  .mode-microwave {
+    color: var(--ink-muted);
+    opacity: 0.34;
+    filter: blur(0.8px);
+    transition: opacity 240ms ease, filter 240ms ease, color 240ms ease;
+  }
+
+  .mode-sig-btn:hover .mode-microwave,
+  .mode-sig-btn:focus-visible .mode-microwave {
+    opacity: 0.72;
+    filter: blur(0.2px);
+  }
+
+  .mode-sig-btn[data-active="true"] .mode-microwave {
+    color: var(--accent);
+    opacity: 0.74;
+    filter: blur(0.55px);
+    transition: opacity 720ms ease, filter 720ms ease, color 320ms ease;
+  }
+
+  .mode-sig-btn[data-active="true"][data-playing="true"] .mode-microwave {
+    color: var(--accent);
+    opacity: 1;
+    filter: blur(0px);
+    transition: opacity 440ms ease, filter 440ms ease, color 320ms ease;
+  }
+
+  .mode-microwave-primary {
+    stroke-width: 1.05;
+    transition: stroke-width 440ms ease;
+  }
+
+  .mode-sig-btn[data-active="true"][data-playing="true"] .mode-microwave-primary {
+    stroke-width: 1.2;
+  }
+
   .ink-pip[data-active="true"] {
     border-color: var(--accent);
     background-color: var(--accent);

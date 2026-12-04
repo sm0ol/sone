@@ -58,6 +58,40 @@ export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
 
 const HERO_MODES: MentalMode[] = ['focus', 'adhd-beta', 'adhd-gamma', 'relax'];
 
+const MODE_MICRO_WAVES: Record<
+  MentalMode,
+  { primary: string; secondary: string }
+> = {
+  // Calm, balanced even sine wave (1.5 poised cycles) + gentle harmonic echo
+  focus: {
+    primary:
+      'M 2 8 C 6.2 2.4, 11.4 2.4, 15.8 8 C 20.2 13.6, 25.4 13.6, 29.8 8 C 34.0 3.0, 39.2 3.4, 44 8',
+    secondary:
+      'M 4.5 8 C 12 4.8, 18.5 11.2, 26 8 C 33 5.3, 38 10.3, 41.5 8',
+  },
+  // Kinetic rhythmic double-crest cadence (2 taut energetic peaks with brisk valley)
+  'adhd-beta': {
+    primary:
+      'M 2 8.2 C 5.5 8.2, 8.2 1.8, 12.2 1.8 C 16.0 1.8, 18.6 13.8, 22.8 13.8 C 27.0 13.8, 29.6 1.8, 33.4 1.8 C 37.4 1.8, 40.2 8.2, 44 8.2',
+    secondary:
+      'M 4.5 8 C 9.5 4.4, 14.5 11.5, 23 8 C 31.5 4.5, 36.5 11.4, 41.5 8',
+  },
+  // Fine, crisp high-frequency harmonic ripple (3.5 delicate tight oscillations tapering at ends)
+  'adhd-gamma': {
+    primary:
+      'M 2 8 C 3.5 5.6, 6.5 5.6, 8 8 C 9.5 12.6, 12.5 12.6, 14 8 C 15.5 2.4, 18.5 2.4, 20 8 C 21.5 13.8, 24.5 13.8, 26 8 C 27.5 2.6, 30.5 2.6, 32 8 C 33.5 12.2, 36.5 12.2, 38 8 C 39.5 5.8, 42.5 5.8, 44 8',
+    secondary:
+      'M 4.5 8 C 10.5 4.7, 17 11.3, 23 8 C 29 4.7, 35.5 11.3, 41.5 8',
+  },
+  // Wide, unhurried low-amplitude horizon swell (single gentle breath arc)
+  relax: {
+    primary:
+      'M 2 9.5 C 11 9.5, 15.5 3.6, 23 3.6 C 30.5 3.6, 35 9.5, 44 9.5',
+    secondary:
+      'M 5 9.4 C 14 11.8, 32 11.8, 41 9.4',
+  },
+};
+
 function getArcInflections(totalDurationSec: number): {
   entryPct: number;
   landingStartPct: number;
@@ -254,50 +288,59 @@ export function SanctuaryView({
     <main className="mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 pb-6 sm:pb-8 flex flex-col justify-between gap-6 sm:gap-8">
       {/* Top Focus Block */}
       <div className="flex flex-col gap-5 sm:gap-7">
-        {/* 1. Organic Mode Selector (Steady / Pulse / Lucid / Drift) + Capillary Ink Underline + Whisper Cue */}
-        <div className="flex flex-col items-center gap-2">
+        {/* 1. Organic Mode Signatures (4 bespoke Micro-Waves above Steady / Pulse / Lucid / Drift) + Whisper Cue */}
+        <div className="flex flex-col items-center gap-2.5">
           <nav
             aria-label="Mental Mode"
-            className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 sm:gap-x-12"
+            className="flex flex-nowrap sm:flex-wrap items-end justify-center gap-x-4 sm:gap-x-10"
           >
             {HERO_MODES.map((modeId) => {
               const active = config.mode === modeId;
               const meta = MODE_META[modeId];
+              const wave = MODE_MICRO_WAVES[modeId];
               return (
                 <button
                   key={modeId}
                   type="button"
                   aria-pressed={active}
+                  data-active={active ? 'true' : 'false'}
+                  data-playing={isPlaying ? 'true' : 'false'}
                   onClick={() => onSelectMode(modeId)}
-                  className={`appearance-none relative ink-multiply font-display text-[23px] sm:text-[26px] leading-tight pb-2 cursor-pointer bg-transparent border-0 transition-colors ${
+                  className={`mode-sig-btn appearance-none flex flex-col items-center gap-1.5 px-1 py-0.5 cursor-pointer bg-transparent border-0 transition-colors ${
                     active
                       ? 'text-[var(--accent)] font-medium'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
-                  <span>{meta.name}</span>
-                  {active ? (
-                    <svg
-                      height="5"
-                      viewBox="0 0 100 6"
-                      preserveAspectRatio="none"
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-0 right-0 bottom-0 w-full h-[5px] overflow-visible ink-multiply"
-                      style={{
-                        opacity: isPlaying ? 1 : 0.52,
-                        filter: isPlaying ? 'blur(0px)' : 'blur(0.6px)',
-                        transition: isPlaying
-                          ? 'opacity 400ms ease, filter 400ms ease'
-                          : 'opacity 900ms ease, filter 900ms ease',
-                      }}
-                    >
+                  <svg
+                    width="46"
+                    height="16"
+                    viewBox="0 0 46 16"
+                    fill="none"
+                    aria-hidden="true"
+                    className="mode-microwave ink-multiply w-[40px] sm:w-[48px] h-[14px] sm:h-[16px] overflow-visible shrink-0"
+                  >
+                    <g filter={active && isPlaying ? undefined : 'url(#ink-bleed)'}>
                       <path
-                        d="M 1.5 3.4 C 24 2.2, 48 2.5, 72 2.9 C 84 3.1, 93 3.4, 98.5 2.9 C 93 4.0, 82 4.2, 68 3.9 C 44 3.6, 22 4.1, 1.5 3.4 Z"
-                        fill="var(--accent)"
-                        filter="url(#ink-bleed)"
+                        d={wave.secondary}
+                        stroke="currentColor"
+                        strokeWidth="0.85"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity="0.34"
                       />
-                    </svg>
-                  ) : null}
+                      <path
+                        d={wave.primary}
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="mode-microwave-primary"
+                      />
+                    </g>
+                  </svg>
+                  <span className="ink-multiply font-display text-[21px] sm:text-[25px] leading-none">
+                    {meta.name}
+                  </span>
                 </button>
               );
             })}
