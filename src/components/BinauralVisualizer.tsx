@@ -51,6 +51,26 @@ function clamp01(value: number): number {
   return clamp(value, 0, 1);
 }
 
+function parseCssColorRgb(
+  raw: string,
+  fallback: [number, number, number],
+): [number, number, number] {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('#') && trimmed.length === 7) {
+    const r = parseInt(trimmed.slice(1, 3), 16);
+    const g = parseInt(trimmed.slice(3, 5), 16);
+    const b = parseInt(trimmed.slice(5, 7), 16);
+    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+      return [r, g, b];
+    }
+  }
+  const match = trimmed.match(/rgb\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+  if (match) {
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
+  }
+  return fallback;
+}
+
 function easeOutCubic(t: number): number {
   const x = clamp01(t);
   return 1 - Math.pow(1 - x, 3);
@@ -222,6 +242,27 @@ export function BinauralVisualizer({
     const renderPrimaryY = new Float32Array(WAVE_SAMPLES);
     const renderSecondaryY = new Float32Array(WAVE_SAMPLES);
 
+    // Live CSS token color cache (automatically follows Circadian --accent & --ink shifts)
+    let cachedAccentRaw = '';
+    let cachedInkRaw = '';
+    let accentRgb: [number, number, number] = [42, 75, 58];
+    let inkRgb: [number, number, number] = [38, 36, 32];
+
+    const syncThemeInkColors = () => {
+      const style = getComputedStyle(document.documentElement);
+      const nextAccent = style.getPropertyValue('--accent');
+      if (nextAccent && nextAccent !== cachedAccentRaw) {
+        cachedAccentRaw = nextAccent;
+        accentRgb = parseCssColorRgb(nextAccent, [42, 75, 58]);
+      }
+      const nextInk = style.getPropertyValue('--ink');
+      if (nextInk && nextInk !== cachedInkRaw) {
+        cachedInkRaw = nextInk;
+        inkRgb = parseCssColorRgb(nextInk, [38, 36, 32]);
+      }
+    };
+    syncThemeInkColors();
+
     // Transition state:
     // linearSoak in [0, 1]: 0 = crisp 1px live wave, 1 = fully bled/absorbed ghost wave
     let prevActive = playingRef.current;
@@ -354,6 +395,18 @@ export function BinauralVisualizer({
           : easeInOutCubic(linearSoak);
 
       ctx.clearRect(0, 0, width, height);
+      syncThemeInkColors();
+
+      const [aR, aG, aB] = accentRgb;
+      const [iR, iG, iB] = inkRgb;
+      const mixRgb = (tMix: number): string => {
+        const r = Math.round(iR + (aR - iR) * tMix);
+        const g = Math.round(iG + (aG - iG) * tMix);
+        const b = Math.round(iB + (aB - iB) * tMix);
+        return `${r}, ${g}, ${b}`;
+      };
+      const accentStr = `${aR}, ${aG}, ${aB}`;
+      const inkStr = `${iR}, ${iG}, ${iB}`;
 
       // ================================================================
       // VARIANT A: SANCTUARY — Minimal Frozen Line Capillary Bleed & Snap-Back
@@ -400,19 +453,19 @@ export function BinauralVisualizer({
             if (i === 0) ctx.moveTo(x, renderSecondaryY[i]);
             else ctx.lineTo(x, renderSecondaryY[i]);
           }
-          ctx.strokeStyle = 'rgba(42, 75, 58, 0.20)';
+          ctx.strokeStyle = `rgba(${accentStr}, 0.22)`;
           ctx.lineWidth = Math.max(1, dpr * 0.85);
           ctx.lineCap = 'round';
           ctx.stroke();
 
-          // Razor-sharp 1px primary forest sine wave (#2A4B3A)
+          // Razor-sharp 1px primary forest sine wave
           ctx.beginPath();
           for (let i = 0; i < WAVE_SAMPLES; i++) {
             const x = padX + (i / (WAVE_SAMPLES - 1)) * innerW;
             if (i === 0) ctx.moveTo(x, renderPrimaryY[i]);
             else ctx.lineTo(x, renderPrimaryY[i]);
           }
-          ctx.strokeStyle = 'rgba(42, 75, 58, 0.94)';
+          ctx.strokeStyle = `rgba(${accentStr}, 0.94)`;
           ctx.lineWidth = Math.max(1, dpr);
           ctx.lineCap = 'round';
           ctx.stroke();
@@ -424,7 +477,7 @@ export function BinauralVisualizer({
           // Layer 4: Deep Paper Soak Halo (1px -> ~34px, blur 14px * soak, alpha 0 -> 0.045)
           const l4Blur = 14 * soak * dpr;
           const l4Width = (1 + 33 * soak) * dpr;
-          const l4Alpha = 0.045 * soak;
+          const l4Alpha = 0.048 * soak;
           if (l4Alpha > 0.002) {
             ctx.filter = `blur(${l4Blur.toFixed(2)}px)`;
             fillOrganicBleedRibbon(
@@ -437,14 +490,14 @@ export function BinauralVisualizer({
               l4Width,
               0.75 * soak,
               1.0 * soak * dpr,
-              `rgba(40, 52, 44, ${l4Alpha.toFixed(4)})`,
+              `rgba(${mixRgb(0.42)}, ${l4Alpha.toFixed(4)})`,
             );
           }
 
           // Layer 3: Mid Capillary Bleed (1px -> ~20px, blur 8px * soak, alpha 0 -> 0.075)
           const l3Blur = 8 * soak * dpr;
           const l3Width = (1 + 19 * soak) * dpr;
-          const l3Alpha = 0.075 * soak;
+          const l3Alpha = 0.078 * soak;
           if (l3Alpha > 0.002) {
             ctx.filter = `blur(${l3Blur.toFixed(2)}px)`;
             fillOrganicBleedRibbon(
@@ -457,7 +510,7 @@ export function BinauralVisualizer({
               l3Width,
               0.68 * soak,
               0.6 * soak * dpr,
-              `rgba(40, 58, 47, ${l3Alpha.toFixed(4)})`,
+              `rgba(${mixRgb(0.58)}, ${l3Alpha.toFixed(4)})`,
             );
           }
 
@@ -476,7 +529,7 @@ export function BinauralVisualizer({
             secWidth,
             0.5 * soak,
             0.35 * soak * dpr,
-            `rgba(42, 70, 55, ${secAlpha.toFixed(4)})`,
+            `rgba(${mixRgb(0.84)}, ${secAlpha.toFixed(4)})`,
           );
 
           // Layer 2: Inner Paper-Tooth Wick (1px -> ~9px, blur 3.5px * soak, alpha peaks ~0.14 then dilutes to 0.10)
@@ -498,11 +551,11 @@ export function BinauralVisualizer({
               l2Width,
               0.58 * soak,
               0.25 * soak * dpr,
-              `rgba(41, 66, 52, ${l2Alpha.toFixed(4)})`,
+              `rgba(${mixRgb(0.75)}, ${l2Alpha.toFixed(4)})`,
             );
           }
 
-          // Layer 1: Core Soaked Line (crisp 1px #2A4B3A alpha 0.92 -> softened 2.4px blur 1.4px alpha 0.24)
+          // Layer 1: Core Soaked Line (crisp 1px accent alpha 0.92 -> softened 2.4px blur 1.4px alpha 0.24)
           const l1Blur = 1.4 * soak * dpr;
           const l1Width = (1 + 1.4 * soak) * dpr;
           const l1Alpha = 0.92 - 0.68 * Math.pow(soak, 0.85);
@@ -513,7 +566,7 @@ export function BinauralVisualizer({
             if (i === 0) ctx.moveTo(x, renderPrimaryY[i]);
             else ctx.lineTo(x, renderPrimaryY[i]);
           }
-          ctx.strokeStyle = `rgba(42, 75, 58, ${l1Alpha.toFixed(4)})`;
+          ctx.strokeStyle = `rgba(${accentStr}, ${l1Alpha.toFixed(4)})`;
           ctx.lineWidth = l1Width;
           ctx.lineCap = 'round';
           ctx.stroke();
@@ -530,7 +583,7 @@ export function BinauralVisualizer({
       const cols = 10;
       const rows = 4;
       ctx.lineWidth = Math.max(1, dpr * 0.55);
-      ctx.strokeStyle = 'rgba(38, 36, 32, 0.08)';
+      ctx.strokeStyle = `rgba(${inkStr}, 0.08)`;
       ctx.beginPath();
       for (let c = 1; c < cols; c++) {
         const x = Math.round((width / cols) * c) + 0.5;

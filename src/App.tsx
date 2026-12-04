@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
 import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
@@ -16,6 +16,10 @@ import {
   type TimerCompletionInfo,
   type TimerPhase,
 } from './hooks/useTimer';
+import {
+  computeCelestialState,
+  getCurrentLocalMinutes,
+} from './lighting/celestial';
 import { encodeMixToHash } from './storage/durability';
 import {
   MODE_PRESETS,
@@ -55,9 +59,27 @@ export function App() {
   const [shareCopied, setShareCopied] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
+  const [liveClock, setLiveClock] = useState(true);
+  const [minutesOfDay, setMinutesOfDay] = useState<number>(() =>
+    getCurrentLocalMinutes(),
+  );
   const toastTimerRef = useRef<number | null>(null);
 
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
+
+  useEffect(() => {
+    if (!liveClock) return;
+    setMinutesOfDay(getCurrentLocalMinutes());
+    const id = window.setInterval(() => {
+      setMinutesOfDay(getCurrentLocalMinutes());
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [liveClock]);
+
+  const celestial = useMemo(
+    () => computeCelestialState(minutesOfDay),
+    [minutesOfDay],
+  );
 
   const audio = useAudioEngine(
     persistence.lastConfig,
@@ -289,20 +311,25 @@ export function App() {
   }, [audio.config, showToast]);
 
   return (
-    <div className="min-h-dvh flex flex-col text-[var(--ink)]">
-      <CottonPaperCanvas />
+    <div className="min-h-dvh flex flex-col text-[var(--ink)] relative">
+      <CottonPaperCanvas celestial={celestial} />
 
-      <SoneHeader
-        viewMode={activeView}
-        onViewModeChange={persistence.setViewMode}
-        presetCount={persistence.presets.length}
-        onOpenVault={() => setVaultOpen(true)}
-        onShareUrl={() => {
-          void handleShareUrl();
-        }}
-        shareCopied={shareCopied}
-        showExtendedControls={SHOW_EXTENDED_UI}
-      />
+      <div className="relative z-10 min-h-dvh flex flex-col">
+        <SoneHeader
+          viewMode={activeView}
+          onViewModeChange={persistence.setViewMode}
+          presetCount={persistence.presets.length}
+          onOpenVault={() => setVaultOpen(true)}
+          onShareUrl={() => {
+            void handleShareUrl();
+          }}
+          shareCopied={shareCopied}
+          showExtendedControls={SHOW_EXTENDED_UI}
+          celestial={celestial}
+          liveClock={liveClock}
+          onLiveClockChange={setLiveClock}
+          onMinutesChange={setMinutesOfDay}
+        />
 
       {activeView === 'sanctuary' ? (
         <SanctuaryView
@@ -412,6 +439,7 @@ export function App() {
           {toastMessage}
         </div>
       ) : null}
+      </div>
 
       <VaultDialog
         open={SHOW_EXTENDED_UI && vaultOpen}

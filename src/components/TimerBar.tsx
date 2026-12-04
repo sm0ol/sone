@@ -23,7 +23,9 @@ import {
   SliderTrack,
 } from '@ui-sdk/react/slider';
 import type { TimerState } from '../hooks/useTimer';
+import type { CelestialState } from '../lighting/celestial';
 import type { TimerMode } from '../types/audio';
+import { CelestialControl } from './CelestialControl';
 import { TaperedRule } from './CottonPaperCanvas';
 
 export type SoneViewMode = 'sanctuary' | 'lab';
@@ -36,6 +38,10 @@ interface SoneHeaderProps {
   onShareUrl: () => void;
   shareCopied: boolean;
   showExtendedControls?: boolean;
+  celestial: CelestialState;
+  liveClock: boolean;
+  onLiveClockChange: (live: boolean) => void;
+  onMinutesChange: (minutes: number) => void;
 }
 
 export function SoneHeader({
@@ -46,9 +52,13 @@ export function SoneHeader({
   onShareUrl,
   shareCopied,
   showExtendedControls = true,
+  celestial,
+  liveClock,
+  onLiveClockChange,
+  onMinutesChange,
 }: SoneHeaderProps) {
   return (
-    <header className="w-full">
+    <header className="w-full relative z-20">
       <div
         className={`mx-auto w-full px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3 ${
           viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]'
@@ -58,58 +68,67 @@ export function SoneHeader({
           Sone
         </h1>
 
-        {showExtendedControls ? (
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            <SegmentedControl<SoneViewMode>
-              value={viewMode}
-              onValueChange={(next) => {
-                if (next) onViewModeChange(next);
-              }}
-              aria-label="Workspace View"
-            >
-              <SegmentedControlIndicator />
-              <SegmentedControlItem
-                value="sanctuary"
-                className="h-7 px-3 text-xs"
+        <div className="flex items-center gap-2.5 sm:gap-3">
+          {showExtendedControls ? (
+            <>
+              <SegmentedControl<SoneViewMode>
+                value={viewMode}
+                onValueChange={(next) => {
+                  if (next) onViewModeChange(next);
+                }}
+                aria-label="Workspace View"
               >
-                Sanctuary
-              </SegmentedControlItem>
-              <SegmentedControlItem value="lab" className="h-7 px-3 text-xs">
-                Lab
-              </SegmentedControlItem>
-            </SegmentedControl>
+                <SegmentedControlIndicator />
+                <SegmentedControlItem
+                  value="sanctuary"
+                  className="h-7 px-3 text-xs"
+                >
+                  Sanctuary
+                </SegmentedControlItem>
+                <SegmentedControlItem value="lab" className="h-7 px-3 text-xs">
+                  Lab
+                </SegmentedControlItem>
+              </SegmentedControl>
 
-            <Button
-              onClick={onOpenVault}
-              aria-label="Open Library, Saved Mixes and Focus Ledger"
-              className="h-7 px-2.5 text-xs gap-1.5 whitespace-nowrap"
-            >
-              <span>Library</span>
-              <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)]">
-                ({presetCount})
-              </span>
-            </Button>
+              <Button
+                onClick={onOpenVault}
+                aria-label="Open Library, Saved Mixes and Focus Ledger"
+                className="h-7 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+              >
+                <span>Library</span>
+                <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)]">
+                  ({presetCount})
+                </span>
+              </Button>
 
-            <button
-              type="button"
-              onClick={onShareUrl}
-              aria-label="Copy shareable mix URL"
-              className="inline-flex items-center gap-1.5 h-7 px-2 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border border-transparent hover:border-[var(--rule)] rounded-[2px] cursor-pointer transition-colors whitespace-nowrap"
-            >
-              {shareCopied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                  <span className="text-[var(--accent)]">Copied</span>
-                </>
-              ) : (
-                <>
-                  <Share2 className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Share</span>
-                </>
-              )}
-            </button>
-          </div>
-        ) : null}
+              <button
+                type="button"
+                onClick={onShareUrl}
+                aria-label="Copy shareable mix URL"
+                className="inline-flex items-center gap-1.5 h-7 px-2 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border border-transparent hover:border-[var(--rule)] rounded-[2px] cursor-pointer transition-colors whitespace-nowrap"
+              >
+                {shareCopied ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    <span className="text-[var(--accent)]">Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Share</span>
+                  </>
+                )}
+              </button>
+            </>
+          ) : null}
+
+          <CelestialControl
+            celestial={celestial}
+            liveClock={liveClock}
+            onLiveClockChange={onLiveClockChange}
+            onMinutesChange={onMinutesChange}
+          />
+        </div>
       </div>
 
       <div
