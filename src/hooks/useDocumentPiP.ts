@@ -43,6 +43,8 @@ function copyThemeVariablesAndBodyStyles(targetDoc: Document): void {
   const targetRoot = targetDoc.documentElement;
 
   targetRoot.style.setProperty('color-scheme', 'only light');
+  targetRoot.style.height = '100%';
+  targetRoot.style.backgroundColor = 'transparent';
   targetRoot.className = sourceRoot.className;
 
   for (let i = 0; i < sourceRoot.style.length; i += 1) {
@@ -56,17 +58,24 @@ function copyThemeVariablesAndBodyStyles(targetDoc: Document): void {
   }
 
   const sourceBodyStyle = document.body.style;
+  const computedBodyStyle = window.getComputedStyle(document.body);
   const targetBodyStyle = targetDoc.body.style;
   targetBodyStyle.margin = '0';
   targetBodyStyle.padding = '0';
   targetBodyStyle.overflow = 'hidden';
   targetBodyStyle.width = '100%';
   targetBodyStyle.height = '100%';
-  targetBodyStyle.backgroundImage = sourceBodyStyle.backgroundImage;
-  targetBodyStyle.backgroundSize = sourceBodyStyle.backgroundSize;
-  targetBodyStyle.backgroundColor = sourceBodyStyle.backgroundColor;
-  targetBodyStyle.backgroundRepeat = sourceBodyStyle.backgroundRepeat;
-  targetBodyStyle.color = sourceBodyStyle.color;
+  targetBodyStyle.minHeight = '100%';
+  targetBodyStyle.backgroundImage =
+    sourceBodyStyle.backgroundImage || computedBodyStyle.backgroundImage;
+  targetBodyStyle.backgroundRepeat =
+    sourceBodyStyle.backgroundRepeat || computedBodyStyle.backgroundRepeat || 'repeat';
+  targetBodyStyle.backgroundSize =
+    sourceBodyStyle.backgroundSize || computedBodyStyle.backgroundSize;
+  targetBodyStyle.backgroundPosition = '0 0';
+  targetBodyStyle.backgroundColor =
+    sourceBodyStyle.backgroundColor || computedBodyStyle.backgroundColor;
+  targetBodyStyle.color = sourceBodyStyle.color || computedBodyStyle.color;
 }
 
 function copyStylesToDocument(targetDoc: Document): void {
@@ -222,6 +231,7 @@ export function useDocumentPiP(): UseDocumentPiPResult {
         root.id = 'sone-pip-root';
         root.style.width = '100%';
         root.style.height = '100%';
+        root.style.backgroundColor = 'transparent';
         win.document.body.appendChild(root);
 
         const handlePageHide = () => {

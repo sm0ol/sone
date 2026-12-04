@@ -17,6 +17,56 @@ interface LedgerSheetProps {
   stats: WeeklyStats;
 }
 
+const SPECIMEN_SEALS: readonly {
+  id: string;
+  seed: number;
+  mode: FocusSessionRecord['mode'];
+  durationSec: number;
+  timerMode: 'countdown' | 'pomodoro';
+  cycleNumber: number;
+  waveSignature: number[];
+}[] = [
+  {
+    id: 'specimen-steady-01',
+    seed: 410821,
+    mode: 'focus',
+    durationSec: 1500,
+    timerMode: 'countdown',
+    cycleNumber: 1,
+    waveSignature: [
+      0.04, 0.34, 0.62, 0.78, 0.68, 0.36, -0.05, -0.44, -0.71, -0.76, -0.54,
+      -0.16, 0.28, 0.64, 0.82, 0.74, 0.42, -0.04, -0.46, -0.73, -0.68, -0.42,
+      -0.12, 0.06,
+    ],
+  },
+  {
+    id: 'specimen-pulse-02',
+    seed: 892347,
+    mode: 'adhd-beta',
+    durationSec: 1500,
+    timerMode: 'pomodoro',
+    cycleNumber: 2,
+    waveSignature: [
+      -0.08, 0.48, 0.88, 0.56, -0.18, -0.76, -0.84, -0.28, 0.46, 0.91, 0.68,
+      -0.06, -0.72, -0.89, -0.36, 0.38, 0.85, 0.62, -0.14, -0.74, -0.81, -0.32,
+      0.24, 0.08,
+    ],
+  },
+  {
+    id: 'specimen-lucid-03',
+    seed: 635194,
+    mode: 'adhd-gamma',
+    durationSec: 3000,
+    timerMode: 'pomodoro',
+    cycleNumber: 3,
+    waveSignature: [
+      0.12, 0.76, 0.24, -0.68, -0.46, 0.58, 0.82, -0.18, -0.86, -0.14, 0.78,
+      0.48, -0.52, -0.84, 0.16, 0.88, 0.22, -0.74, -0.44, 0.64, 0.72, -0.26,
+      -0.58, -0.06,
+    ],
+  },
+];
+
 function formatShortDate(timestamp: number): string {
   const date = new Date(timestamp);
   return date.toLocaleDateString(undefined, {
@@ -46,11 +96,13 @@ function deriveFallbackSeed(session: FocusSessionRecord, index: number): number 
 /**
  * Flat Acoustic Print v2 Session Ledger modal.
  * Showcases each completed session's unique wave-etched Hanko seal alongside
- * a vintage hairline Ledger Table. Zero drop shadows, zero pure black/white.
+ * a vintage hairline Ledger Table, or 3 handcrafted Specimen Acoustic Seals
+ * before the user's first timed session is completed.
  */
 export function LedgerSheet({ open, onOpenChange, stats }: LedgerSheetProps) {
   const completed = stats.completedSessions;
   const totalCompleted = completed.length;
+  const isSpecimenMode = totalCompleted === 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -115,13 +167,15 @@ export function LedgerSheet({ open, onOpenChange, stats }: LedgerSheetProps) {
             </div>
           </div>
 
-          {/* Collected Acoustic Seals Gallery */}
+          {/* Collected Acoustic Seals Gallery (or Specimen Preview when 0 real sessions) */}
           <section aria-label="Collected Acoustic Seals" className="flex flex-col gap-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-                Collected Acoustic Seals
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+                {isSpecimenMode
+                  ? 'SPECIMEN SEALS — Complete a timed session to press your own'
+                  : 'Collected Acoustic Seals'}
               </span>
-              {stats.completedPomodoros > 0 ? (
+              {!isSpecimenMode && stats.completedPomodoros > 0 ? (
                 <span className="font-mono-tech text-[0.65rem] text-[var(--rust)]">
                   {stats.completedPomodoros}{' '}
                   {stats.completedPomodoros === 1 ? 'Pomodoro' : 'Pomodoros'}
@@ -129,9 +183,45 @@ export function LedgerSheet({ open, onOpenChange, stats }: LedgerSheetProps) {
               ) : null}
             </div>
 
-            {completed.length === 0 ? (
-              <div className="border border-dashed border-[var(--rule)] rounded-[2px] py-8 px-4 text-center font-mono-tech text-xs text-[var(--ink-faint)]">
-                Finish a timed session to press your first wave-etched seal onto paper.
+            {isSpecimenMode ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {SPECIMEN_SEALS.map((specimen) => {
+                  const mins = Math.round(specimen.durationSec / 60);
+                  const isPomodoro = specimen.timerMode === 'pomodoro';
+                  return (
+                    <div
+                      key={specimen.id}
+                      className="rounded-[2px] border border-dashed border-[var(--rule)] bg-[var(--paper)] px-3 py-4 flex flex-col items-center text-center gap-2.5"
+                    >
+                      <InkStamp
+                        seed={specimen.seed}
+                        waveSignature={specimen.waveSignature}
+                        mode={specimen.mode}
+                        durationSec={specimen.durationSec}
+                        timerMode={specimen.timerMode}
+                        cycleNumber={specimen.cycleNumber}
+                        size={54}
+                      />
+                      <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
+                        <span className="font-display text-base leading-tight text-[var(--ink)]">
+                          {MODE_META[specimen.mode].name}
+                        </span>
+                        <span
+                          className={`font-mono-tech text-[0.65rem] ${
+                            isPomodoro
+                              ? 'text-[var(--rust)]'
+                              : 'text-[var(--accent)]'
+                          }`}
+                        >
+                          {mins}m {isPomodoro ? 'Pomodoro' : 'Countdown'}
+                        </span>
+                        <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
+                          Specimen {String(specimen.cycleNumber).padStart(2, '0')}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
@@ -177,9 +267,9 @@ export function LedgerSheet({ open, onOpenChange, stats }: LedgerSheetProps) {
               Ledger Entries
             </span>
 
-            {completed.length === 0 ? (
+            {isSpecimenMode ? (
               <div className="border-t border-b border-[var(--ink)] py-5 text-center font-mono-tech text-xs text-[var(--ink-faint)]">
-                No completed blocks recorded yet.
+                Complete a timed session to record your first entry. Each finished block etches its live wave into a permanent seal.
               </div>
             ) : (
               <div className="overflow-x-auto">

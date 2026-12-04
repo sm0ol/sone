@@ -25,7 +25,7 @@ function getFoleyNoiseBuffer(ctx: AudioContext): AudioBuffer {
 }
 
 /**
- * Ultra-quiet (-26 dB to -22 dB), 0 KB synthesized tactile pen-and-paper micro-foley.
+ * Dry, subtle (-18 dB to -15 dB), 0 KB synthesized tactile pen-and-paper micro-foley.
  * Strictly silent when masterVolume < 0.02 or when AudioContext is not running.
  */
 export function playUiFoley(
@@ -39,31 +39,31 @@ export function playUiFoley(
   if (vol < 0.02) return;
 
   const now = ctx.currentTime + 0.002;
-  const scale = Math.pow(vol, 1.1);
+  const scale = Math.pow(vol, 1.05);
 
   switch (kind) {
     case 'mode': {
-      // 30ms warm bandpass-filtered cotton-paper brush whisper (~1.5 kHz, ~ -25 dB)
+      // 32ms warm bandpass-filtered cotton-paper brush whisper (~1.5 kHz, ~ -17.5 dB)
       const noise = ctx.createBufferSource();
       noise.buffer = getFoleyNoiseBuffer(ctx);
 
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
       bp.frequency.setValueAtTime(1450, now);
-      bp.frequency.linearRampToValueAtTime(1620, now + 0.03);
-      bp.Q.setValueAtTime(1.5, now);
+      bp.frequency.linearRampToValueAtTime(1640, now + 0.032);
+      bp.Q.setValueAtTime(1.45, now);
 
       const env = ctx.createGain();
-      const peak = 0.056 * scale;
+      const peak = 0.132 * scale;
       env.gain.setValueAtTime(0.0001, now);
       env.gain.linearRampToValueAtTime(peak, now + 0.007);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.032);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.034);
 
       noise.connect(bp);
       bp.connect(env);
       env.connect(dest);
 
-      noise.start(now, 0, 0.038);
+      noise.start(now, 0, 0.04);
       noise.onended = () => {
         noise.disconnect();
         bp.disconnect();
@@ -73,14 +73,14 @@ export function playUiFoley(
     }
 
     case 'toggle': {
-      // 11ms crisp damped fountain-pen detent click (~920 Hz sine-pop + micro transient, ~ -24 dB)
+      // 11ms crisp damped fountain-pen detent click (~920 Hz sine-pop + micro transient, ~ -17 dB)
       const osc = ctx.createOscillator();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(920, now);
       osc.frequency.exponentialRampToValueAtTime(520, now + 0.011);
 
       const oscEnv = ctx.createGain();
-      const oscPeak = 0.052 * scale;
+      const oscPeak = 0.122 * scale;
       oscEnv.gain.setValueAtTime(0.0001, now);
       oscEnv.gain.linearRampToValueAtTime(oscPeak, now + 0.0015);
       oscEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.012);
@@ -90,11 +90,11 @@ export function playUiFoley(
       const hp = ctx.createBiquadFilter();
       hp.type = 'bandpass';
       hp.frequency.setValueAtTime(2400, now);
-      hp.Q.setValueAtTime(2.2, now);
+      hp.Q.setValueAtTime(2.1, now);
 
       const tickEnv = ctx.createGain();
       tickEnv.gain.setValueAtTime(0.0001, now);
-      tickEnv.gain.linearRampToValueAtTime(0.028 * scale, now + 0.001);
+      tickEnv.gain.linearRampToValueAtTime(0.068 * scale, now + 0.001);
       tickEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.006);
 
       osc.connect(oscEnv);
@@ -118,27 +118,27 @@ export function playUiFoley(
     }
 
     case 'skip': {
-      // 24ms soft upward parchment turn whisper (~1.9 kHz, ~ -25 dB)
+      // 25ms soft upward parchment turn whisper (~1.9 kHz, ~ -17.5 dB)
       const noise = ctx.createBufferSource();
       noise.buffer = getFoleyNoiseBuffer(ctx);
 
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1600, now);
-      bp.frequency.exponentialRampToValueAtTime(2200, now + 0.024);
-      bp.Q.setValueAtTime(1.8, now);
+      bp.frequency.setValueAtTime(1580, now);
+      bp.frequency.exponentialRampToValueAtTime(2240, now + 0.025);
+      bp.Q.setValueAtTime(1.75, now);
 
       const env = ctx.createGain();
-      const peak = 0.054 * scale;
+      const peak = 0.126 * scale;
       env.gain.setValueAtTime(0.0001, now);
       env.gain.linearRampToValueAtTime(peak, now + 0.006);
-      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.026);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + 0.027);
 
       noise.connect(bp);
       bp.connect(env);
       env.connect(dest);
 
-      noise.start(now, 0, 0.032);
+      noise.start(now, 0, 0.034);
       noise.onended = () => {
         noise.disconnect();
         bp.disconnect();
@@ -148,7 +148,7 @@ export function playUiFoley(
     }
 
     case 'stamp': {
-      // 65ms warm muted wooden hanko-block thump (145 Hz -> 72 Hz) + faint paper press (~ -22 dB)
+      // 65ms warm muted wooden hanko-block thump (145 Hz -> 72 Hz) + faint paper press (~ -15 dB)
       const osc = ctx.createOscillator();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(145, now);
@@ -156,26 +156,26 @@ export function playUiFoley(
 
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(320, now);
+      lp.frequency.setValueAtTime(340, now);
 
       const thumpEnv = ctx.createGain();
-      const thumpPeak = 0.08 * scale;
+      const thumpPeak = 0.185 * scale;
       thumpEnv.gain.setValueAtTime(0.0001, now);
       thumpEnv.gain.linearRampToValueAtTime(thumpPeak, now + 0.004);
       thumpEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.066);
 
-      // Faint cotton-paper press contact
+      // Cotton-paper press contact
       const press = ctx.createBufferSource();
       press.buffer = getFoleyNoiseBuffer(ctx);
       const bp = ctx.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.frequency.setValueAtTime(1100, now);
+      bp.frequency.setValueAtTime(1150, now);
       bp.Q.setValueAtTime(1.2, now);
 
       const pressEnv = ctx.createGain();
       pressEnv.gain.setValueAtTime(0.0001, now);
-      pressEnv.gain.linearRampToValueAtTime(0.032 * scale, now + 0.003);
-      pressEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.02);
+      pressEnv.gain.linearRampToValueAtTime(0.075 * scale, now + 0.003);
+      pressEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
 
       osc.connect(lp);
       lp.connect(thumpEnv);
@@ -187,7 +187,7 @@ export function playUiFoley(
 
       osc.start(now);
       osc.stop(now + 0.072);
-      press.start(now, 0, 0.028);
+      press.start(now, 0, 0.03);
 
       osc.onended = () => {
         osc.disconnect();

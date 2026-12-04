@@ -1,4 +1,4 @@
-export type SampleInstrument = 'rhodes' | 'bass' | 'shimmer';
+export type SampleInstrument = 'rhodes' | 'piano' | 'bass' | 'shimmer';
 export type SampleDrum = 'kick' | 'snare' | 'rim' | 'hatClosed' | 'hatOpen';
 
 interface ManifestInstrumentEntry {
@@ -41,6 +41,7 @@ export class SampleLoader {
   private readonly ctx: AudioContext;
   private readonly instruments: Record<SampleInstrument, DecodedInstrumentSample[]> = {
     rhodes: [],
+    piano: [],
     bass: [],
     shimmer: [],
   };
@@ -103,7 +104,12 @@ export class SampleLoader {
 
       const tasks: Promise<void>[] = [];
 
-      const instrumentNames: readonly SampleInstrument[] = ['rhodes', 'bass', 'shimmer'];
+      const instrumentNames: readonly SampleInstrument[] = [
+        'rhodes',
+        'piano',
+        'bass',
+        'shimmer',
+      ];
       for (const inst of instrumentNames) {
         const entries = manifest.instruments?.[inst];
         if (!Array.isArray(entries)) continue;
@@ -156,6 +162,7 @@ export class SampleLoader {
 
       const decodedCount =
         this.instruments.rhodes.length +
+        this.instruments.piano.length +
         this.instruments.bass.length +
         this.instruments.shimmer.length +
         Object.keys(this.drums).length;
@@ -233,8 +240,15 @@ export class SampleLoader {
     }
 
     const env = this.ctx.createGain();
-    const attack = instrument === 'shimmer' ? 0.022 : 0.008;
-    const release = instrument === 'shimmer' ? 0.65 : instrument === 'bass' ? 0.14 : 0.34;
+    const attack = instrument === 'shimmer' ? 0.022 : instrument === 'piano' ? 0.01 : 0.008;
+    const release =
+      instrument === 'shimmer'
+        ? 0.65
+        : instrument === 'bass'
+          ? 0.14
+          : instrument === 'piano'
+            ? 0.42
+            : 0.34;
     const effectiveBufferSec = nearest.buffer.duration / Math.max(0.25, playbackRate);
     const noteEnd = Math.min(startTime + safeDuration + release, startTime + effectiveBufferSec);
     const releaseStart = Math.max(startTime + attack + 0.02, noteEnd - release);
@@ -305,6 +319,7 @@ export class SampleLoader {
     }
 
     this.instruments.rhodes.length = 0;
+    this.instruments.piano.length = 0;
     this.instruments.bass.length = 0;
     this.instruments.shimmer.length = 0;
     delete this.drums.kick;

@@ -613,6 +613,7 @@ export function App() {
               onNextVariation={handleNextVariation}
               timerState={timer.state}
               onTimerToggle={timer.toggle}
+              celestial={celestial}
             />,
             pip.container,
           )

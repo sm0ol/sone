@@ -13,6 +13,18 @@
       { "midi": 68, "note": "Ab4", "url": "/samples/rhodes/Ab4.mp3" },
       { "midi": 72, "note": "C5", "url": "/samples/rhodes/C5.mp3" }
     ],
+    "piano": [
+      { "midi": 36, "note": "C2", "url": "/samples/piano/C2.mp3" },
+      { "midi": 40, "note": "E2", "url": "/samples/piano/E2.mp3" },
+      { "midi": 44, "note": "Ab2", "url": "/samples/piano/Ab2.mp3" },
+      { "midi": 48, "note": "C3", "url": "/samples/piano/C3.mp3" },
+      { "midi": 52, "note": "E3", "url": "/samples/piano/E3.mp3" },
+      { "midi": 56, "note": "Ab3", "url": "/samples/piano/Ab3.mp3" },
+      { "midi": 60, "note": "C4", "url": "/samples/piano/C4.mp3" },
+      { "midi": 64, "note": "E4", "url": "/samples/piano/E4.mp3" },
+      { "midi": 68, "note": "Ab4", "url": "/samples/piano/Ab4.mp3" },
+      { "midi": 72, "note": "C5", "url": "/samples/piano/C5.mp3" }
+    ],
     "bass": [
       { "midi": 28, "note": "E1", "url": "/samples/bass/E1.mp3" },
       { "midi": 33, "note": "A1", "url": "/samples/bass/A1.mp3" },

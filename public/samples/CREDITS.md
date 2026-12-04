@@ -4,11 +4,14 @@ All audio samples bundled in `public/samples/` are 100% open-licensed (MIT, CC-B
 
 ---
 
-## Melodic Instruments (`rhodes/`, `bass/`, `shimmer/`)
+## Melodic Instruments (`rhodes/`, `piano/`, `bass/`, `shimmer/`)
 
 - **Rhodes Electric Piano** (`rhodes/C2.mp3` – `C5.mp3`, 10 samples):
   - Source SoundFont: **FluidR3_GM** (`electric_piano_1`) by Frank Wen — **MIT License**
   - Pre-rendered MP3 distribution: [`gleitz/midi-js-soundfonts`](https://github.com/gleitz/midi-js-soundfonts) (`https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/electric_piano_1-mp3/`) — **CC-BY 3.0**
+- **Acoustic Grand / Felt Piano** (`piano/C2.mp3` – `C5.mp3`, 10 samples):
+  - Source SoundFont: **FluidR3_GM** (`acoustic_grand_piano`) by Frank Wen — **MIT License**
+  - Pre-rendered MP3 distribution: [`gleitz/midi-js-soundfonts`](https://github.com/gleitz/midi-js-soundfonts) (`https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/acoustic_grand_piano-mp3/`) — **CC-BY 3.0**
 - **Warm Fingered Bass** (`bass/E1.mp3` – `C3.mp3`, 5 samples):
   - Source SoundFont: **FluidR3_GM** (`electric_bass_finger`) by Frank Wen — **MIT License**
   - Pre-rendered MP3 distribution: [`gleitz/midi-js-soundfonts`](https://github.com/gleitz/midi-js-soundfonts) (`https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/electric_bass_finger-mp3/`) — **CC-BY 3.0**

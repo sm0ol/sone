@@ -14,11 +14,13 @@ interface LofiChord {
   name: string;
   /** Bass root MIDI (octave 2, ~36–47) */
   bassMidi: number;
-  /** 4-note smooth jazz voice-led Rhodes voicing (tight shared-tone guide-tone motion) */
+  /** 4-note smooth jazz voice-led chord voicing */
   voicing: readonly [number, number, number, number];
   /** Optional passing bass note MIDI for beat 4 pickup */
   pickupMidi: number;
 }
+
+type KeyTimbreMode = 'felt-piano' | 'layered-keys' | 'dusty-rhodes';
 
 type GrooveArchetype =
   | 'boom-bap'
@@ -35,21 +37,38 @@ type ArticulationStyle =
 
 interface GrooveSpec {
   id: GrooveArchetype;
-  swingRatio: number; // > 1 pushes odd 16ths late (e.g. 1.13 = warm J-Dilla swing, 1.04 = tight focus pulse)
+  swingRatio: number;
   kick: readonly number[];
   snare: readonly number[];
   rim: readonly number[];
   hat: readonly number[];
   openHat: readonly number[];
-  /** Soft muted kick LP cutoff (lower for Brain.fm-style minimal-pulse) */
   kickSoftnessHz: number;
-  /** Optional floating kalimba accent probability per bar */
   kalimbaAccentProb: number;
 }
 
+interface LeadNoteEvent {
+  /** 16th-note step inside a 2-bar (32-step) phrase (0..31) */
+  step: number;
+  /** Scale degree in key's 7-note diatonic scale (0..10, wraps octaves cleanly) */
+  degree: number;
+  /** Hold length in 16th notes (e.g. 3 = dotted 8th, 6 = dotted quarter, 8 = half note) */
+  durSteps: number;
+  /** Relative phrasing velocity (0..1) */
+  vel: number;
+  /** Optional expressive grace note 1 scale step below (~32ms before main note) */
+  grace?: boolean;
+}
+
+const TIMBRE_ORDER: readonly KeyTimbreMode[] = [
+  'felt-piano',
+  'layered-keys',
+  'dusty-rhodes',
+];
+
 const GROOVE_ORDER: readonly GrooveArchetype[] = [
-  'minimal-pulse',
   'boom-bap',
+  'minimal-pulse',
   'halftime-rim',
   'broken-neosoul',
   'beatless-drift',
@@ -58,34 +77,34 @@ const GROOVE_ORDER: readonly GrooveArchetype[] = [
 const ARTICULATION_ORDER: readonly ArticulationStyle[] = [
   'rolled-strum',
   'syncopated-comp',
-  'arpeggiated-pulse',
   'sparse-sustain',
+  'arpeggiated-pulse',
 ];
 
 const GROOVE_SPECS: Record<GrooveArchetype, GrooveSpec> = {
-  // 1. Classic warm dusty boom-bap pocket
+  // 1. Classic warm dusty LoFi Girl boom-bap pocket
   'boom-bap': {
     id: 'boom-bap',
     swingRatio: 1.14,
     kick: [0.92, 0, 0, 0, 0, 0, 0, 0.5, 0, 0, 0.8, 0, 0, 0, 0.32, 0],
-    snare: [0, 0, 0, 0, 0.8, 0, 0, 0, 0, 0, 0, 0, 0.84, 0, 0, 0.2],
+    snare: [0, 0, 0, 0, 0.78, 0, 0, 0, 0, 0, 0, 0, 0.82, 0, 0, 0.2],
     rim: [0, 0, 0, 0, 0, 0, 0, 0.24, 0, 0.18, 0, 0, 0, 0, 0, 0],
-    hat: [0.5, 0, 0.3, 0, 0.44, 0, 0.34, 0.16, 0.48, 0, 0.32, 0, 0.44, 0, 0, 0.18],
-    openHat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.24, 0],
-    kickSoftnessHz: 240,
+    hat: [0.48, 0, 0.28, 0, 0.42, 0, 0.32, 0.16, 0.46, 0, 0.3, 0, 0.42, 0, 0, 0.18],
+    openHat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.22, 0],
+    kickSoftnessHz: 235,
     kalimbaAccentProb: 0.22,
   },
-  // 2. Spacious half-time pocket: wooden rimshot on beat 3, open air, floating kalimba
+  // 2. Spacious half-time pocket: wooden rimshot on beat 3, open air, floating piano/kalimba
   'halftime-rim': {
     id: 'halftime-rim',
     swingRatio: 1.12,
     kick: [0.88, 0, 0, 0, 0, 0, 0.44, 0, 0, 0, 0, 0.38, 0, 0, 0, 0],
     snare: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    rim: [0, 0, 0, 0, 0, 0, 0, 0, 0.72, 0, 0, 0, 0, 0, 0.24, 0],
-    hat: [0.36, 0, 0, 0.22, 0.32, 0, 0.26, 0, 0.4, 0, 0.22, 0, 0.3, 0, 0, 0.18],
-    openHat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.28, 0],
+    rim: [0, 0, 0, 0, 0, 0, 0, 0, 0.7, 0, 0, 0, 0, 0, 0.24, 0],
+    hat: [0.34, 0, 0, 0.2, 0.3, 0, 0.24, 0, 0.38, 0, 0.2, 0, 0.28, 0, 0, 0.16],
+    openHat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.26, 0],
     kickSoftnessHz: 210,
-    kalimbaAccentProb: 0.72,
+    kalimbaAccentProb: 0.65,
   },
   // 3. Brain.fm-style hypnotic Focus groove: muted low kick pulse, soft syncopated hats, NO heavy snare backbeat
   'minimal-pulse': {
@@ -97,7 +116,7 @@ const GROOVE_SPECS: Record<GrooveArchetype, GrooveSpec> = {
     hat: [0.24, 0.14, 0.36, 0.12, 0.24, 0.14, 0.34, 0.15, 0.24, 0.14, 0.36, 0.12, 0.24, 0.16, 0.34, 0.14],
     openHat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     kickSoftnessHz: 155,
-    kalimbaAccentProb: 0.4,
+    kalimbaAccentProb: 0.35,
   },
   // 4. Syncopated off-beat Neo-Soul / Dilla pocket
   'broken-neosoul': {
@@ -109,9 +128,9 @@ const GROOVE_SPECS: Record<GrooveArchetype, GrooveSpec> = {
     hat: [0.44, 0, 0.28, 0.18, 0.4, 0, 0, 0.22, 0.46, 0, 0.3, 0, 0.42, 0.16, 0.32, 0],
     openHat: [0, 0, 0, 0, 0, 0, 0.26, 0, 0, 0, 0, 0, 0, 0, 0, 0.2],
     kickSoftnessHz: 225,
-    kalimbaAccentProb: 0.35,
+    kalimbaAccentProb: 0.32,
   },
-  // 5. Beatless drift: drums drop out completely for 8–12 bars of floating Rhodes + bass + kalimba swells
+  // 5. Beatless drift: drums drop out completely for 8–12 bars of floating piano/Rhodes + bass
   'beatless-drift': {
     id: 'beatless-drift',
     swingRatio: 1.08,
@@ -121,168 +140,243 @@ const GROOVE_SPECS: Record<GrooveArchetype, GrooveSpec> = {
     hat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     openHat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     kickSoftnessHz: 180,
-    kalimbaAccentProb: 0.82,
+    kalimbaAccentProb: 0.72,
   },
 };
 
 /**
- * 16 varied 4-bar jazz/lo-fi progressions (4 per key across Cm, Dm, Fmaj, Gm)
- * with genuine shared-tone minimal-movement jazz voice-leading.
+ * 20 emotional LoFi Girl & Neo-Soul jazz 4-bar progressions (5 per key across Cm, Dm, Fmaj, Gm)
+ * featuring nostalgic minor arcs (i9->bVImaj7->bIIImaj7->bVII6, iv9->bVII13->bIIImaj9->i9,
+ * i(add9)->bVII6->bVImaj7->V7b9, iiø7->V7#9->im9->bVI9) with smooth voice-leading.
  */
 const LOFI_PROGRESSIONS: readonly (readonly (readonly LofiChord[])[])[] = [
-  // 0: C minor
+  // 0: C minor (5 progressions)
   [
+    // Classic LoFi Girl melancholic i9 -> bVImaj7 -> bIIImaj7 -> bVII6
     [
       { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 43 },
-      { name: 'Fm9', bassMidi: 41, voicing: [51, 55, 56, 60], pickupMidi: 44 },
-      { name: 'Abmaj7', bassMidi: 44, voicing: [51, 55, 60, 63], pickupMidi: 43 },
-      { name: 'G7b13', bassMidi: 43, voicing: [50, 53, 59, 63], pickupMidi: 41 },
+      { name: 'Abmaj7', bassMidi: 44, voicing: [51, 55, 56, 60], pickupMidi: 43 },
+      { name: 'Ebmaj7', bassMidi: 39, voicing: [50, 55, 58, 62], pickupMidi: 41 },
+      { name: 'Bb6', bassMidi: 46, voicing: [50, 55, 58, 60], pickupMidi: 43 },
     ],
-    [
-      { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 39 },
-      { name: 'Ebmaj9', bassMidi: 39, voicing: [50, 53, 55, 58], pickupMidi: 44 },
-      { name: 'Abmaj9', bassMidi: 44, voicing: [51, 55, 58, 60], pickupMidi: 41 },
-      { name: 'Dm7b5', bassMidi: 38, voicing: [50, 53, 56, 60], pickupMidi: 43 },
-    ],
+    // Rainy window iv9 -> bVII13 -> bIIImaj9 -> i9
     [
       { name: 'Fm9', bassMidi: 41, voicing: [51, 55, 56, 60], pickupMidi: 46 },
       { name: 'Bb13', bassMidi: 46, voicing: [50, 53, 56, 60], pickupMidi: 43 },
       { name: 'Ebmaj9', bassMidi: 39, voicing: [50, 53, 55, 62], pickupMidi: 38 },
       { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 43 },
     ],
+    // Emotional descent i(add9) -> bVII6 -> bVImaj7 -> V7b9
     [
-      { name: 'Cm11', bassMidi: 36, voicing: [51, 53, 58, 62], pickupMidi: 43 },
-      { name: 'Gm9', bassMidi: 43, voicing: [50, 53, 57, 62], pickupMidi: 44 },
-      { name: 'Abmaj7', bassMidi: 44, voicing: [51, 55, 56, 60], pickupMidi: 46 },
-      { name: 'Bb6/9', bassMidi: 46, voicing: [50, 55, 58, 60], pickupMidi: 43 },
+      { name: 'Cm(add9)', bassMidi: 36, voicing: [51, 55, 60, 62], pickupMidi: 48 },
+      { name: 'Bb6', bassMidi: 46, voicing: [50, 55, 58, 62], pickupMidi: 44 },
+      { name: 'Abmaj7', bassMidi: 44, voicing: [51, 55, 56, 60], pickupMidi: 43 },
+      { name: 'G7b9', bassMidi: 43, voicing: [50, 53, 56, 59], pickupMidi: 41 },
+    ],
+    // Midnight jazz iiø7 -> V7#9 -> im9 -> bVI9
+    [
+      { name: 'Dm7b5', bassMidi: 38, voicing: [50, 53, 56, 60], pickupMidi: 43 },
+      { name: 'G7#9', bassMidi: 43, voicing: [50, 53, 59, 63], pickupMidi: 41 },
+      { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 43 },
+      { name: 'Abmaj9', bassMidi: 44, voicing: [51, 55, 58, 60], pickupMidi: 43 },
+    ],
+    // Warm Fm-rooted melancholic study arc (relative subdominant minor feel!)
+    [
+      { name: 'Fm9', bassMidi: 41, voicing: [51, 55, 56, 60], pickupMidi: 44 },
+      { name: 'Dbmaj7', bassMidi: 37, voicing: [49, 53, 56, 60], pickupMidi: 41 },
+      { name: 'Abmaj7', bassMidi: 44, voicing: [51, 55, 56, 60], pickupMidi: 43 },
+      { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 43 },
     ],
   ],
-  // 1: D minor
+  // 1: D minor (5 progressions)
   [
+    // Classic LoFi Girl melancholic i9 -> bVImaj7 -> bIIImaj7 -> bVII6
     [
-      { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 45 },
-      { name: 'G13', bassMidi: 43, voicing: [52, 53, 57, 59], pickupMidi: 41 },
-      { name: 'Cmaj9', bassMidi: 36, voicing: [50, 52, 55, 59], pickupMidi: 43 },
-      { name: 'A7alt', bassMidi: 45, voicing: [49, 53, 55, 60], pickupMidi: 43 },
+      { name: 'Dm9', bassMidi: 38, voicing: [53, 57, 60, 64], pickupMidi: 45 },
+      { name: 'Bbmaj7', bassMidi: 46, voicing: [53, 57, 58, 62], pickupMidi: 45 },
+      { name: 'Fmaj7', bassMidi: 41, voicing: [52, 57, 60, 64], pickupMidi: 43 },
+      { name: 'C6', bassMidi: 36, voicing: [52, 57, 60, 62], pickupMidi: 45 },
     ],
+    // Emotional descent i(add9) -> bVII6 -> bVImaj7 -> V7b9
     [
-      { name: 'Dm9', bassMidi: 38, voicing: [53, 57, 60, 64], pickupMidi: 43 },
-      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 46 },
-      { name: 'Bbmaj7', bassMidi: 46, voicing: [53, 57, 62, 65], pickupMidi: 45 },
-      { name: 'A7b13', bassMidi: 45, voicing: [52, 55, 61, 65], pickupMidi: 43 },
+      { name: 'Dm(add9)', bassMidi: 38, voicing: [53, 57, 62, 64], pickupMidi: 48 },
+      { name: 'C6', bassMidi: 36, voicing: [52, 57, 60, 64], pickupMidi: 46 },
+      { name: 'Bbmaj7', bassMidi: 46, voicing: [53, 57, 58, 62], pickupMidi: 45 },
+      { name: 'A7b9', bassMidi: 45, voicing: [52, 55, 58, 61], pickupMidi: 43 },
     ],
+    // Midnight jazz iiø7 -> V7#9 -> im9 -> bVI9
+    [
+      { name: 'Em7b5', bassMidi: 40, voicing: [52, 55, 58, 62], pickupMidi: 45 },
+      { name: 'A7#9', bassMidi: 45, voicing: [52, 55, 61, 65], pickupMidi: 43 },
+      { name: 'Dm9', bassMidi: 38, voicing: [53, 57, 60, 64], pickupMidi: 45 },
+      { name: 'Bbmaj9', bassMidi: 46, voicing: [53, 57, 60, 62], pickupMidi: 45 },
+    ],
+    // Rainy study iv9 -> bVII13 -> bIIImaj9 -> i9
     [
       { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 48 },
       { name: 'C13', bassMidi: 36, voicing: [52, 55, 58, 62], pickupMidi: 41 },
       { name: 'Fmaj9', bassMidi: 41, voicing: [52, 55, 57, 60], pickupMidi: 40 },
       { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 45 },
     ],
+    // Golden jazz ii9 -> V13 -> Imaj9 -> VI7alt
     [
-      { name: 'Dm11', bassMidi: 38, voicing: [53, 55, 60, 64], pickupMidi: 45 },
-      { name: 'Am9', bassMidi: 45, voicing: [52, 55, 59, 64], pickupMidi: 46 },
-      { name: 'Bbmaj9', bassMidi: 46, voicing: [53, 57, 60, 62], pickupMidi: 48 },
-      { name: 'C9sus4', bassMidi: 36, voicing: [53, 55, 58, 62], pickupMidi: 45 },
+      { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 45 },
+      { name: 'G13', bassMidi: 43, voicing: [52, 53, 57, 59], pickupMidi: 41 },
+      { name: 'Cmaj9', bassMidi: 36, voicing: [50, 52, 55, 59], pickupMidi: 43 },
+      { name: 'A7alt', bassMidi: 45, voicing: [49, 53, 55, 60], pickupMidi: 43 },
     ],
   ],
-  // 2: F major
+  // 2: F major / D minor nostalgic (5 progressions)
   [
+    // Bittersweet vi9 -> IVmaj7 -> Imaj9 -> V6
+    [
+      { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 45 },
+      { name: 'Bbmaj7', bassMidi: 46, voicing: [53, 57, 58, 62], pickupMidi: 45 },
+      { name: 'Fmaj9', bassMidi: 41, voicing: [52, 55, 57, 60], pickupMidi: 43 },
+      { name: 'C6/9', bassMidi: 36, voicing: [52, 55, 57, 62], pickupMidi: 43 },
+    ],
+    // Classic Warm I-vi-ii-V
     [
       { name: 'Fmaj9', bassMidi: 41, voicing: [52, 55, 57, 60], pickupMidi: 45 },
       { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 43 },
       { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 48 },
       { name: 'C13', bassMidi: 36, voicing: [52, 55, 58, 62], pickupMidi: 43 },
     ],
-    [
-      { name: 'Bbmaj9', bassMidi: 46, voicing: [53, 57, 60, 62], pickupMidi: 45 },
-      { name: 'Am7', bassMidi: 45, voicing: [52, 55, 60, 64], pickupMidi: 43 },
-      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 48 },
-      { name: 'C9sus4', bassMidi: 36, voicing: [53, 55, 58, 62], pickupMidi: 43 },
-    ],
-    [
-      { name: 'Fmaj9', bassMidi: 41, voicing: [52, 55, 57, 60], pickupMidi: 45 },
-      { name: 'A7b13', bassMidi: 45, voicing: [52, 55, 58, 61], pickupMidi: 43 },
-      { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 41 },
-      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 48 },
-    ],
+    // Cozy Café Imaj7 -> iv9 (borrowed minor!) -> iii7 -> vi9
     [
       { name: 'Fmaj7', bassMidi: 41, voicing: [52, 57, 60, 64], pickupMidi: 46 },
       { name: 'Bbm9', bassMidi: 46, voicing: [53, 56, 60, 61], pickupMidi: 45 },
       { name: 'Am9', bassMidi: 45, voicing: [52, 55, 59, 64], pickupMidi: 43 },
       { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 43 },
     ],
-  ],
-  // 3: G minor
-  [
+    // Sunlit IVmaj9 -> iii7 -> ii9 -> V9sus4
     [
+      { name: 'Bbmaj9', bassMidi: 46, voicing: [53, 57, 60, 62], pickupMidi: 45 },
+      { name: 'Am7', bassMidi: 45, voicing: [52, 55, 60, 64], pickupMidi: 43 },
       { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 48 },
-      { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 43 },
-      { name: 'Ebmaj7', bassMidi: 39, voicing: [50, 55, 58, 62], pickupMidi: 38 },
-      { name: 'D7b13', bassMidi: 38, voicing: [51, 54, 57, 60], pickupMidi: 45 },
+      { name: 'C9sus4', bassMidi: 36, voicing: [53, 55, 58, 62], pickupMidi: 43 },
     ],
+    // Secondary dominant melancholic Fmaj9 -> A7b13 -> Dm9 -> Gm9
     [
-      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 41 },
-      { name: 'F9', bassMidi: 41, voicing: [51, 55, 57, 60], pickupMidi: 39 },
-      { name: 'Ebmaj9', bassMidi: 39, voicing: [50, 53, 55, 58], pickupMidi: 38 },
-      { name: 'D7alt', bassMidi: 38, voicing: [51, 54, 58, 60], pickupMidi: 45 },
+      { name: 'Fmaj9', bassMidi: 41, voicing: [52, 55, 57, 60], pickupMidi: 45 },
+      { name: 'A7b13', bassMidi: 45, voicing: [52, 55, 58, 61], pickupMidi: 43 },
+      { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 41 },
+      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 48 },
     ],
+  ],
+  // 3: G minor (5 progressions)
+  [
+    // Classic LoFi Girl melancholic i9 -> bVImaj7 -> bIIImaj7 -> bVII6
+    [
+      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 46 },
+      { name: 'Ebmaj7', bassMidi: 39, voicing: [50, 55, 58, 62], pickupMidi: 38 },
+      { name: 'Bbmaj7', bassMidi: 46, voicing: [50, 53, 57, 62], pickupMidi: 45 },
+      { name: 'F6', bassMidi: 41, voicing: [50, 53, 57, 60], pickupMidi: 43 },
+    ],
+    // Emotional descent i(add9) -> bVII6 -> bVImaj7 -> V7b9
+    [
+      { name: 'Gm(add9)', bassMidi: 43, voicing: [55, 57, 58, 62], pickupMidi: 45 },
+      { name: 'F6', bassMidi: 41, voicing: [53, 57, 60, 62], pickupMidi: 39 },
+      { name: 'Ebmaj7', bassMidi: 39, voicing: [50, 55, 58, 62], pickupMidi: 38 },
+      { name: 'D7b9', bassMidi: 38, voicing: [51, 54, 57, 60], pickupMidi: 45 },
+    ],
+    // Midnight jazz iiø7 -> V7#9 -> im9 -> bVI9
+    [
+      { name: 'Am7b5', bassMidi: 45, voicing: [51, 55, 57, 60], pickupMidi: 38 },
+      { name: 'D7#9', bassMidi: 38, voicing: [51, 54, 58, 60], pickupMidi: 41 },
+      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 46 },
+      { name: 'Ebmaj9', bassMidi: 39, voicing: [50, 53, 55, 58], pickupMidi: 38 },
+    ],
+    // Rainy window iv9 -> bVII13 -> bIIImaj9 -> i9
     [
       { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 41 },
       { name: 'F13', bassMidi: 41, voicing: [50, 55, 57, 62], pickupMidi: 46 },
       { name: 'Bbmaj9', bassMidi: 46, voicing: [50, 53, 57, 60], pickupMidi: 45 },
       { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 38 },
     ],
+    // Deep Velvet i9 -> iv9 -> bVImaj7 -> V7b13
     [
-      { name: 'Gm11', bassMidi: 43, voicing: [53, 55, 58, 62], pickupMidi: 45 },
-      { name: 'Dm9', bassMidi: 38, voicing: [52, 53, 57, 60], pickupMidi: 39 },
-      { name: 'Ebmaj7', bassMidi: 39, voicing: [50, 55, 58, 62], pickupMidi: 45 },
-      { name: 'Am7b5', bassMidi: 45, voicing: [51, 55, 57, 60], pickupMidi: 38 },
+      { name: 'Gm9', bassMidi: 43, voicing: [53, 57, 58, 62], pickupMidi: 48 },
+      { name: 'Cm9', bassMidi: 36, voicing: [51, 55, 58, 62], pickupMidi: 43 },
+      { name: 'Ebmaj7', bassMidi: 39, voicing: [50, 55, 58, 62], pickupMidi: 38 },
+      { name: 'D7b13', bassMidi: 38, voicing: [51, 54, 57, 60], pickupMidi: 45 },
     ],
   ],
 ];
 
-// Sparse, meditative pentatonic top-line call-and-response motif shapes
-const TOP_LINE_MOTIFS: readonly (readonly { step: number; degree: number; vel: number }[])[] = [
+/**
+ * 6 lyrical 2-bar (32-step) right-hand Lo-Fi piano melody phrases.
+ * Evocative, human-phrased (grace notes, 8th & dotted-quarter sighs, generous breath rests) —
+ * study-friendly and nostalgic, never busy or frantic.
+ */
+const LYRICAL_LEAD_PHRASES: readonly (readonly LeadNoteEvent[])[] = [
+  // 1. Wistful rising sigh with grace-note bloom & long dotted-quarter resolution
   [
-    { step: 6, degree: 4, vel: 0.3 },
-    { step: 10, degree: 3, vel: 0.25 },
-    { step: 14, degree: 2, vel: 0.27 },
+    { step: 6, degree: 4, durSteps: 3, vel: 0.42 },
+    { step: 10, degree: 5, durSteps: 4, vel: 0.48, grace: true },
+    { step: 14, degree: 4, durSteps: 6, vel: 0.44 },
+    { step: 22, degree: 2, durSteps: 8, vel: 0.36 },
   ],
+  // 2. Late-night rainy descent (singable stepwise motif with gentle breath)
   [
-    { step: 4, degree: 2, vel: 0.29 },
-    { step: 8, degree: 3, vel: 0.26 },
-    { step: 11, degree: 4, vel: 0.23 },
+    { step: 4, degree: 7, durSteps: 4, vel: 0.45, grace: true },
+    { step: 8, degree: 6, durSteps: 2, vel: 0.38 },
+    { step: 10, degree: 4, durSteps: 6, vel: 0.44 },
+    { step: 20, degree: 3, durSteps: 3, vel: 0.36 },
+    { step: 24, degree: 2, durSteps: 8, vel: 0.34 },
   ],
+  // 3. Minimalist LoFi Girl 4-note hook (wide open air)
   [
-    { step: 8, degree: 1, vel: 0.27 },
-    { step: 12, degree: 2, vel: 0.24 },
+    { step: 8, degree: 2, durSteps: 3, vel: 0.4 },
+    { step: 12, degree: 4, durSteps: 6, vel: 0.46, grace: true },
+    { step: 22, degree: 3, durSteps: 2, vel: 0.36 },
+    { step: 24, degree: 0, durSteps: 8, vel: 0.38 },
   ],
+  // 4. Tender question-and-answer arch across 2 bars
   [
-    { step: 6, degree: 3, vel: 0.28 },
-    { step: 9, degree: 2, vel: 0.23 },
-    { step: 14, degree: 0, vel: 0.26 },
+    { step: 2, degree: 4, durSteps: 4, vel: 0.4 },
+    { step: 6, degree: 2, durSteps: 6, vel: 0.36 },
+    { step: 18, degree: 3, durSteps: 2, vel: 0.38 },
+    { step: 20, degree: 4, durSteps: 4, vel: 0.46, grace: true },
+    { step: 24, degree: 6, durSteps: 7, vel: 0.4 },
   ],
+  // 5. Soulful pentatonic float (dotted-quarter lyrical sustain)
   [
-    { step: 5, degree: 0, vel: 0.26 },
-    { step: 8, degree: 2, vel: 0.28 },
-    { step: 12, degree: 3, vel: 0.24 },
+    { step: 6, degree: 2, durSteps: 4, vel: 0.42 },
+    { step: 10, degree: 4, durSteps: 2, vel: 0.38 },
+    { step: 12, degree: 7, durSteps: 8, vel: 0.48, grace: true },
+    { step: 24, degree: 4, durSteps: 7, vel: 0.35 },
+  ],
+  // 6. Soft nocturnal cadence resolving warmly to the 9th / tonic
+  [
+    { step: 4, degree: 6, durSteps: 3, vel: 0.4 },
+    { step: 8, degree: 4, durSteps: 5, vel: 0.44 },
+    { step: 16, degree: 2, durSteps: 4, vel: 0.38, grace: true },
+    { step: 22, degree: 1, durSteps: 9, vel: 0.36 },
   ],
 ];
 
 /**
- * Pure-browser warm procedural + micro-sampled Lo-Fi engine (v2.1).
+ * Pure-browser warm LoFi Girl study-stream engine (v2.3).
  *
- * - Ultra-smooth, vibrato-free Rhodes electric piano (no wobbly tremolo; subtle < 3 cent analog micro-warmth)
- * - 5 rotating Groove Archetypes (`boom-bap`, `halftime-rim`, `minimal-pulse`, `broken-neosoul`, `beatless-drift`)
- * - 4 distinct Chord Articulation Styles (`rolled-strum`, `syncopated-comp`, `arpeggiated-pulse`, `sparse-sustain`)
- * - 16 jazz voice-led progressions + smooth register voicing shifts every 24–32 bars
- * - Sample-first Rhodes, bass, kalimba & dusty acoustic drums via SampleLoader with seamless synth fallback
+ * - Sample-first Warm Felt Piano (`'piano'` through cozy low-pass + warm body shelf),
+ *   Dusty Rhodes (`'rhodes'`), and Layered Felt Piano + Rhodes alternating across sections
+ * - 20 emotional melancholic minor & jazz 4-bar progressions across Cm, Dm, Fmaj, Gm
+ * - Expressive 2-bar Right-Hand Lo-Fi Piano Lead Melody generator (grace notes, lyrical sighs, breath rests)
+ * - 5 rotating Groove Archetypes + 4 Chord Articulation Styles + 8-bar +/-9% dynamic velocity breathing
+ * - Ultra-smooth tape warmth (< 2.5 cents micro-drift, zero vibrato wobble) + seamless synth fallback
  */
 export class LofiSynth {
   private readonly ctx: AudioContext;
   private readonly sampleLoader?: SampleLoader;
   private readonly outputNode: GainNode;
 
-  // Instrument buses (ultra-smooth Rhodes: subtle slow stereo chorus + plate reverb, NO wobbly tremolo!)
+  // Felt Piano bus (warm muted upright piano shaping -> preTapeBus + cozy studio reverb)
+  private readonly pianoBus: GainNode;
+  private readonly pianoWarmBody: BiquadFilterNode;
+  private readonly pianoFeltFilter: BiquadFilterNode;
+
+  // Rhodes bus (subtle slow stereo width + plate reverb, zero wobbly tremolo)
   private readonly rhodesBus: GainNode;
   private readonly rhodesChorusDelay: DelayNode;
   private readonly rhodesChorusLfo: OscillatorNode;
@@ -311,7 +405,8 @@ export class LofiSynth {
   private progressionIndex = 0;
   private grooveIndex = 0;
   private articulationIndex = 0;
-  private registerLift = false; // Smoothly shifts upper chord voices +1 octave for airy sections
+  private timbreIndex = 0; // Starts on warm 'felt-piano'
+  private registerLift = false;
   private bpm = 74;
   private brightness = 0.58;
 
@@ -330,7 +425,11 @@ export class LofiSynth {
   private barsInSection = 0;
   private sectionTargetBars = 16;
   private totalBarsPlayed = 0;
-  private activeMotifIndex = -1;
+
+  // 2-bar lyrical right-hand melody state (leaves calm breath bars between phrases)
+  private activePhraseIndex = -1;
+  private phraseAnchorBar = 0; // 0 or 2 (2-bar window inside 4-bar loop)
+  private phraseRestBarsRemaining = 0;
 
   private onHarmonyChange?: (info: HarmonyInfo) => void;
 
@@ -348,7 +447,22 @@ export class LofiSynth {
     this.outputNode.channelCount = 2;
     this.outputNode.channelCountMode = 'explicit';
 
-    // Smooth, pure Rhodes bus: gentle slow stereo width + velvet plate reverb (zero wobbly tremolo)
+    // 1. Warm Felt Piano chain (cozy muted upright felt timbre)
+    this.pianoBus = ctx.createGain();
+    this.pianoBus.gain.value = 0.78;
+
+    this.pianoWarmBody = ctx.createBiquadFilter();
+    this.pianoWarmBody.type = 'peaking';
+    this.pianoWarmBody.frequency.value = 320;
+    this.pianoWarmBody.Q.value = 0.8;
+    this.pianoWarmBody.gain.value = 2.6;
+
+    this.pianoFeltFilter = ctx.createBiquadFilter();
+    this.pianoFeltFilter.type = 'lowpass';
+    this.pianoFeltFilter.frequency.value = 1850;
+    this.pianoFeltFilter.Q.value = 0.55;
+
+    // 2. Smooth Rhodes chain: subtle slow stereo width + shared warm studio plate reverb
     this.rhodesBus = ctx.createGain();
     this.rhodesBus.gain.value = 0.72;
 
@@ -360,7 +474,7 @@ export class LofiSynth {
     this.rhodesChorusLfo.frequency.value = 0.32;
 
     this.rhodesChorusDepth = ctx.createGain();
-    this.rhodesChorusDepth.gain.value = 0.00075; // Subtle stereo sheen, zero audible vibrato
+    this.rhodesChorusDepth.gain.value = 0.00075;
 
     this.rhodesChorusWet = ctx.createGain();
     this.rhodesChorusWet.gain.value = 0.2;
@@ -368,14 +482,14 @@ export class LofiSynth {
     this.rhodesChorusLfo.connect(this.rhodesChorusDepth);
     this.rhodesChorusDepth.connect(this.rhodesChorusDelay.delayTime);
 
-    // Warm studio plate reverb generated in memory
+    // Warm studio plate reverb shared cleanly by Felt Piano & Rhodes
     this.rhodesReverb = ctx.createConvolver();
-    this.rhodesReverb.buffer = createReverbImpulseResponse(ctx, 2.0, 2.7, 3600);
+    this.rhodesReverb.buffer = createReverbImpulseResponse(ctx, 2.2, 2.6, 3400);
 
     this.rhodesReverbWet = ctx.createGain();
-    this.rhodesReverbWet.gain.value = 0.35;
+    this.rhodesReverbWet.gain.value = 0.38;
 
-    // Warm Bass bus (low-passed softly so sampled finger bass sits round & warm)
+    // 3. Warm Bass bus
     this.bassBus = ctx.createGain();
     this.bassBus.gain.value = 0.72;
 
@@ -384,7 +498,7 @@ export class LofiSynth {
     this.bassWarmFilter.frequency.value = 450;
     this.bassWarmFilter.Q.value = 0.65;
 
-    // Dusty Drum bus
+    // 4. Dusty Drum bus
     this.drumBus = ctx.createGain();
     this.drumBus.gain.value = 0.64;
 
@@ -393,7 +507,7 @@ export class LofiSynth {
     this.drumDustFilter.frequency.value = 5200;
     this.drumDustFilter.Q.value = 0.55;
 
-    // Master tape chain: ultra-gentle warmth (< 3 cents slow drift, ZERO pitch wobble/flutter)
+    // 5. Master tape chain (< 2.5 cents silky analog micro-drift, zero vibrato wobble)
     this.preTapeBus = ctx.createGain();
     this.preTapeBus.gain.value = 0.92;
 
@@ -409,7 +523,7 @@ export class LofiSynth {
     this.wowLfo.frequency.value = 0.22;
 
     this.wowDepth = ctx.createGain();
-    this.wowDepth.gain.value = 0.00016; // < 2.5 cents silky analog micro-drift
+    this.wowDepth.gain.value = 0.00016;
 
     this.wowLfo.connect(this.wowDepth);
     this.wowDepth.connect(this.tapeDelay.delayTime);
@@ -419,12 +533,19 @@ export class LofiSynth {
     this.warmthFilter.frequency.value = 3200;
     this.warmthFilter.Q.value = 0.62;
 
-    // Wire Rhodes chain -> preTapeBus
+    // Wire Felt Piano chain -> preTapeBus + lush studio reverb
+    this.pianoBus.connect(this.pianoWarmBody);
+    this.pianoWarmBody.connect(this.pianoFeltFilter);
+    this.pianoFeltFilter.connect(this.preTapeBus);
+    this.pianoFeltFilter.connect(this.rhodesReverb);
+
+    // Wire Rhodes chain -> preTapeBus + chorus + reverb
     this.rhodesBus.connect(this.preTapeBus);
     this.rhodesBus.connect(this.rhodesChorusDelay);
     this.rhodesChorusDelay.connect(this.rhodesChorusWet);
     this.rhodesChorusWet.connect(this.preTapeBus);
     this.rhodesBus.connect(this.rhodesReverb);
+
     this.rhodesReverb.connect(this.rhodesReverbWet);
     this.rhodesReverbWet.connect(this.preTapeBus);
 
@@ -470,10 +591,10 @@ export class LofiSynth {
     return ARTICULATION_ORDER[this.articulationIndex % ARTICULATION_ORDER.length];
   }
 
-  /**
-   * Computes current voicing with optional smooth airy register lift (drop-2 / upper spread)
-   * so long sections move naturally between cozy low chords and open airy chords.
-   */
+  private getCurrentTimbre(): KeyTimbreMode {
+    return TIMBRE_ORDER[this.timbreIndex % TIMBRE_ORDER.length];
+  }
+
   private getVoicingForSection(
     voicing: readonly [number, number, number, number]
   ): readonly [number, number, number, number] {
@@ -502,7 +623,9 @@ export class LofiSynth {
     this.barsInSection = 0;
     this.sectionTargetBars = 16;
     this.totalBarsPlayed = 0;
-    this.activeMotifIndex = -1;
+    this.activePhraseIndex = 0;
+    this.phraseAnchorBar = 0;
+    this.phraseRestBarsRemaining = 0;
     this.nextStepTime = now + 0.06;
 
     smoothParam(this.outputNode.gain, clamp(mixGain, 0, 1), now, 0.08);
@@ -535,9 +658,6 @@ export class LofiSynth {
     }
   }
 
-  /**
-   * Called slowly (~2 Hz) by the engine Macro-Director to evolve filter warmth & motif density.
-   */
   setMacroState(openness: number, density: number): void {
     if (this.disposed) return;
     this.macroOpenness = clamp(openness, 0, 1);
@@ -548,8 +668,8 @@ export class LofiSynth {
   }
 
   /**
-   * Jumps immediately to a genuinely different Groove Archetype, Chord Articulation Style,
-   * and 4-bar chord progression so `New Variation` feels fresh right away.
+   * Jumps immediately to a genuinely fresh Keyboard Timbre (Felt Piano / Layered / Rhodes),
+   * Groove Archetype, Articulation Style, and Melancholic Jazz Progression.
    */
   nextVariation(): void {
     if (this.disposed) return;
@@ -557,8 +677,12 @@ export class LofiSynth {
     this.progressionIndex = (this.progressionIndex + 1) % progs.length;
     this.grooveIndex = (this.grooveIndex + 1) % GROOVE_ORDER.length;
     this.articulationIndex = (this.articulationIndex + 1) % ARTICULATION_ORDER.length;
+    this.timbreIndex = (this.timbreIndex + 1) % TIMBRE_ORDER.length;
     this.registerLift = !this.registerLift;
     this.barsInSection = 0;
+    this.phraseRestBarsRemaining = 0;
+    this.activePhraseIndex =
+      (Math.max(0, this.activePhraseIndex) + 1) % LYRICAL_LEAD_PHRASES.length;
     const groove = this.getCurrentGroove();
     this.sectionTargetBars = groove.id === 'beatless-drift' ? 8 : 16;
     this.notifyHarmony();
@@ -567,30 +691,28 @@ export class LofiSynth {
   private advanceSection(): void {
     const progs = LOFI_PROGRESSIONS[this.keyIndex];
 
-    // Pick a different Groove Archetype (avoid repeating the exact same groove)
     const stepChoices = [1, 2, 3];
     const grooveJump = stepChoices[Math.floor(Math.random() * stepChoices.length)];
     this.grooveIndex = (this.grooveIndex + grooveJump) % GROOVE_ORDER.length;
+    this.timbreIndex = (this.timbreIndex + 1) % TIMBRE_ORDER.length;
 
-    // Pick a fresh Chord Articulation Style that complements the groove
     const nextGroove = this.getCurrentGroove();
     if (nextGroove.id === 'beatless-drift') {
-      this.articulationIndex = Math.random() < 0.55 ? 3 : 0; // sparse-sustain or rolled-strum
-      this.sectionTargetBars = 8 + Math.floor(Math.random() * 5); // 8–12 bar breather
+      this.articulationIndex = Math.random() < 0.55 ? 2 : 0; // sparse-sustain or rolled-strum
+      this.sectionTargetBars = 8 + Math.floor(Math.random() * 5);
     } else if (nextGroove.id === 'minimal-pulse') {
-      this.articulationIndex = Math.random() < 0.5 ? 2 : 1; // arpeggiated-pulse or syncopated-comp
-      this.sectionTargetBars = 16 + Math.floor(Math.random() * 9); // 16–24 bars
+      this.articulationIndex = Math.random() < 0.5 ? 3 : 1; // arpeggiated-pulse or syncopated-comp
+      this.sectionTargetBars = 16 + Math.floor(Math.random() * 9);
     } else {
       this.articulationIndex =
         (this.articulationIndex + 1 + Math.floor(Math.random() * 2)) %
         ARTICULATION_ORDER.length;
-      this.sectionTargetBars = 16 + Math.floor(Math.random() * 9); // 16–24 bars
+      this.sectionTargetBars = 16 + Math.floor(Math.random() * 9);
     }
 
     this.progressionIndex = (this.progressionIndex + 1) % progs.length;
     this.barsInSection = 0;
 
-    // Smooth harmonic register shift roughly every 24–32 bars
     if (this.totalBarsPlayed >= 24 && Math.random() < 0.6) {
       this.registerLift = !this.registerLift;
     }
@@ -598,7 +720,6 @@ export class LofiSynth {
 
   /**
    * Lookahead 16th-note scheduler invoked every ~25 ms by SchedulerClock.
-   * Schedules audio events 120 ms ahead on AudioContext's hardware sample clock.
    */
   tick(isAudible: boolean): void {
     if (this.disposed || !this.active || !this.started) return;
@@ -606,7 +727,6 @@ export class LofiSynth {
     const now = this.ctx.currentTime;
     const lookaheadSec = 0.12;
 
-    // Guard against huge catch-up bursts after OS sleep/suspend
     if (this.nextStepTime < now - 0.3) {
       this.nextStepTime = now + 0.05;
     }
@@ -621,23 +741,36 @@ export class LofiSynth {
           this.barsInSection++;
         }
 
-        // Rotate smoothly into a fresh groove/articulation/progression at bar boundaries
         if (barIndex === 0 && this.barsInSection >= this.sectionTargetBars) {
           this.advanceSection();
         }
 
-        const articulation = this.getCurrentArticulation();
-        const motifBaseProb =
-          articulation === 'sparse-sustain'
-            ? 0.52
-            : articulation === 'arpeggiated-pulse'
-              ? 0.16
-              : 0.28;
-        const motifProb = clamp(motifBaseProb + (this.macroDensity - 0.5) * 0.26, 0.12, 0.78);
-        this.activeMotifIndex =
-          Math.random() < motifProb
-            ? Math.floor(Math.random() * TOP_LINE_MOTIFS.length)
-            : -1;
+        // Manage 2-bar lyrical right-hand piano lead phrases with calm 1–2 bar breath rests
+        if (barIndex === 0 || barIndex === 2) {
+          if (this.phraseRestBarsRemaining > 0) {
+            this.phraseRestBarsRemaining--;
+            this.activePhraseIndex = -1;
+          } else {
+            const articulation = this.getCurrentArticulation();
+            const baseProb =
+              articulation === 'sparse-sustain'
+                ? 0.8
+                : articulation === 'arpeggiated-pulse'
+                  ? 0.42
+                  : 0.68;
+            const phraseProb = clamp(baseProb + (this.macroDensity - 0.5) * 0.22, 0.3, 0.88);
+            if (Math.random() < phraseProb) {
+              this.activePhraseIndex = Math.floor(
+                Math.random() * LYRICAL_LEAD_PHRASES.length
+              );
+              this.phraseAnchorBar = barIndex;
+              // Always leave 1 calm 2-bar breather after ~60% of phrases so melodies feel human
+              this.phraseRestBarsRemaining = Math.random() < 0.62 ? 1 : 0;
+            } else {
+              this.activePhraseIndex = -1;
+            }
+          }
+        }
 
         if (barIndex !== this.currentBar || this.currentStep === 0) {
           this.currentBar = barIndex;
@@ -665,6 +798,7 @@ export class LofiSynth {
     const voicing = this.getVoicingForSection(chord.voicing);
     const groove = this.getCurrentGroove();
     const articulation = this.getCurrentArticulation();
+    const timbre = this.getCurrentTimbre();
     const keyDef = getKeyDefinition(this.keyIndex);
 
     const sixteenthSec = 60 / this.bpm / 4;
@@ -672,9 +806,10 @@ export class LofiSynth {
     const dynBreath =
       1 + 0.09 * Math.sin(((this.totalBarsPlayed + stepInBar / 16) / 8) * Math.PI * 2);
 
-    // 1. Varied Rhodes / Kalimba Chord Articulation Styles
+    // 1. Warm Felt Piano / Dusty Rhodes / Layered Keys Chord Articulation
     this.scheduleChordArticulation(
       articulation,
+      timbre,
       voicing,
       barIndex,
       stepInBar,
@@ -683,42 +818,51 @@ export class LofiSynth {
       dynBreath
     );
 
-    // 2. Sparse, meditative Rhodes or Kalimba top-line call-and-response phrases
-    if (this.activeMotifIndex >= 0) {
-      const motif = TOP_LINE_MOTIFS[this.activeMotifIndex];
-      for (const note of motif) {
-        if (note.step === stepInBar) {
-          const semitone = keyDef.pentatonic[note.degree % keyDef.pentatonic.length];
-          const motifMidi = keyDef.rootMidi + 12 + semitone;
-          const micro = (Math.random() - 0.5) * 0.011;
-          const pan = 0.14 + (Math.random() - 0.5) * 0.22;
-          const t = Math.max(this.ctx.currentTime, stepTime + micro);
+    // 2. Expressive Right-Hand Lo-Fi Piano Lead Melody (2-bar lyrical phrases with grace notes)
+    if (this.activePhraseIndex >= 0) {
+      const barOffset = barIndex - this.phraseAnchorBar;
+      if (barOffset === 0 || barOffset === 1) {
+        const stepInPhrase = barOffset * 16 + stepInBar;
+        const phrase = LYRICAL_LEAD_PHRASES[this.activePhraseIndex];
 
-          if (
-            this.sampleLoader?.hasInstrument('shimmer') &&
-            Math.random() < groove.kalimbaAccentProb
-          ) {
-            this.triggerKalimbaSparkle(
-              motifMidi,
-              t,
-              sixteenthSec * 6,
-              note.vel * 0.72 * dynBreath,
-              pan
-            );
-          } else {
-            this.triggerRhodesNote(
-              motifMidi,
-              t,
-              sixteenthSec * 5.8,
-              note.vel * (0.86 + Math.random() * 0.2) * dynBreath,
-              pan
+        for (const ev of phrase) {
+          if (ev.step !== stepInPhrase) continue;
+
+          const scaleLen = keyDef.scale.length;
+          const octWrap = Math.floor(ev.degree / scaleLen) * 12;
+          const semitone = keyDef.scale[ev.degree % scaleLen];
+          // Lyrical upper-middle right-hand piano register (~F4 – G5)
+          const leadMidi = keyDef.rootMidi + 12 + octWrap + semitone;
+          const micro = (Math.random() - 0.5) * 0.014;
+          const t = Math.max(this.ctx.currentTime, stepTime + micro);
+          const pan = 0.08 + (Math.random() * 0.14);
+          const vel = clamp(ev.vel * (0.9 + Math.random() * 0.16) * dynBreath, 0.12, 0.85);
+          const durSec = sixteenthSec * ev.durSteps * 1.15;
+
+          // Optional delicate jazz grace note (~32ms before main note, 1 scale step below)
+          if (ev.grace) {
+            const graceDeg = Math.max(0, ev.degree - 1);
+            const gOct = Math.floor(graceDeg / scaleLen) * 12;
+            const gSemi = keyDef.scale[graceDeg % scaleLen];
+            const graceMidi = keyDef.rootMidi + 12 + gOct + gSemi;
+            const graceTime = Math.max(this.ctx.currentTime, t - 0.034);
+            this.triggerLeadVoice(
+              timbre,
+              groove,
+              graceMidi,
+              graceTime,
+              0.12,
+              vel * 0.48,
+              pan - 0.03
             );
           }
+
+          this.triggerLeadVoice(timbre, groove, leadMidi, t, durSec, vel, pan);
         }
       }
     }
 
-    // 3. Warm Round Bass following chord root (varies rhythm gently by groove archetype)
+    // 3. Warm Round Bass following chord root
     if (stepInBar === 0) {
       const bassDur =
         groove.id === 'beatless-drift' ? sixteenthSec * 14 : sixteenthSec * 10.5;
@@ -747,7 +891,6 @@ export class LofiSynth {
 
     const snareVel = groove.snare[stepInBar];
     if (snareVel > 0) {
-      // J-Dilla lazy snare pocket: laid back +10 to +16 ms
       const lazyLag = snareVel > 0.5 ? 0.01 + Math.random() * 0.006 : 0.005;
       const vel = clamp(snareVel * (0.88 + Math.random() * 0.16) * dynBreath, 0.1, 1);
       this.triggerSnare(stepTime + lazyLag, vel);
@@ -777,8 +920,35 @@ export class LofiSynth {
     }
   }
 
+  private triggerLeadVoice(
+    timbre: KeyTimbreMode,
+    groove: GrooveSpec,
+    midi: number,
+    startTime: number,
+    durationSec: number,
+    velocity: number,
+    pan: number
+  ): void {
+    // Prefer warm Felt Piano for lyrical study-stream melodies; occasionally sprinkle kalimba or Rhodes
+    if (
+      timbre === 'dusty-rhodes' &&
+      this.sampleLoader?.hasInstrument('shimmer') &&
+      Math.random() < groove.kalimbaAccentProb * 0.55
+    ) {
+      this.triggerKalimbaSparkle(midi, startTime, durationSec, velocity * 0.75, pan);
+      return;
+    }
+
+    if (timbre === 'felt-piano' || timbre === 'layered-keys') {
+      this.triggerFeltPianoNote(midi, startTime, durationSec, velocity, pan);
+    } else {
+      this.triggerRhodesNote(midi, startTime, durationSec, velocity, pan);
+    }
+  }
+
   private scheduleChordArticulation(
     style: ArticulationStyle,
+    timbre: KeyTimbreMode,
     voicing: readonly [number, number, number, number],
     barIndex: number,
     stepInBar: number,
@@ -788,25 +958,25 @@ export class LofiSynth {
   ): void {
     switch (style) {
       case 'rolled-strum': {
-        // Human-hand rolled chord (28–52 ms stagger per note, occasional downward gentle roll on bar 3)
         if (stepInBar === 0) {
           const reverse = barIndex === 3 && Math.random() < 0.45;
-          this.triggerRhodesChord(
+          this.triggerKeyChord(
+            timbre,
             voicing,
             stepTime,
             sixteenthSec * 14.5,
-            0.72 * dynBreath,
+            0.7 * dynBreath,
             0.032,
             reverse
           );
         } else if (stepInBar === 11 && Math.random() < 0.45) {
-          // Soft upper dyad echo (right-hand natural stereo spread)
-          this.triggerRhodesNote(voicing[2], stepTime, sixteenthSec * 4.5, 0.34 * dynBreath, 0.09);
-          this.triggerRhodesNote(
+          this.triggerKeyNote(timbre, voicing[2], stepTime, sixteenthSec * 4.5, 0.32 * dynBreath, 0.09);
+          this.triggerKeyNote(
+            timbre,
             voicing[3],
             stepTime + 0.024,
             sixteenthSec * 4.5,
-            0.3 * dynBreath,
+            0.28 * dynBreath,
             0.18
           );
         }
@@ -814,31 +984,33 @@ export class LofiSynth {
       }
 
       case 'syncopated-comp': {
-        // Classic jazz comping: beat-1 chord + anticipated syncopated push on step 6 or step 10
         if (stepInBar === 0) {
-          this.triggerRhodesChord(
+          this.triggerKeyChord(
+            timbre,
             voicing,
             stepTime,
             sixteenthSec * 6.5,
-            0.72 * dynBreath,
+            0.7 * dynBreath,
             0.014,
             false
           );
         } else if (stepInBar === 6 && Math.random() < 0.62) {
-          this.triggerRhodesChord(
+          this.triggerKeyChord(
+            timbre,
             voicing,
             stepTime,
             sixteenthSec * 4.2,
-            0.42 * dynBreath,
+            0.4 * dynBreath,
             0.012,
             false
           );
         } else if (stepInBar === 10 && Math.random() < 0.72) {
-          this.triggerRhodesChord(
+          this.triggerKeyChord(
+            timbre,
             voicing,
             stepTime,
             sixteenthSec * 5.8,
-            0.48 * dynBreath,
+            0.46 * dynBreath,
             0.016,
             false
           );
@@ -847,36 +1019,35 @@ export class LofiSynth {
       }
 
       case 'arpeggiated-pulse': {
-        // Broken-chord arpeggiated Rhodes + soft kalimba pulse across the bar (zero block-chord monotony!)
         const arpSteps: readonly number[] = [0, 3, 6, 8, 11, 14];
         const idx = arpSteps.indexOf(stepInBar);
         if (idx >= 0) {
-          // Anchor warm lower dyad softly on beat 1 (left-hand spread -0.16 / -0.05)
           if (stepInBar === 0) {
-            this.triggerRhodesNote(voicing[0], stepTime, sixteenthSec * 11, 0.56 * dynBreath, -0.16);
-            this.triggerRhodesNote(
+            this.triggerKeyNote(timbre, voicing[0], stepTime, sixteenthSec * 11, 0.54 * dynBreath, -0.16);
+            this.triggerKeyNote(
+              timbre,
               voicing[1],
               stepTime + 0.018,
               sixteenthSec * 10,
-              0.48 * dynBreath,
+              0.46 * dynBreath,
               -0.05
             );
           } else {
             const voiceOrder = [0, 2, 1, 3, 2, 3];
             const midi = voicing[voiceOrder[idx]];
             const pan = -0.16 + (idx / 5) * 0.34;
-            const vel = (idx === 3 ? 0.52 : 0.38) * dynBreath;
+            const vel = (idx === 3 ? 0.5 : 0.36) * dynBreath;
             const micro = (Math.random() - 0.5) * 0.008;
             const t = Math.max(this.ctx.currentTime, stepTime + micro);
 
             if (
               idx >= 3 &&
               this.sampleLoader?.hasInstrument('shimmer') &&
-              Math.random() < 0.45
+              Math.random() < 0.38
             ) {
-              this.triggerKalimbaSparkle(midi + 12, t, sixteenthSec * 5.5, vel * 0.62, pan);
+              this.triggerKalimbaSparkle(midi + 12, t, sixteenthSec * 5.5, vel * 0.6, pan);
             } else {
-              this.triggerRhodesNote(midi, t, sixteenthSec * 6.2, vel, pan);
+              this.triggerKeyNote(timbre, midi, t, sixteenthSec * 6.2, vel, pan);
             }
           }
         }
@@ -884,13 +1055,13 @@ export class LofiSynth {
       }
 
       case 'sparse-sustain': {
-        // Lush whole-bar warm sustained voicing, leaving spacious room for top-line phrases & bass
         if (stepInBar === 0) {
-          this.triggerRhodesChord(
+          this.triggerKeyChord(
+            timbre,
             voicing,
             stepTime,
             sixteenthSec * 16.5,
-            0.66 * dynBreath,
+            0.64 * dynBreath,
             0.024,
             false
           );
@@ -900,7 +1071,8 @@ export class LofiSynth {
     }
   }
 
-  private triggerRhodesChord(
+  private triggerKeyChord(
+    timbre: KeyTimbreMode,
     voicing: readonly [number, number, number, number],
     startTime: number,
     durationSec: number,
@@ -914,7 +1086,8 @@ export class LofiSynth {
       const idx = reverse ? voicing.length - 1 - i : i;
       const rollOffset = i * (rollStepSec + Math.random() * 0.009);
       const vel = clamp(baseVelocity * (0.86 + Math.random() * 0.18), 0.08, 1);
-      this.triggerRhodesNote(
+      this.triggerKeyNote(
+        timbre,
         voicing[idx],
         startTime + rollOffset,
         durationSec,
@@ -922,6 +1095,64 @@ export class LofiSynth {
         pans[idx]
       );
     }
+  }
+
+  private triggerKeyNote(
+    timbre: KeyTimbreMode,
+    midi: number,
+    startTime: number,
+    durationSec: number,
+    velocity: number,
+    pan: number
+  ): void {
+    if (timbre === 'felt-piano') {
+      this.triggerFeltPianoNote(midi, startTime, durationSec, velocity, pan);
+    } else if (timbre === 'layered-keys') {
+      // Rich LoFi Girl cozy felt piano cushioned softly by warm dusty Rhodes (-5 dB)
+      this.triggerFeltPianoNote(midi, startTime, durationSec, velocity * 0.78, pan);
+      this.triggerRhodesNote(midi, startTime + 0.004, durationSec, velocity * 0.44, -pan * 0.7);
+    } else {
+      this.triggerRhodesNote(midi, startTime, durationSec, velocity, pan);
+    }
+  }
+
+  /**
+   * Warm muted Felt Upright Piano voice using sampled FluidR3 Acoustic Grand Piano routed
+   * through `pianoWarmBody` (+2.6 dB @ 320 Hz) and `pianoFeltFilter` (warm felt low-pass).
+   */
+  private triggerFeltPianoNote(
+    midi: number,
+    startTime: number,
+    durationSec: number,
+    velocity: number,
+    pan: number
+  ): void {
+    if (this.sampleLoader?.hasInstrument('piano')) {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(pan, startTime);
+      panner.connect(this.pianoBus);
+
+      const detuneCents = (Math.random() - 0.5) * 3.5;
+      const played = this.sampleLoader.playNote(
+        'piano',
+        midi,
+        startTime,
+        0.19 * velocity,
+        durationSec,
+        panner,
+        detuneCents
+      );
+      if (played) {
+        setTimeout(() => {
+          panner.disconnect();
+        }, (durationSec + 0.9) * 1000);
+        return;
+      }
+      panner.disconnect();
+    }
+
+    // Graceful fallback to Rhodes sample or warm FM piano before piano samples decode
+    this.triggerRhodesNote(midi, startTime, durationSec, velocity, pan);
   }
 
   private triggerKalimbaSparkle(
@@ -1114,7 +1345,6 @@ export class LofiSynth {
   private triggerKick(startTime: number, velocity: number, softnessHz: number): void {
     if (this.sampleLoader?.hasDrum('kick')) {
       const rate = 0.96 + Math.random() * 0.05;
-      // Soft low-pass filter on sampled kick when in muted minimal-pulse groove
       if (softnessHz < 190) {
         const lp = this.ctx.createBiquadFilter();
         lp.type = 'lowpass';
@@ -1354,6 +1584,9 @@ export class LofiSynth {
     );
     const cutoff = 950 * Math.pow(6800 / 950, effectiveBright);
     smoothParam(this.warmthFilter.frequency, cutoff, now, tau);
+    // Warm felt-piano cutoff stays velvety & intimate (1050 Hz dark -> 3100 Hz airy felt)
+    const feltCutoff = 1050 * Math.pow(3100 / 1050, effectiveBright);
+    smoothParam(this.pianoFeltFilter.frequency, feltCutoff, now, tau);
     smoothParam(
       this.drumDustFilter.frequency,
       3600 + effectiveBright * 3400,
@@ -1382,6 +1615,9 @@ export class LofiSynth {
       }
     }
 
+    this.pianoBus.disconnect();
+    this.pianoWarmBody.disconnect();
+    this.pianoFeltFilter.disconnect();
     this.rhodesBus.disconnect();
     this.rhodesChorusDelay.disconnect();
     this.rhodesChorusLfo.disconnect();

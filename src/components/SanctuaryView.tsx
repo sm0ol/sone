@@ -735,13 +735,44 @@ export function SanctuaryView({
 
         <TaperedRule />
         <div
-          className={`flex flex-wrap items-center gap-3 font-mono-tech text-xs text-center leading-relaxed ${
+          className={`flex flex-wrap items-center gap-x-5 gap-y-2 font-mono-tech text-xs text-center leading-relaxed ${
             showLabLink ? 'justify-between' : 'justify-center'
           }`}
         >
           <span className="text-[var(--ink-faint)]">
             Headphones recommended for binaural audio
           </span>
+          {completedSessions.length === 0 ? (
+            <button
+              type="button"
+              onClick={onOpenLedger}
+              aria-label="Preview Specimen Seals and Session Ledger"
+              className="appearance-none inline-flex items-center gap-1.5 text-[var(--ink-faint)] hover:text-[var(--ink)] bg-transparent border-0 p-0 cursor-pointer underline-offset-4 hover:underline transition-colors"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 20 20"
+                fill="none"
+                aria-hidden="true"
+                className="ink-multiply shrink-0 opacity-70"
+              >
+                <path
+                  d="M 10 2.4 A 7.6 7.6 0 1 1 3.6 14.1"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 4.5 10.2 C 6.6 7.2, 8.8 7.2, 10.2 10.2 C 11.6 13.0, 13.5 13.0, 15.5 10.2"
+                  stroke="currentColor"
+                  strokeWidth="1.1"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>Seals</span>
+            </button>
+          ) : null}
           {showLabLink ? (
             <button
               type="button"
