@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Slider,
   SliderControl,
@@ -26,35 +26,148 @@ interface CelestialControlProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-function SunGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+const SUN_RAY_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
+const SUN_BASE_CORE_R = 2.8;
+const SUN_BASE_RAY_INNER = 4.8;
+const SUN_BASE_RAY_OUTER = 6.4;
+
+/**
+ * Pure SVG path generator for a continuous lunar phase cycle across t in [0, 1]:
+ *   t = 0.0 -> Left Crescent (-18deg)
+ *   t = 0.5 -> Exact upright Full Moon (0deg)
+ *   t = 1.0 -> Right Crescent (+18deg)
+ */
+export function buildMoonPhasePath(t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  const R = 5.2;
+  const crescentRx = 2.8;
+
+  if (clamped <= 0.5) {
+    const u = clamped * 2;
+    const s = -crescentRx + (R + crescentRx) * u;
+    const terminator =
+      Math.abs(s) < 0.06
+        ? 'L 8 2.8 Z'
+        : `A ${Math.abs(s).toFixed(3)} ${R} 0 0 ${s < 0 ? 1 : 0} 8 2.8 Z`;
+    return `M 8 2.8 A ${R} ${R} 0 0 0 8 13.2 ${terminator}`;
+  }
+
+  const v = (clamped - 0.5) * 2;
+  const s = -R + (R + crescentRx) * v;
+  const terminator =
+    Math.abs(s) < 0.06
+      ? 'L 8 2.8 Z'
+      : `A ${Math.abs(s).toFixed(3)} ${R} 0 0 ${s < 0 ? 1 : 0} 8 2.8 Z`;
+  return `M 8 2.8 A ${R} ${R} 0 0 1 8 13.2 ${terminator}`;
+}
+
+/**
+ * Pure 120fps DOM/SVG flight-frame updater for the floating Sun/Moon glyph.
+ * Zero React re-renders per scroll frame.
+ */
+export function applyCelestialFlightFrame(
+  root: HTMLElement | null,
+  body: 'sun' | 'moon',
+  progress: number,
+  reducedMotion: boolean,
+): void {
+  if (!root) return;
+  const t = Math.max(0, Math.min(1, progress));
+
+  if (body === 'moon') {
+    const moonPath = root.querySelector<SVGPathElement>('[data-moon-phase]');
+    if (!moonPath) return;
+    const effectiveT = reducedMotion ? (t >= 0.5 ? 1 : 0) : t;
+    const tiltDeg = -18 + 36 * effectiveT;
+    moonPath.setAttribute('d', buildMoonPhasePath(effectiveT));
+    moonPath.setAttribute('transform', `rotate(${tiltDeg.toFixed(2)} 8 8)`);
+    return;
+  }
+
+  // Sun shining animation: 0 at both t=0 and t=1, peaks mid-flight at t=0.5
+  const env = reducedMotion ? 0 : Math.sin(t * Math.PI);
+  const rotDeg = reducedMotion ? 0 : t * 45;
+
+  const core = root.querySelector<SVGCircleElement>('[data-sun-core]');
+  if (core) {
+    core.setAttribute('r', (SUN_BASE_CORE_R + 0.28 * env).toFixed(3));
+  }
+
+  const raysGroup = root.querySelector<SVGGElement>('[data-sun-rays]');
+  if (raysGroup) {
+    raysGroup.setAttribute('transform', `rotate(${rotDeg.toFixed(2)} 8 8)`);
+  }
+
+  const rInner = SUN_BASE_RAY_INNER + 0.25 * env;
+  const shimmerWave = Math.sin(t * Math.PI * 2);
+
+  for (let i = 0; i < SUN_RAY_ANGLES.length; i += 1) {
+    const ray = root.querySelector<SVGLineElement>(`[data-sun-ray="${i}"]`);
+    if (!ray) continue;
+    const angleRad = (SUN_RAY_ANGLES[i] * Math.PI) / 180;
+    const isCardinal = i % 2 === 0;
+    const shimmer = isCardinal ? shimmerWave : -shimmerWave;
+    const rOuter = SUN_BASE_RAY_OUTER + env * (1.25 + 0.55 * shimmer);
+    const cos = Math.cos(angleRad);
+    const sin = Math.sin(angleRad);
+
+    ray.setAttribute('x1', (8 + cos * rInner).toFixed(3));
+    ray.setAttribute('y1', (8 + sin * rInner).toFixed(3));
+    ray.setAttribute('x2', (8 + cos * rOuter).toFixed(3));
+    ray.setAttribute('y2', (8 + sin * rOuter).toFixed(3));
+  }
+}
+
+const SunGlyph = memo(function SunGlyph({
+  className = 'h-3.5 w-3.5',
+}: {
+  className?: string;
+}) {
   return (
     <svg
       viewBox="0 0 16 16"
-      className={`${className} shrink-0 ink-multiply`}
+      className={`${className} shrink-0 ink-multiply overflow-visible`}
       fill="none"
       stroke="currentColor"
       strokeWidth="1"
       strokeLinecap="round"
       aria-hidden="true"
     >
-      <circle cx="8" cy="8" r="2.8" />
-      <line x1="8" y1="1.6" x2="8" y2="3.2" />
-      <line x1="8" y1="12.8" x2="8" y2="14.4" />
-      <line x1="1.6" y1="8" x2="3.2" y2="8" />
-      <line x1="12.8" y1="8" x2="14.4" y2="8" />
-      <line x1="3.5" y1="3.5" x2="4.6" y2="4.6" />
-      <line x1="11.4" y1="11.4" x2="12.5" y2="12.5" />
-      <line x1="12.5" y1="3.5" x2="11.4" y2="4.6" />
-      <line x1="4.6" y1="11.4" x2="3.5" y2="12.5" />
+      <circle data-sun-core="" cx="8" cy="8" r={SUN_BASE_CORE_R} />
+      <g data-sun-rays="">
+        {SUN_RAY_ANGLES.map((deg, idx) => {
+          const rad = (deg * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          return (
+            <line
+              key={deg}
+              data-sun-ray={idx}
+              x1={(8 + cos * SUN_BASE_RAY_INNER).toFixed(3)}
+              y1={(8 + sin * SUN_BASE_RAY_INNER).toFixed(3)}
+              x2={(8 + cos * SUN_BASE_RAY_OUTER).toFixed(3)}
+              y2={(8 + sin * SUN_BASE_RAY_OUTER).toFixed(3)}
+            />
+          );
+        })}
+      </g>
     </svg>
   );
-}
+});
 
-function MoonGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
+const MoonGlyph = memo(function MoonGlyph({
+  className = 'h-3.5 w-3.5',
+  phase = 0,
+}: {
+  className?: string;
+  phase?: number;
+}) {
+  const clamped = Math.max(0, Math.min(1, phase));
+  const tiltDeg = -18 + 36 * clamped;
   return (
     <svg
       viewBox="0 0 16 16"
-      className={`${className} shrink-0 ink-multiply`}
+      className={`${className} shrink-0 ink-multiply overflow-visible`}
       fill="none"
       stroke="currentColor"
       strokeWidth="1"
@@ -62,10 +175,14 @@ function MoonGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M10.8 2.6a5.4 5.4 0 1 0 2.6 9.8A4.6 4.6 0 0 1 10.8 2.6Z" />
+      <path
+        data-moon-phase=""
+        d={buildMoonPhasePath(clamped)}
+        transform={`rotate(${tiltDeg.toFixed(2)} 8 8)`}
+      />
     </svg>
   );
-}
+});
 
 export function CelestialControl({
   celestial,
