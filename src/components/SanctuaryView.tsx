@@ -484,7 +484,7 @@ export function SanctuaryView({
                       onClick={() =>
                         toggleAtmosphere(item.key, item.defaultLevel)
                       }
-                      className={`h-[1.875rem] font-mono-tech text-xs cursor-pointer transition-colors border-0 ${
+                      className={`appearance-none h-[1.875rem] font-mono-tech text-xs cursor-pointer transition-colors border-0 ${
                         idx > 0 ? 'border-l border-[var(--rule)]' : ''
                       } ${
                         active

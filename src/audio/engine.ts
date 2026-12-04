@@ -22,6 +22,10 @@ interface WebkitAudioWindow extends Window {
   webkitAudioContext?: typeof AudioContext;
 }
 
+interface NavigatorWithAudioSession extends Navigator {
+  audioSession?: { type: string };
+}
+
 interface MacroArcPhase {
   label: string;
   durationSec: number;
@@ -49,7 +53,60 @@ function createAudioContext(): AudioContext {
   if (!Ctor) {
     throw new Error('Web Audio API is not supported in this browser.');
   }
-  return new Ctor({ latencyHint: 'interactive' });
+  try {
+    return new Ctor({ latencyHint: 'interactive' });
+  } catch {
+    return new Ctor();
+  }
+}
+
+/**
+ * Generates a 100% valid 100ms silent 8 kHz 16-bit mono RIFF/WAVE PCM Blob URL.
+ * Playing this unmuted silent <audio> loop on a user gesture forces iOS Safari/PWA into the
+ * hardware `playback` audio session so Web Audio plays even with the Silent/Mute switch ON.
+ */
+function createSilentWavBlobUrl(): string | null {
+  if (
+    typeof Blob === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
+    return null;
+  }
+
+  const sampleRate = 8000;
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const numSamples = 800; // 100ms
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const dataSize = numSamples * blockAlign;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, text: string): void => {
+    for (let i = 0; i < text.length; i++) {
+      view.setUint8(offset + i, text.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM fmt chunk size
+  view.setUint16(20, 1, true); // AudioFormat = 1 (PCM)
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataSize, true);
+  // PCM data bytes remain 0 (digital silence)
+
+  const blob = new Blob([buffer], { type: 'audio/wav' });
+  return URL.createObjectURL(blob);
 }
 
 function cloneConfig(config: AudioMixConfig): AudioMixConfig {
@@ -101,6 +158,8 @@ export class OpenBrainAudioEngine {
   private ctx: AudioContext | null = null;
   private clock: SchedulerClock | null = null;
   private sampleLoader: SampleLoader | null = null;
+  private keepAliveAudio: HTMLAudioElement | null = null;
+  private keepAliveBlobUrl: string | null = null;
 
   private binaural: BinauralEngine | null = null;
   private neuralDsp: NeuralDspRack | null = null;
@@ -146,12 +205,88 @@ export class OpenBrainAudioEngine {
 
   private readonly telemetrySubscribers = new Set<(t: AudioTelemetry) => void>();
 
+  private readonly handleCtxStateChange = (): void => {
+    if (this.isPlaying && this.ctx && this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {
+        // Ignore transient interruption resume errors until iOS restores audio focus
+      });
+    }
+  };
+
+  private ensureKeepAliveAudio(): HTMLAudioElement | null {
+    if (this.keepAliveAudio) {
+      return this.keepAliveAudio;
+    }
+    if (typeof Audio === 'undefined') {
+      return null;
+    }
+    const url = createSilentWavBlobUrl();
+    if (!url) {
+      return null;
+    }
+
+    const audio = new Audio(url) as HTMLAudioElement & { playsInline?: boolean };
+    audio.playsInline = true;
+    audio.setAttribute('playsinline', '');
+    audio.setAttribute('webkit-playsinline', '');
+    audio.loop = true;
+    audio.preload = 'auto';
+    audio.muted = false;
+    audio.volume = 1;
+
+    this.keepAliveBlobUrl = url;
+    this.keepAliveAudio = audio;
+    return audio;
+  }
+
+  private primeMobileAudioSession(): void {
+    // 1. iOS Safari 17+ / PWA AudioSession playback category (plays even with Silent switch ON)
+    if (typeof navigator !== 'undefined') {
+      const nav = navigator as NavigatorWithAudioSession;
+      if (nav.audioSession) {
+        try {
+          nav.audioSession.type = 'playback';
+        } catch {
+          // Ignore unsupported audioSession mutation
+        }
+      }
+    }
+
+    // 2. Synchronous unmuted silent <audio> loop unlock for iOS Silent switch & lock-screen keep-alive
+    const keepAlive = this.ensureKeepAliveAudio();
+    if (keepAlive) {
+      try {
+        void keepAlive.play().catch(() => {
+          // Ignore autoplay rejections outside user gesture
+        });
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private fireSilentUnlockPulse(ctx: AudioContext): void {
+    try {
+      const silentBuf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = silentBuf;
+      src.connect(ctx.destination);
+      src.start(0);
+      src.onended = () => {
+        src.disconnect();
+      };
+    } catch {
+      // Ignore if context is not ready
+    }
+  }
+
   private ensureGraph(): AudioContext {
     if (this.ctx) {
       return this.ctx;
     }
 
     const ctx = createAudioContext();
+    ctx.addEventListener('statechange', this.handleCtxStateChange);
     this.ctx = ctx;
 
     // Master buses (strictly stereo)
@@ -364,10 +499,13 @@ export class OpenBrainAudioEngine {
     const seq = ++this.startSequence;
     this.clearSuspendTimer();
 
+    // Execute ALL iOS/mobile audio unlock actions synchronously inside the user gesture before any await!
+    this.primeMobileAudioSession();
+
     const ctx = this.ensureGraph();
-    if (ctx.state === 'suspended') {
-      await ctx.resume();
-    }
+    this.fireSilentUnlockPulse(ctx);
+    const resumePromise = ctx.state !== 'running' ? ctx.resume() : Promise.resolve();
+    await resumePromise;
 
     // Abort if stop() or dispose() or a newer start() ran while awaiting resume()
     if (seq !== this.startSequence || !this.ctx) {
@@ -433,6 +571,14 @@ export class OpenBrainAudioEngine {
     this.easeInUntilTime = 0;
     this.lastMacroTickMs = 0;
     this.clock?.stop();
+
+    if (this.keepAliveAudio) {
+      try {
+        this.keepAliveAudio.pause();
+      } catch {
+        // Ignore
+      }
+    }
 
     if (this.ctx && this.mixMasterGain) {
       const now = this.ctx.currentTime;
@@ -605,8 +751,10 @@ export class OpenBrainAudioEngine {
       }
     };
 
-    if (ctx.state === 'suspended') {
-      void ctx.resume().then(playBowl);
+    if (ctx.state !== 'running') {
+      void ctx.resume().then(playBowl).catch(() => {
+        // Ignore resume failure if triggered outside gesture
+      });
     } else {
       playBowl();
     }
@@ -722,8 +870,24 @@ export class OpenBrainAudioEngine {
     this.rightAnalyser = null;
     this.masterAnalyser = null;
 
+    if (this.keepAliveAudio) {
+      try {
+        this.keepAliveAudio.pause();
+        this.keepAliveAudio.removeAttribute('src');
+        this.keepAliveAudio.load();
+      } catch {
+        // Ignore
+      }
+      this.keepAliveAudio = null;
+    }
+    if (this.keepAliveBlobUrl) {
+      URL.revokeObjectURL(this.keepAliveBlobUrl);
+      this.keepAliveBlobUrl = null;
+    }
+
     if (this.ctx) {
       const ctx = this.ctx;
+      ctx.removeEventListener('statechange', this.handleCtxStateChange);
       this.ctx = null;
       void ctx.close();
     }

@@ -2,8 +2,14 @@
 @import "tailwindcss";
 @import "@ui-sdk/core/web.css" layer(components);
 
+:root,
+html,
+body {
+  color-scheme: only light;
+}
+
 :root {
-  color-scheme: light;
+  color-scheme: only light;
 
   /* Sone — Acoustic Print v2 Palette */
   --paper: #f1ede4;
@@ -127,6 +133,11 @@
 }
 
 @layer components {
+  /* Override @ui-sdk/core's `color-scheme: light dark` so mobile browsers never Auto-Dark invert Sone */
+  :where(:root, :host) {
+    color-scheme: only light;
+  }
+
   /* Paper Sheet Panel Surface (Flat, hairline framed, zero drop shadow) */
   .paper-module {
     background-color: var(--paper-elevated);
@@ -142,6 +153,9 @@
 
   /* Pure Iconic 60px Circular Hero Play / Pause Button (Solid Carbon -> Solid Forest) */
   .btn-hero-play {
+    appearance: none;
+    -webkit-appearance: none;
+    forced-color-adjust: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -171,6 +185,8 @@
 
   /* Hand-Inked Organic >> Skip Button (No rigid box border) */
   .btn-ink-skip {
+    appearance: none;
+    -webkit-appearance: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
