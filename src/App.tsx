@@ -612,6 +612,66 @@ export function App() {
     [audio.setConfig, triggerUiFoley],
   );
 
+  const lastDepthAnchorRef = useRef<number | null>(null);
+
+  const handleDepthChange = useCallback(
+    (rawDepth: number) => {
+      const d = Math.max(0, Math.min(1, rawDepth));
+      let binauralVolume: number;
+      let neuralDepth: number;
+
+      if (d <= 0.5) {
+        const u = d * 2;
+        binauralVolume =
+          INTENSITY_MAP.subtle.binauralVolume +
+          (INTENSITY_MAP.balanced.binauralVolume -
+            INTENSITY_MAP.subtle.binauralVolume) *
+            u;
+        neuralDepth =
+          INTENSITY_MAP.subtle.neuralDepth +
+          (INTENSITY_MAP.balanced.neuralDepth -
+            INTENSITY_MAP.subtle.neuralDepth) *
+            u;
+      } else {
+        const u = (d - 0.5) * 2;
+        binauralVolume =
+          INTENSITY_MAP.balanced.binauralVolume +
+          (INTENSITY_MAP.strong.binauralVolume -
+            INTENSITY_MAP.balanced.binauralVolume) *
+            u;
+        neuralDepth =
+          INTENSITY_MAP.balanced.neuralDepth +
+          (INTENSITY_MAP.strong.neuralDepth -
+            INTENSITY_MAP.balanced.neuralDepth) *
+            u;
+      }
+
+      const hitAnchor =
+        d <= 0.005 ? 0 : Math.abs(d - 0.5) <= 0.005 ? 0.5 : d >= 0.995 ? 1 : null;
+      if (hitAnchor !== null && hitAnchor !== lastDepthAnchorRef.current) {
+        lastDepthAnchorRef.current = hitAnchor;
+        triggerUiFoley('toggle');
+      } else if (hitAnchor === null) {
+        lastDepthAnchorRef.current = null;
+      }
+
+      audio.setConfig((prev) => ({
+        ...prev,
+        binaural: {
+          ...prev.binaural,
+          enabled: true,
+          volume: Math.round(binauralVolume * 1000) / 1000,
+        },
+        neural: {
+          ...prev.neural,
+          enabled: true,
+          depth: Math.round(neuralDepth * 1000) / 1000,
+        },
+      }));
+    },
+    [audio.setConfig, triggerUiFoley],
+  );
+
   const handleIntensityChange = useCallback(
     (level: IntensityLevel) => {
       triggerUiFoley('toggle');
@@ -738,6 +798,7 @@ export function App() {
           onSelectMode={handleSelectMode}
           onNextVariation={handleNextVariation}
           onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
+          onDepthChange={handleDepthChange}
           onIntensityChange={handleIntensityChange}
           onNoiseChange={handleNoiseChange}
           onMasterVolumeChange={handleMasterVolumeChange}

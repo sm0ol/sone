@@ -20,6 +20,7 @@ import {
 import { BinauralVisualizer } from './BinauralVisualizer';
 import { TaperedRule, VerticalInkSmudgeDivider } from './CottonPaperCanvas';
 import { InkStamp } from './InkStamp';
+import { RotaryInkDial } from './RotaryInkDial';
 
 interface SanctuaryViewProps {
   config: AudioMixConfig;
@@ -29,7 +30,8 @@ interface SanctuaryViewProps {
   onSelectMode: (mode: MentalMode) => void;
   onNextVariation: () => void;
   onSoundscapeBalanceChange: (balance: number) => void;
-  onIntensityChange: (level: IntensityLevel) => void;
+  onDepthChange: (depth: number) => void;
+  onIntensityChange?: (level: IntensityLevel) => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
   onMasterVolumeChange: (volume: number) => void;
   timerState: TimerState;
@@ -102,16 +104,6 @@ const TIMER_DURATION_OPTIONS: readonly { id: TimerChipId; label: string }[] = [
   { id: 'infinite', label: '∞' },
 ];
 
-const INTENSITY_STOPS: readonly {
-  id: IntensityLevel;
-  label: string;
-  diameterPx: number;
-}[] = [
-  { id: 'subtle', label: 'Subtle', diameterPx: 8 },
-  { id: 'balanced', label: 'Balanced', diameterPx: 10 },
-  { id: 'strong', label: 'Strong', diameterPx: 12 },
-];
-
 type AtmosphereKey = 'brown' | 'rain' | 'vinyl';
 
 const ATMOSPHERE_ITEMS: {
@@ -160,13 +152,30 @@ function formatArcCadence(
   return `${arc.currentBeatHz.toFixed(1)} Hz`;
 }
 
-function getIntensityLevel(config: AudioMixConfig): IntensityLevel {
+/**
+ * Inverse piecewise-linear depth mapping so the 3 calibration anchors map
+ * 1:1 to the Depth dial: Subtle (0.22/0.24) -> 0.0, Balanced (0.36/0.48) -> 0.5,
+ * Strong (0.48/0.78) -> 1.0.
+ */
+function getContinuousDepth(config: AudioMixConfig): number {
   const combined =
     (config.binaural.enabled ? config.binaural.volume : 0) * 0.45 +
     (config.neural.enabled ? config.neural.depth : 0) * 0.55;
-  if (combined < 0.34) return 'subtle';
-  if (combined < 0.56) return 'balanced';
-  return 'strong';
+  const cSubtle = 0.22 * 0.45 + 0.24 * 0.55; // 0.231
+  const cBalanced = 0.36 * 0.45 + 0.48 * 0.55; // 0.426
+  const cStrong = 0.48 * 0.45 + 0.78 * 0.55; // 0.645
+
+  if (combined <= cBalanced) {
+    return (
+      Math.max(0, Math.min(1, (combined - cSubtle) / (cBalanced - cSubtle))) *
+      0.5
+    );
+  }
+  return (
+    0.5 +
+    Math.max(0, Math.min(1, (combined - cBalanced) / (cStrong - cBalanced))) *
+      0.5
+  );
 }
 
 function getTimerChipValue(state: TimerState): TimerChipId | null {
@@ -191,7 +200,7 @@ export function SanctuaryView({
   onSelectMode,
   onNextVariation,
   onSoundscapeBalanceChange,
-  onIntensityChange,
+  onDepthChange,
   onNoiseChange,
   onMasterVolumeChange,
   timerState,
@@ -212,7 +221,7 @@ export function SanctuaryView({
   onToggleNotifications,
 }: SanctuaryViewProps) {
   const [hoveredMode, setHoveredMode] = useState<MentalMode | null>(null);
-  const intensity = getIntensityLevel(config);
+  const depthValue = getContinuousDepth(config);
   const timerChip = getTimerChipValue(timerState);
   const isPomodoro = timerState.mode === 'pomodoro';
   const sessionArc = telemetry.sessionArc;
@@ -687,139 +696,31 @@ export function SanctuaryView({
 
         <TaperedRule />
 
-        {/* 4. De-Boxed Acoustic-Print Controls (Continuous Balance Rail, Ink-Weight Intensity, Open Atmosphere, Volume) */}
+        {/* 4. De-Boxed Acoustic-Print Controls (Rotary Ink Dials, Open Atmosphere, Volume) */}
         <section
           aria-label="Soundscape Controls"
           className="flex flex-col gap-7"
         >
-          {/* Row 1: Continuous Soundscape Balance Rail & Ink-Weight Intensity Scale */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-12 gap-y-7 items-end">
-            {/* Continuous Soundscape Balance Rail (Ambient ----●---- Lo-Fi) */}
-            <div className="flex flex-col gap-2">
-              <div className="grid grid-cols-3 items-baseline font-mono-tech text-[11px] leading-none">
-                <button
-                  type="button"
-                  onClick={() => onSoundscapeBalanceChange(0)}
-                  className={`appearance-none justify-self-start bg-transparent border-0 p-0 cursor-pointer transition-colors ${
-                    config.music.source === 'ambient'
-                      ? 'text-[var(--accent)] font-bold'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  Ambient
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSoundscapeBalanceChange(0.5)}
-                  className={`appearance-none justify-self-center bg-transparent border-0 p-0 cursor-pointer transition-colors ${
-                    config.music.source === 'hybrid'
-                      ? 'text-[var(--accent)] font-bold'
-                      : 'text-[var(--ink-faint)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  Hybrid
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSoundscapeBalanceChange(1)}
-                  className={`appearance-none justify-self-end bg-transparent border-0 p-0 cursor-pointer transition-colors ${
-                    config.music.source === 'lofi'
-                      ? 'text-[var(--accent)] font-bold'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  Lo-Fi
-                </button>
-              </div>
-
-              <div className="relative py-1">
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-px h-[5px] bg-[var(--ink-faint)] opacity-65 z-0"
-                />
-                <Slider
-                  value={soundscapeBalance}
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  onValueChange={(val) => {
-                    if (typeof val === 'number' && Number.isFinite(val)) {
-                      onSoundscapeBalanceChange(val);
-                    }
-                  }}
-                  className="w-full relative z-10"
-                >
-                  <SliderControl>
-                    <SliderTrack>
-                      <SliderIndicator className="!bg-transparent" />
-                      <SliderThumb aria-label="Soundscape Balance from Ambient to Lo-Fi" />
-                    </SliderTrack>
-                  </SliderControl>
-                </Slider>
-              </div>
-            </div>
-
-            {/* Ink-Weight Calibration Intensity (Subtle / Balanced / Strong) */}
-            <div className="flex flex-col gap-2">
-              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
-                Intensity
-              </span>
-
-              <div
-                role="group"
-                aria-label="Focus Intensity"
-                className="relative grid grid-cols-3 items-start"
-              >
-                {/* Continuous 1px hairline calibration rail connecting the 3 ink-weight stops */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-[11px] left-[16.667%] right-[16.667%] h-px bg-[var(--rule)]"
-                />
-
-                {INTENSITY_STOPS.map((stop) => {
-                  const active = intensity === stop.id;
-                  return (
-                    <button
-                      key={stop.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onIntensityChange(stop.id)}
-                      className="appearance-none group relative z-10 flex flex-col items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer"
-                    >
-                      <span className="relative inline-flex items-center justify-center w-[22px] h-[22px]">
-                        {active ? (
-                          <span
-                            aria-hidden="true"
-                            className="absolute w-[18px] h-[18px] rounded-full border border-[var(--accent)]/40"
-                          />
-                        ) : null}
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            width: `${stop.diameterPx}px`,
-                            height: `${stop.diameterPx}px`,
-                          }}
-                          className={`rounded-full border transition-colors ${
-                            active
-                              ? 'bg-[var(--accent)] border-[var(--accent)]'
-                              : 'bg-[var(--paper-elevated)] border-[var(--ink-muted)] group-hover:border-[var(--ink)]'
-                          }`}
-                        />
-                      </span>
-                      <span
-                        className={`font-mono-tech text-[11px] leading-none transition-colors ${
-                          active
-                            ? 'text-[var(--accent)] font-bold'
-                            : 'text-[var(--ink-faint)] group-hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {stop.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+          {/* Row 1: Side-by-Side Rotary Ink Dials (Soundscape & Depth) */}
+          <div className="grid grid-cols-2 gap-6 sm:gap-12 items-start justify-items-center max-w-[520px] w-full mx-auto">
+            <RotaryInkDial
+              label="Soundscape"
+              leftLabel="Ambient"
+              rightLabel="Lo-Fi"
+              value={soundscapeBalance}
+              onChange={onSoundscapeBalanceChange}
+              ariaLabel="Soundscape balance from Ambient to Lo-Fi"
+              className="w-full"
+            />
+            <RotaryInkDial
+              label="Depth"
+              leftLabel="Subtle"
+              rightLabel="Strong"
+              value={depthValue}
+              onChange={onDepthChange}
+              ariaLabel="Focus depth from Subtle to Strong"
+              className="w-full"
+            />
           </div>
 
           {/* Row 2: Open Atmosphere Strip (8 cols) + Master Volume (4 cols) */}
