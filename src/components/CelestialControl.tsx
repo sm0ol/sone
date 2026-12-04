@@ -50,17 +50,21 @@ export function getSunBaseRayOuter(sunAltitude: number): number {
 }
 
 export function getSunHorizonMix(sunAltitude: number): number {
-  if (sunAltitude >= 0.28) return 0;
-  return Math.max(0, Math.min(1, (0.28 - sunAltitude) / 0.22));
+  if (sunAltitude >= 0.34) return 0;
+  // Full crisp horizon across Dawn (05:35-06:50) & Dusk (18:30-19:45), fading cleanly out 0.26 -> 0.34
+  return Math.max(0, Math.min(1, (0.34 - sunAltitude) / 0.08));
 }
 
 export function getSunHorizonOpacity(sunAltitude: number): number {
-  return getSunHorizonMix(sunAltitude) * 0.72;
+  return getSunHorizonMix(sunAltitude) * 0.94;
 }
 
-function getSunRayOpacity(rayIdx: number, horizonMix: number): number {
+function getSunRayOpacity(rayIdx: number, sunAltitude: number): number {
   if (rayIdx === 1 || rayIdx === 2 || rayIdx === 3) {
-    return Math.max(0, 1 - horizonMix * 1.2);
+    // Non-overlapping handoff: bottom 3 rays are 100% gone whenever the horizon is visible (<= 0.34),
+    // smoothly emerging only once the sun clears the horizon (0.34 -> 0.44).
+    if (sunAltitude <= 0.34) return 0;
+    return Math.max(0, Math.min(1, (sunAltitude - 0.34) / 0.1));
   }
   return 1;
 }
@@ -70,7 +74,7 @@ export interface CelestialFlightTargets {
   moonPathEl: SVGPathElement | null;
   sunCoreEl: SVGCircleElement | null;
   sunRaysEl: SVGGElement | null;
-  sunHorizonEl: SVGLineElement | null;
+  sunHorizonEl: SVGPathElement | null;
   sunRayEls: (SVGLineElement | null)[];
 }
 
@@ -100,7 +104,7 @@ export function resolveCelestialFlightTargets(
     moonPathEl: root.querySelector<SVGPathElement>('[data-moon-phase]'),
     sunCoreEl: root.querySelector<SVGCircleElement>('[data-sun-core]'),
     sunRaysEl: root.querySelector<SVGGElement>('[data-sun-rays]'),
-    sunHorizonEl: root.querySelector<SVGLineElement>('[data-sun-horizon]'),
+    sunHorizonEl: root.querySelector<SVGPathElement>('[data-sun-horizon]'),
     sunRayEls,
   };
 }
@@ -166,13 +170,12 @@ export function applyCelestialFlightFrame(
   // Sun shining animation: 0 at both t=0 and t=1, peaks mid-flight at t=0.5
   const env = reducedMotion ? 0 : Math.sin(t * Math.PI);
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const horizonMix = getSunHorizonMix(sunAltitude);
-  const baseHorizonOp = horizonMix * 0.72;
-  // At Dawn/Dusk (horizonMix > 0.1), use a gentle ±8deg rock so hidden bottom 3 rays never rotate to top;
-  // at normal daytime (horizonMix <= 0.1), do the full 45deg 8-fold symmetric roll.
+  const baseHorizonOp = getSunHorizonOpacity(sunAltitude);
+  // Whenever lower rays are clipped (sunAltitude < 0.44), use a gentle ±8deg rock so hidden bottom
+  // rays never rotate to top; during full-ray daytime, do the full 45deg 8-fold symmetric roll.
   const rotDeg = reducedMotion
     ? 0
-    : horizonMix > 0.1
+    : sunAltitude < 0.44
       ? Math.sin(t * Math.PI * 2) * 8 * env
       : t * 45;
 
@@ -185,7 +188,7 @@ export function applyCelestialFlightFrame(
   }
 
   if (targets.sunHorizonEl) {
-    // Lift off the horizon during mid-flight and settle back onto the horizon at t=0 & t=1
+    // Lift off the curved horizon during mid-flight and settle back onto it at t=0 & t=1
     const liveHorizonOp = baseHorizonOp * (1 - env);
     targets.sunHorizonEl.setAttribute('opacity', liveHorizonOp.toFixed(3));
   }
@@ -207,7 +210,7 @@ export function applyCelestialFlightFrame(
     ray.setAttribute('y1', (8 + sin * rInner).toFixed(3));
     ray.setAttribute('x2', (8 + cos * rOuter).toFixed(3));
     ray.setAttribute('y2', (8 + sin * rOuter).toFixed(3));
-    ray.setAttribute('opacity', getSunRayOpacity(i, horizonMix).toFixed(3));
+    ray.setAttribute('opacity', getSunRayOpacity(i, sunAltitude).toFixed(3));
   }
 }
 
@@ -219,8 +222,7 @@ const SunGlyph = memo(function SunGlyph({
   sunAltitude?: number;
 }) {
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const horizonMix = getSunHorizonMix(sunAltitude);
-  const horizonOpacity = horizonMix * 0.72;
+  const horizonOpacity = getSunHorizonOpacity(sunAltitude);
 
   return (
     <svg
@@ -246,17 +248,16 @@ const SunGlyph = memo(function SunGlyph({
               y1={(8 + sin * SUN_BASE_RAY_INNER).toFixed(3)}
               x2={(8 + cos * baseOuter).toFixed(3)}
               y2={(8 + sin * baseOuter).toFixed(3)}
-              opacity={getSunRayOpacity(idx, horizonMix).toFixed(3)}
+              opacity={getSunRayOpacity(idx, sunAltitude).toFixed(3)}
             />
           );
         })}
       </g>
-      <line
+      <path
         data-sun-horizon=""
-        x1="2.0"
-        y1="10.6"
-        x2="14.0"
-        y2="10.6"
+        d="M 1.2 12.1 Q 8 9.9 14.8 12.1"
+        strokeWidth="1.5"
+        strokeLinecap="round"
         opacity={horizonOpacity.toFixed(3)}
       />
     </svg>
