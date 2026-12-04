@@ -169,6 +169,8 @@ export class OpenBrainAudioEngine {
   private pressingsPlayer: PressingsPlayer | null = null;
   private keepAliveAudio: HTMLAudioElement | null = null;
   private keepAliveBlobUrl: string | null = null;
+  private ignoreKeepAlivePauseUntil = 0;
+  private ignoreKeepAlivePlayUntil = 0;
 
   private binaural: BinauralEngine | null = null;
   private neuralDsp: NeuralDspRack | null = null;
@@ -228,10 +230,25 @@ export class OpenBrainAudioEngine {
   private readonly telemetrySubscribers = new Set<(t: AudioTelemetry) => void>();
 
   private readonly handleCtxStateChange = (): void => {
-    if (this.isPlaying && this.ctx && this.ctx.state !== 'running') {
+    const keepAliveActive = !this.keepAliveAudio || !this.keepAliveAudio.paused;
+    if (this.isPlaying && keepAliveActive && this.ctx && this.ctx.state !== 'running') {
       void this.ctx.resume().catch(() => {
         // Ignore transient interruption resume errors until iOS restores audio focus
       });
+    }
+  };
+
+  private readonly handleKeepAlivePause = (): void => {
+    if (performance.now() < this.ignoreKeepAlivePauseUntil) return;
+    if (this.isPlaying) {
+      this.stop();
+    }
+  };
+
+  private readonly handleKeepAlivePlay = (): void => {
+    if (performance.now() < this.ignoreKeepAlivePlayUntil) return;
+    if (!this.isPlaying) {
+      void this.start(this.config);
     }
   };
 
@@ -255,6 +272,8 @@ export class OpenBrainAudioEngine {
     audio.preload = 'auto';
     audio.muted = false;
     audio.volume = 1;
+    audio.addEventListener('pause', this.handleKeepAlivePause);
+    audio.addEventListener('play', this.handleKeepAlivePlay);
 
     this.keepAliveBlobUrl = url;
     this.keepAliveAudio = audio;
@@ -278,6 +297,7 @@ export class OpenBrainAudioEngine {
     const keepAlive = this.ensureKeepAliveAudio();
     if (keepAlive) {
       try {
+        this.ignoreKeepAlivePlayUntil = performance.now() + 300;
         void keepAlive.play().catch(() => {
           // Ignore autoplay rejections outside user gesture
         });
@@ -636,6 +656,7 @@ export class OpenBrainAudioEngine {
 
     if (this.keepAliveAudio) {
       try {
+        this.ignoreKeepAlivePauseUntil = performance.now() + 300;
         this.keepAliveAudio.pause();
       } catch {
         // Ignore
@@ -644,22 +665,39 @@ export class OpenBrainAudioEngine {
 
     if (this.ctx && this.mixMasterGain) {
       const now = this.ctx.currentTime;
-      this.mixMasterGain.gain.cancelScheduledValues(now);
-      this.mixMasterGain.gain.setValueAtTime(this.mixMasterGain.gain.value, now);
-      smoothParam(this.mixMasterGain.gain, 0, now, 0.05);
-      this.binaural?.stop();
-      this.noiseMixer?.stop();
-      this.ambientSynth?.stop();
-      this.lofiSynth?.stop();
+      const isBackgrounded = typeof document !== 'undefined' && document.hidden;
 
-      // Suspend AudioContext cleanly after fade completes to conserve CPU/battery
+      this.mixMasterGain.gain.cancelScheduledValues(now);
       this.clearSuspendTimer();
-      this.suspendTimer = setTimeout(() => {
-        this.suspendTimer = null;
-        if (!this.isPlaying && this.ctx && this.ctx.state === 'running') {
-          void this.ctx.suspend();
+
+      if (isBackgrounded) {
+        // On a locked phone / backgrounded iOS PWA, setTimeout is throttled — silence & suspend immediately
+        this.mixMasterGain.gain.setValueAtTime(0, now);
+        this.binaural?.stop();
+        this.noiseMixer?.stop();
+        this.ambientSynth?.stop();
+        this.lofiSynth?.stop();
+        if (this.ctx.state === 'running') {
+          void this.ctx.suspend().catch(() => {
+            // Ignore
+          });
         }
-      }, 240);
+      } else {
+        this.mixMasterGain.gain.setValueAtTime(this.mixMasterGain.gain.value, now);
+        smoothParam(this.mixMasterGain.gain, 0, now, 0.05);
+        this.binaural?.stop();
+        this.noiseMixer?.stop();
+        this.ambientSynth?.stop();
+        this.lofiSynth?.stop();
+
+        // Suspend AudioContext cleanly after fade completes to conserve CPU/battery
+        this.suspendTimer = setTimeout(() => {
+          this.suspendTimer = null;
+          if (!this.isPlaying && this.ctx && this.ctx.state === 'running') {
+            void this.ctx.suspend();
+          }
+        }, 240);
+      }
     }
 
     this.emitTelemetry();
@@ -1097,6 +1135,9 @@ export class OpenBrainAudioEngine {
 
     if (this.keepAliveAudio) {
       try {
+        this.ignoreKeepAlivePauseUntil = performance.now() + 300;
+        this.keepAliveAudio.removeEventListener('pause', this.handleKeepAlivePause);
+        this.keepAliveAudio.removeEventListener('play', this.handleKeepAlivePlay);
         this.keepAliveAudio.pause();
         this.keepAliveAudio.removeAttribute('src');
         this.keepAliveAudio.load();
