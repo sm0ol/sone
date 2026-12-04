@@ -55,6 +55,8 @@ interface SoneHeaderProps {
   pipSupported?: boolean;
   pipOpen?: boolean;
   onTogglePiP?: () => void;
+  onShareMoment?: () => void;
+  momentCopied?: boolean;
 }
 
 const UNDOCK_SCROLL_Y = 8;
@@ -98,6 +100,8 @@ export function SoneHeader({
   pipSupported = false,
   pipOpen = false,
   onTogglePiP,
+  onShareMoment,
+  momentCopied = false,
 }: SoneHeaderProps) {
   const headerInnerRef = useRef<HTMLDivElement | null>(null);
   const logoSlotRef = useRef<HTMLSpanElement | null>(null);
@@ -519,6 +523,8 @@ export function SoneHeader({
               iconSlotRef={celestialSlotRef}
               hideIcon={celOverlayActive}
               disabled={isFloating}
+              onShareMoment={onShareMoment}
+              shareCopied={momentCopied}
             />
 
             {pipSupported && onTogglePiP ? (
@@ -594,6 +600,8 @@ export function SoneHeader({
           liveClock={liveClock}
           onLiveClockChange={onLiveClockChange}
           onMinutesChange={onMinutesChange}
+          onShareMoment={onShareMoment}
+          shareCopied={momentCopied}
         />
       </div>
     </>

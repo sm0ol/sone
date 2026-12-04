@@ -178,6 +178,134 @@ export async function sendSessionNotification(opts: {
 }
 
 /**
+ * Encodes up to 16 sampled points of a normalized [-1, 1] wave into a compact
+ * base36 string ('0'..'z') for shareable URL query parameters.
+ */
+export function encodeWaveParam(wave?: number[]): string {
+  if (!Array.isArray(wave) || wave.length === 0) {
+    return '';
+  }
+
+  const targetCount = Math.min(16, wave.length);
+  let out = '';
+  for (let i = 0; i < targetCount; i += 1) {
+    const idx =
+      targetCount === 1
+        ? 0
+        : Math.round((i / (targetCount - 1)) * (wave.length - 1));
+    const raw = wave[idx];
+    const clamped =
+      typeof raw === 'number' && Number.isFinite(raw)
+        ? Math.max(-1, Math.min(1, raw))
+        : 0;
+    const q = Math.round(((clamped + 1) * 0.5) * 35);
+    out += q.toString(36);
+  }
+  return out;
+}
+
+/**
+ * Decodes a compact base36 wave parameter back into a normalized [-1, 1] array.
+ */
+export function decodeWaveParam(raw: string | null): number[] | undefined {
+  if (!raw || typeof raw !== 'string') {
+    return undefined;
+  }
+  const cleaned = raw.trim().toLowerCase();
+  if (!/^[0-9a-z]{4,32}$/.test(cleaned)) {
+    return undefined;
+  }
+
+  const out: number[] = new Array(cleaned.length);
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const q = parseInt(cleaned[i], 36);
+    if (!Number.isFinite(q) || q < 0 || q > 35) {
+      return undefined;
+    }
+    const normalized = (q / 35) * 2 - 1;
+    out[i] = Math.round(normalized * 1000) / 1000;
+  }
+  return out;
+}
+
+function parseMinutesParam(raw: string | null): number | undefined {
+  if (!raw || typeof raw !== 'string') {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d{1,4}$/.test(trimmed)) {
+    return undefined;
+  }
+
+  // Support 4-digit HHMM when unambiguous (leading zero like "0630" or >= 1440 like "1930")
+  const numeric = parseInt(trimmed, 10);
+  if (
+    trimmed.length === 4 &&
+    (trimmed.startsWith('0') || numeric >= 1440)
+  ) {
+    const hh = parseInt(trimmed.slice(0, 2), 10);
+    const mm = parseInt(trimmed.slice(2, 4), 10);
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return hh * 60 + mm;
+    }
+    return undefined;
+  }
+
+  if (numeric >= 0 && numeric <= 1439) {
+    return numeric;
+  }
+  return undefined;
+}
+
+export interface SharedMomentParams {
+  mode?: MentalMode;
+  minutesOfDay?: number;
+  waveSignature?: number[];
+}
+
+/**
+ * Reads shared-moment query params (`?mode=`, `?m=`, `?w=`), strips ONLY those
+ * 3 params via history.replaceState (preserving `#mix=` and other params), and
+ * returns the parsed fields or null if none were valid.
+ */
+export function consumeSharedMomentParams(): SharedMomentParams | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawMode = params.get('mode');
+    const mode = isLaunchMentalMode(rawMode) ? rawMode : undefined;
+    const minutesOfDay = parseMinutesParam(params.get('m'));
+    const waveSignature = decodeWaveParam(params.get('w'));
+
+    if (
+      mode === undefined &&
+      minutesOfDay === undefined &&
+      waveSignature === undefined
+    ) {
+      return null;
+    }
+
+    params.delete('mode');
+    params.delete('m');
+    params.delete('w');
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+
+    return {
+      ...(mode !== undefined ? { mode } : {}),
+      ...(minutesOfDay !== undefined ? { minutesOfDay } : {}),
+      ...(waveSignature !== undefined ? { waveSignature } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Reads `?mode=` launch query parameter (e.g. from PWA app shortcuts), removes
  * only `mode` via history.replaceState while preserving other query params and
  * `#mix=` hashes, and returns the matched MentalMode or null.

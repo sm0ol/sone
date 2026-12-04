@@ -1,0 +1,610 @@
+import { execFile } from 'node:child_process';
+import { mkdirSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const OUT_DIR = path.join(ROOT, 'public', 'og');
+const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+mkdirSync(OUT_DIR, { recursive: true });
+
+const RENDER_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400&family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 1200px; height: 630px; overflow: hidden; background: #f1ede4; }
+      canvas { display: block; width: 1200px; height: 630px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="c" width="1200" height="630"></canvas>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const kind = params.get('kind') || 'four-skies';
+      const skyId = params.get('sky') || 'dawn';
+      const modeId = params.get('mode') || 'focus';
+
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return () => {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const SKIES = {
+        dawn: {
+          base: '#EEDCC3',
+          ink: '#262420',
+          inkMuted: '#5C5449',
+          accent: '#2A4B3A',
+          accentRgb: [42, 75, 58],
+          inkRgb: [38, 36, 32],
+          rust: '#9E4428',
+          fiberShadow: [56, 46, 36],
+          convexBody: [232, 214, 189],
+          glow: 'rgba(244, 190, 128, 0.56)',
+          glow2: 'rgba(236, 178, 122, 0.24)',
+          penumbra: 'rgba(92, 82, 74, 0.14)',
+          lightX: 0.14,
+          lightY: 0.04,
+          shadowDx: 1.5,
+          shadowDy: 1.2,
+          body: 'dawn',
+          label: 'Dawn',
+        },
+        day: {
+          base: '#F1EDE4',
+          ink: '#262420',
+          inkMuted: '#5E5A52',
+          accent: '#2A4B3A',
+          accentRgb: [42, 75, 58],
+          inkRgb: [38, 36, 32],
+          rust: '#9E4428',
+          fiberShadow: [52, 48, 42],
+          convexBody: [235, 230, 220],
+          glow: 'rgba(252, 245, 228, 0.52)',
+          glow2: 'rgba(245, 236, 214, 0.22)',
+          penumbra: 'rgba(96, 90, 80, 0.09)',
+          lightX: 0.48,
+          lightY: -0.1,
+          shadowDx: 0.5,
+          shadowDy: 1.1,
+          body: 'sun',
+          label: 'Daylight',
+        },
+        golden: {
+          base: '#EBDAC1',
+          ink: '#262420',
+          inkMuted: '#5B5146',
+          accent: '#2A4B3A',
+          accentRgb: [42, 75, 58],
+          inkRgb: [38, 36, 32],
+          rust: '#9E4428',
+          fiberShadow: [60, 48, 36],
+          convexBody: [228, 210, 184],
+          glow: 'rgba(245, 182, 108, 0.58)',
+          glow2: 'rgba(235, 168, 102, 0.24)',
+          penumbra: 'rgba(84, 72, 64, 0.16)',
+          lightX: 0.86,
+          lightY: 0.04,
+          shadowDx: -1.5,
+          shadowDy: 1.2,
+          body: 'golden',
+          label: 'Golden',
+        },
+        moonlit: {
+          base: '#8C96A6',
+          ink: '#16181D',
+          inkMuted: '#2E3440',
+          accent: '#183A2C',
+          accentRgb: [20, 56, 42],
+          inkRgb: [22, 24, 29],
+          rust: '#8C3820',
+          fiberShadow: [22, 28, 38],
+          convexBody: [148, 158, 174],
+          glow: 'rgba(214, 228, 248, 0.44)',
+          glow2: 'rgba(182, 200, 228, 0.22)',
+          penumbra: 'rgba(18, 24, 38, 0.34)',
+          lightX: 0.22,
+          lightY: 0.02,
+          shadowDx: 1.4,
+          shadowDy: 1.1,
+          body: 'moon',
+          label: 'Moonlit',
+        },
+      };
+
+      const MODES = {
+        relax: { name: 'Drift', cue: 'Soft alpha rest and ease', cycles: 1.0, beatCycles: 0.9, seed: 101, pips: 2 },
+        focus: { name: 'Steady', cue: 'Deep sustained work', cycles: 2.35, beatCycles: 1.85, seed: 202, pips: 3 },
+        'adhd-beta': { name: 'Pulse', cue: 'Rhythmic kinetic drive', cycles: 3.15, beatCycles: 2.45, seed: 303, pips: 4 },
+        'adhd-gamma': { name: 'Lucid', cue: 'Crisp high-frequency clarity', cycles: 4.5, beatCycles: 3.1, seed: 404, pips: 5 },
+      };
+
+      function paintCottonCanvas(w, h, sky, seed) {
+        const off = document.createElement('canvas');
+        off.width = w;
+        off.height = h;
+        const ctx = off.getContext('2d');
+
+        ctx.fillStyle = sky.base;
+        ctx.fillRect(0, 0, w, h);
+
+        const gx = w * sky.lightX;
+        const gy = h * sky.lightY;
+        const rad1 = ctx.createRadialGradient(gx, gy, 10, gx, gy, Math.max(w, h) * 0.92);
+        rad1.addColorStop(0, sky.glow);
+        rad1.addColorStop(0.46, sky.glow2);
+        rad1.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rad1;
+        ctx.fillRect(0, 0, w, h);
+
+        const ox = w * (1 - sky.lightX);
+        const oy = h * 1.06;
+        const rad2 = ctx.createRadialGradient(ox, oy, 10, ox, oy, Math.max(w, h) * 0.8);
+        rad2.addColorStop(0, sky.penumbra);
+        rad2.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = rad2;
+        ctx.fillRect(0, 0, w, h);
+
+        const rand = mulberry32(seed);
+        const [sr, sg, sb] = sky.fiberShadow;
+        const [br, bg, bb] = sky.convexBody;
+
+        const grainCount = Math.round((w * h) / 270);
+        for (let i = 0; i < grainCount; i++) {
+          const px = rand() * w;
+          const py = rand() * h;
+          const alpha = 0.026 + rand() * 0.04;
+          ctx.fillStyle =
+            i % 3 === 0
+              ? 'rgba(' + br + ',' + bg + ',' + bb + ',' + (alpha * 1.2).toFixed(3) + ')'
+              : 'rgba(' + sr + ',' + sg + ',' + sb + ',' + alpha.toFixed(3) + ')';
+          ctx.fillRect(px, py, 1.3 + rand() * 1.4, 1.2);
+        }
+
+        const fiberCount = Math.round((w * h) / 1400);
+        ctx.lineCap = 'round';
+        for (let i = 0; i < fiberCount; i++) {
+          const fx = rand() * w;
+          const fy = rand() * h;
+          const len = 7 + rand() * 16;
+          const ang = rand() * Math.PI * 2;
+          const curve = (rand() - 0.5) * len * 0.95;
+          const fx1 = fx + Math.cos(ang) * len;
+          const fy1 = fy + Math.sin(ang) * len;
+          const cx = (fx + fx1) * 0.5 - Math.sin(ang) * curve;
+          const cy = (fy + fy1) * 0.5 + Math.cos(ang) * curve;
+          const lw = 0.65 + rand() * 0.65;
+
+          ctx.strokeStyle = 'rgba(' + sr + ',' + sg + ',' + sb + ',' + (0.068 + rand() * 0.072).toFixed(3) + ')';
+          ctx.lineWidth = lw;
+          ctx.beginPath();
+          ctx.moveTo(fx + sky.shadowDx, fy + sky.shadowDy);
+          ctx.quadraticCurveTo(cx + sky.shadowDx, cy + sky.shadowDy, fx1 + sky.shadowDx, fy1 + sky.shadowDy);
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(' + br + ',' + bg + ',' + bb + ',0.34)';
+          ctx.lineWidth = lw * 0.8;
+          ctx.beginPath();
+          ctx.moveTo(fx, fy);
+          ctx.quadraticCurveTo(cx, cy, fx1, fy1);
+          ctx.stroke();
+        }
+        return off;
+      }
+
+      function paintFeatheredFourSkies(ctx) {
+        const order = [SKIES.dawn, SKIES.day, SKIES.golden, SKIES.moonlit];
+        const panels = order.map((sky, idx) => paintCottonCanvas(1200, 630, sky, 5050 + idx * 131));
+        const W = 1200;
+        const H = 630;
+        const feather = 46; // Tight yet organic ~92px total feather zone across each seam
+
+        // Draw base first panel (Dawn) full width, then feather each subsequent sky softly across its boundary
+        ctx.drawImage(panels[0], 0, 0);
+
+        const boundaries = [300, 600, 900];
+        const temp = document.createElement('canvas');
+        temp.width = W;
+        temp.height = H;
+        const tCtx = temp.getContext('2d');
+
+        for (let i = 1; i < panels.length; i++) {
+          const edge = boundaries[i - 1];
+          tCtx.clearRect(0, 0, W, H);
+          tCtx.globalCompositeOperation = 'source-over';
+          tCtx.drawImage(panels[i], 0, 0);
+
+          // Tight cosine-like alpha feather across [edge - feather, edge + feather]
+          const mask = tCtx.createLinearGradient(edge - feather, 0, edge + feather, 0);
+          mask.addColorStop(0.0, 'rgba(0,0,0,0)');
+          mask.addColorStop(0.25, 'rgba(0,0,0,0.18)');
+          mask.addColorStop(0.5, 'rgba(0,0,0,0.52)');
+          mask.addColorStop(0.75, 'rgba(0,0,0,0.85)');
+          mask.addColorStop(1.0, 'rgba(0,0,0,1)');
+
+          tCtx.globalCompositeOperation = 'destination-in';
+          tCtx.fillStyle = mask;
+          tCtx.fillRect(0, 0, W, H);
+
+          ctx.drawImage(temp, 0, 0);
+        }
+      }
+
+      function drawDampedSineMark(ctx, x, y, scale, ink, accent) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        ctx.beginPath();
+        ctx.moveTo(10.6, 2.5);
+        ctx.bezierCurveTo(6.4, 6.1, 6.4, 13.9, 10.6, 17.5);
+        ctx.strokeStyle = ink;
+        ctx.globalAlpha = 0.32;
+        ctx.lineWidth = 0.95;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(1.5, 10);
+        ctx.bezierCurveTo(4.2, 2.4, 7.6, 2.4, 10.6, 10);
+        ctx.bezierCurveTo(13.0, 16.0, 15.8, 16.0, 18.2, 10);
+        ctx.bezierCurveTo(20.0, 6.2, 22.0, 6.2, 23.6, 10);
+        ctx.bezierCurveTo(24.7, 11.9, 25.8, 11.7, 26.8, 10);
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.92;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function sampleModeWave(modeKey, u) {
+        const m = MODES[modeKey] || MODES.focus;
+        const taper = Math.pow(Math.sin(u * Math.PI), 0.68);
+        if (modeKey === 'relax') {
+          return Math.sin(u * Math.PI) * 0.86 * taper + Math.sin(u * Math.PI * 2.2) * 0.14 * taper;
+        }
+        const beatEnv = 0.58 + 0.42 * Math.cos(u * m.beatCycles * Math.PI - 0.55);
+        return Math.sin(u * m.cycles * Math.PI * 2 - 0.35) * beatEnv * taper;
+      }
+
+      function drawCapillaryHeroWave(ctx, yCenter, accentRgb, inkRgb, modeKey, amp = 78) {
+        const samples = 240;
+        const padX = 88;
+        const innerW = 1200 - padX * 2;
+        const primary = [];
+        const secondary = [];
+
+        for (let i = 0; i < samples; i++) {
+          const u = i / (samples - 1);
+          const x = padX + u * innerW;
+          const taper = Math.pow(Math.sin(u * Math.PI), 0.68);
+          const pVal = sampleModeWave(modeKey, u);
+          const sVal = Math.sin(u * 1.55 * Math.PI * 2 + 0.9) * 0.38 * taper;
+          primary.push({ x, y: yCenter - pVal * amp });
+          secondary.push({ x, y: yCenter - sVal * amp });
+        }
+
+        const trace = (pts) => {
+          ctx.beginPath();
+          for (let i = 0; i < pts.length; i++) {
+            if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
+            else ctx.lineTo(pts[i].x, pts[i].y);
+          }
+        };
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const [aR, aG, aB] = accentRgb;
+        const [iR, iG, iB] = inkRgb;
+        const mix = (t) =>
+          Math.round(iR + (aR - iR) * t) + ', ' + Math.round(iG + (aG - iG) * t) + ', ' + Math.round(iB + (aB - iB) * t);
+
+        const layers = [
+          { blur: 22, width: 34, alpha: 0.08, t: 0.42, pts: primary },
+          { blur: 12, width: 19, alpha: 0.12, t: 0.58, pts: primary },
+          { blur: 4.5, width: 7.5, alpha: 0.13, t: 0.8, pts: secondary },
+          { blur: 5.0, width: 10.5, alpha: 0.17, t: 0.74, pts: primary },
+          { blur: 1.8, width: 3.4, alpha: 0.36, t: 0.92, pts: primary },
+        ];
+
+        for (const l of layers) {
+          ctx.filter = 'blur(' + l.blur + 'px)';
+          ctx.strokeStyle = 'rgba(' + mix(l.t) + ', ' + l.alpha + ')';
+          ctx.lineWidth = l.width;
+          trace(l.pts);
+          ctx.stroke();
+        }
+        ctx.filter = 'blur(0.6px)';
+        ctx.strokeStyle = 'rgba(' + aR + ', ' + aG + ', ' + aB + ', 0.28)';
+        ctx.lineWidth = 1.6;
+        trace(primary);
+        ctx.stroke();
+        ctx.filter = 'none';
+        ctx.restore();
+      }
+
+      function drawHankoSeal(ctx, cx, cy, r, color, modeKey) {
+        const m = MODES[modeKey] || MODES.focus;
+        const rand = mulberry32(m.seed * 7919);
+        const phase1 = rand() * Math.PI * 2;
+        const phase2 = rand() * Math.PI * 2;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Soft paper-ink soak behind woodblock rim
+        ctx.globalAlpha = 0.14;
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        for (let i = 0; i <= 72; i++) {
+          const a = -0.35 + (i / 72) * (Math.PI * 1.84);
+          const wobble = 1 + 0.032 * Math.sin(a * 5 + phase1) + 0.018 * Math.cos(a * 9 + phase2);
+          const x = cx + Math.cos(a) * r * wobble;
+          const y = cy + Math.sin(a) * r * wobble;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Crisp carved slightly broken outer ring
+        ctx.globalAlpha = 0.78;
+        ctx.lineWidth = 2.15;
+        ctx.stroke();
+
+        // Inner etched wave signature specific to the mode
+        ctx.globalAlpha = 0.86;
+        ctx.lineWidth = 1.85;
+        ctx.beginPath();
+        for (let i = 0; i <= 40; i++) {
+          const u = i / 40;
+          const x = cx - r * 0.64 + u * r * 1.28;
+          const y = cy - sampleModeWave(modeKey, u) * (r * 0.44);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+
+        // Duration pips underneath etched wave
+        ctx.globalAlpha = 0.7;
+        const count = m.pips;
+        const spacing = 6;
+        const startX = cx - ((count - 1) * spacing) / 2;
+        for (let i = 0; i < count; i++) {
+          ctx.beginPath();
+          ctx.arc(startX + i * spacing, cy + r * 0.5, 1.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawSkyGlyph(ctx, cx, cy, bodyKind, color, scale = 2.35) {
+        ctx.save();
+        ctx.translate(cx - 8 * scale, cy - 8 * scale);
+        ctx.scale(scale, scale);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.05;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.globalAlpha = 0.78;
+
+        if (bodyKind === 'moon') {
+          ctx.translate(8, 8);
+          ctx.rotate((-18 * Math.PI) / 180);
+          ctx.translate(-8, -8);
+          const p = new Path2D('M 8 2.8 A 5.2 5.2 0 0 0 8 13.2 A 2.8 5.2 0 0 1 8 2.8 Z');
+          ctx.stroke(p);
+        } else {
+          ctx.beginPath();
+          ctx.arc(8, 8, 2.8, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const isHorizon = bodyKind === 'dawn' || bodyKind === 'golden';
+          const angles = isHorizon ? [0, 180, 225, 270, 315] : [0, 45, 90, 135, 180, 225, 270, 315];
+          const outer = isHorizon ? 6.05 : 6.65;
+          for (const deg of angles) {
+            const rad = (deg * Math.PI) / 180;
+            ctx.beginPath();
+            ctx.moveTo(8 + Math.cos(rad) * 4.8, 8 + Math.sin(rad) * 4.8);
+            ctx.lineTo(8 + Math.cos(rad) * outer, 8 + Math.sin(rad) * outer);
+            ctx.stroke();
+          }
+          if (isHorizon) {
+            ctx.lineWidth = 1.48;
+            ctx.beginPath();
+            ctx.moveTo(1.2, 12.1);
+            ctx.quadraticCurveTo(8, 9.9, 14.8, 12.1);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      async function render() {
+        await Promise.all([
+          document.fonts.load('400 84px "EB Garamond"'),
+          document.fonts.load('italic 400 28px "EB Garamond"'),
+          document.fonts.load('400 18px "Courier Prime"'),
+          document.fonts.ready,
+        ]).catch(() => {});
+
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+
+        if (kind === 'four-skies') {
+          paintFeatheredFourSkies(ctx);
+
+          // Larger, clearly visible circadian glyphs across all 4 skies
+          const glyphSpecs = [
+            { x: 150, body: 'dawn', color: SKIES.dawn.inkMuted },
+            { x: 450, body: 'sun', color: SKIES.day.inkMuted },
+            { x: 750, body: 'golden', color: SKIES.golden.inkMuted },
+            { x: 1050, body: 'moon', color: SKIES.moonlit.ink },
+          ];
+          for (const g of glyphSpecs) {
+            drawSkyGlyph(ctx, g.x, 86, g.body, g.color, 2.35);
+          }
+
+          // Shifted Sone mark & wordmark down comfortably below enlarged sky glyphs
+          drawDampedSineMark(ctx, 500, 184, 2.25, '#22211E', '#244535');
+          ctx.save();
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.fillStyle = '#22211E';
+          ctx.font = '400 86px "EB Garamond", Georgia, serif';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.fillText('Sone', 580, 206);
+          ctx.restore();
+
+          // Unbroken capillary ink-bleed sine wave crossing all four skies
+          drawCapillaryHeroWave(ctx, 386, [34, 66, 50], [32, 32, 30], 'focus', 76);
+
+          // Quiet editorial colophon at bottom
+          ctx.save();
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.fillStyle = 'rgba(34, 33, 30, 0.76)';
+          ctx.font = 'italic 400 28px "EB Garamond", Georgia, serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('Generative focus audio & binaural calm', 600, 546);
+          ctx.restore();
+
+          // Marginally larger, clearly legible vermilion Hanko chop seal
+          drawHankoSeal(ctx, 1110, 536, 36, '#8C3820', 'focus');
+        } else {
+          // Individual Sky x Mode Moment Card
+          const sky = SKIES[skyId] || SKIES.dawn;
+          const mode = MODES[modeId] || MODES.focus;
+          const baseCanvas = paintCottonCanvas(1200, 630, sky, 7070 + sky.label.length * 97 + mode.seed);
+          ctx.drawImage(baseCanvas, 0, 0);
+
+          // Larger circadian sky glyph top-right
+          drawSkyGlyph(ctx, 1106, 84, sky.body, sky.inkMuted, 2.45);
+
+          // Centered Sone mark & wordmark
+          drawDampedSineMark(ctx, 504, 128, 2.18, sky.ink, sky.accent);
+          ctx.save();
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.fillStyle = sky.ink;
+          ctx.font = '400 82px "EB Garamond", Georgia, serif';
+          ctx.textBaseline = 'middle';
+          ctx.textAlign = 'left';
+          ctx.fillText('Sone', 580, 150);
+          ctx.restore();
+
+          // Mode-specific capillary ink-bleed hero sine wave
+          drawCapillaryHeroWave(ctx, 356, sky.accentRgb, sky.inkRgb, modeId, 82);
+
+          // Quiet editorial mode cue
+          ctx.save();
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.fillStyle = sky.inkMuted;
+          ctx.font = 'italic 400 29px "EB Garamond", Georgia, serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(mode.name + ' — ' + mode.cue, 600, 532);
+          ctx.restore();
+
+          // Quiet sky colophon bottom-left
+          ctx.save();
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.fillStyle = sky.inkMuted;
+          ctx.globalAlpha = 0.65;
+          ctx.font = '400 16px "Courier Prime", ui-monospace, monospace';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(sky.label.toUpperCase(), 74, 540);
+          ctx.restore();
+
+          // Larger Hanko chop seal etched with this mode's wave signature
+          drawHankoSeal(ctx, 1104, 534, 40, sky.rust, modeId);
+        }
+      }
+
+      render();
+    </script>
+  </body>
+</html>`;
+
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(RENDER_HTML);
+});
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const { port } = server.address();
+
+async function capture(query, outFilename) {
+  const outPath = path.join(OUT_DIR, outFilename);
+  const rawPath = outFilename.endsWith('.jpg') ? `${outPath}.png` : outPath;
+  await execFileAsync(CHROME, [
+    '--headless=new',
+    '--disable-gpu',
+    '--hide-scrollbars',
+    '--window-size=1200,630',
+    '--virtual-time-budget=5000',
+    `--screenshot=${rawPath}`,
+    `http://127.0.0.1:${port}/?${query}`,
+  ]);
+  if (outFilename.endsWith('.jpg')) {
+    await execFileAsync('sips', [
+      '-s',
+      'format',
+      'jpeg',
+      '-s',
+      'formatOptions',
+      '92',
+      rawPath,
+      '--out',
+      outPath,
+    ]);
+    rmSync(rawPath, { force: true });
+  }
+  console.log('Generated:', outFilename);
+}
+
+try {
+  const jobs = [['kind=four-skies', 'four-skies.png']];
+  const skies = ['dawn', 'day', 'golden', 'moonlit'];
+  const modes = ['relax', 'focus', 'adhd-beta', 'adhd-gamma'];
+  for (const sky of skies) {
+    for (const mode of modes) {
+      jobs.push([`kind=moment&sky=${sky}&mode=${mode}`, `${sky}-${mode}.jpg`]);
+    }
+  }
+
+  // Run 4 captures concurrently (~8s total for all 17 cards)
+  const concurrency = 4;
+  for (let i = 0; i < jobs.length; i += concurrency) {
+    await Promise.all(jobs.slice(i, i + concurrency).map(([q, f]) => capture(q, f)));
+  }
+} finally {
+  server.close();
+}

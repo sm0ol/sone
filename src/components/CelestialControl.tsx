@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState, type RefObject } from 'react';
+import { Check, Share2 } from 'lucide-react';
 import {
   Slider,
   SliderControl,
@@ -25,6 +26,8 @@ interface CelestialControlProps {
   hideIcon?: boolean;
   iconScale?: number;
   onOpenChange?: (open: boolean) => void;
+  onShareMoment?: () => void;
+  shareCopied?: boolean;
 }
 
 const SUN_RAY_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
@@ -305,6 +308,8 @@ export function CelestialControl({
   hideIcon = false,
   iconScale,
   onOpenChange,
+  onShareMoment,
+  shareCopied = false,
 }: CelestialControlProps) {
   const [open, setOpen] = useState(false);
   const [tapPulseKey, setTapPulseKey] = useState(0);
@@ -540,6 +545,41 @@ export function CelestialControl({
               );
             })}
           </div>
+
+          {onShareMoment ? (
+            <div className="pt-2.5 border-t border-[var(--rule)]">
+              <button
+                type="button"
+                onClick={onShareMoment}
+                className="appearance-none w-full flex items-center justify-between gap-2 font-mono-tech text-[0.6875rem] bg-transparent border-0 p-0 cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink)] transition-colors"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  {shareCopied ? (
+                    <>
+                      <Check
+                        className="h-3 w-3 text-[var(--accent)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="text-[var(--accent)]">
+                        Moment copied
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2
+                        className="h-3 w-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Share this sky</span>
+                    </>
+                  )}
+                </span>
+                <span className="text-[var(--ink-faint)]">
+                  {timeStr} {celestial.phaseLabel}
+                </span>
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -23,6 +23,7 @@ import {
 } from './hooks/useTimer';
 import {
   computeCelestialState,
+  formatMinutesHHMM,
   getCurrentLocalMinutes,
 } from './lighting/celestial';
 import { encodeMixToHash } from './storage/durability';
@@ -44,7 +45,8 @@ import {
   updateDynamicFavicon,
 } from './utils/liveArtwork';
 import {
-  consumeLaunchModeParam,
+  consumeSharedMomentParams,
+  encodeWaveParam,
   getNotificationPermission,
   isNotificationSupported,
   readNotificationsEnabled,
@@ -80,14 +82,25 @@ const SHOW_EXTENDED_UI: boolean = false;
 export function App() {
   const persistence = usePersistence();
   const pip = useDocumentPiP();
+  const sharedMomentRef = useRef<
+    ReturnType<typeof consumeSharedMomentParams> | undefined
+  >(undefined);
+  if (sharedMomentRef.current === undefined) {
+    sharedMomentRef.current = consumeSharedMomentParams();
+  }
+  const sharedMomentAppliedRef = useRef<boolean>(false);
+
   const [vaultOpen, setVaultOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [freshStampKey, setFreshStampKey] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
+  const [momentCopied, setMomentCopied] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [updateReady, setUpdateReady] = useState(false);
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
-  const [liveClock, setLiveClock] = useState(true);
+  const [liveClock, setLiveClock] = useState(
+    () => typeof sharedMomentRef.current?.minutesOfDay !== 'number',
+  );
   const [fontsReady, setFontsReady] = useState(false);
   const [notifPermission, setNotifPermission] = useState<
     NotificationPermission | 'unsupported'
@@ -95,17 +108,13 @@ export function App() {
   const [notifPrefEnabled, setNotifPrefEnabled] = useState<boolean>(() =>
     readNotificationsEnabled(),
   );
-  const [minutesOfDay, setMinutesOfDay] = useState<number>(() =>
-    getCurrentLocalMinutes(),
+  const [minutesOfDay, setMinutesOfDay] = useState<number>(
+    () => sharedMomentRef.current?.minutesOfDay ?? getCurrentLocalMinutes(),
   );
   const toastTimerRef = useRef<number | null>(null);
+  const momentCopiedTimerRef = useRef<number | null>(null);
   const waveSnapshotRef = useRef<(() => number[]) | null>(null);
   const latestArtworkUrlRef = useRef<string>('');
-  const launchModeRef = useRef<MentalMode | null | undefined>(undefined);
-  if (launchModeRef.current === undefined) {
-    launchModeRef.current = consumeLaunchModeParam();
-  }
-  const launchModeAppliedRef = useRef<boolean>(false);
 
   const notificationsAvailable =
     isNotificationSupported() && notifPermission !== 'denied';
@@ -198,6 +207,9 @@ export function App() {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
+      }
+      if (momentCopiedTimerRef.current !== null) {
+        window.clearTimeout(momentCopiedTimerRef.current);
       }
     };
   }, []);
@@ -303,16 +315,22 @@ export function App() {
     breakMinutes: timer.state.breakMinutes,
   };
 
-  // Apply long-press PWA shortcut ?mode=... launch parameter after persistence settles
+  // Apply shared-moment (?m=, ?mode=, ?w=) or PWA shortcut (?mode=) params after persistence settles
   const applyMode = audio.applyMode;
   useEffect(() => {
-    if (!persistence.ready || launchModeAppliedRef.current) return;
-    launchModeAppliedRef.current = true;
-    const launchMode = launchModeRef.current;
-    if (launchMode) {
-      applyMode(launchMode);
+    if (!persistence.ready || sharedMomentAppliedRef.current) return;
+    sharedMomentAppliedRef.current = true;
+    const shared = sharedMomentRef.current;
+    if (!shared) return;
+    if (shared.mode) {
+      applyMode(shared.mode);
     }
-  }, [persistence.ready, applyMode]);
+    if (typeof shared.minutesOfDay === 'number') {
+      setLiveClock(false);
+      setMinutesOfDay(shared.minutesOfDay);
+      showToast(`Shared moment — ${formatMinutesHHMM(shared.minutesOfDay)}`);
+    }
+  }, [persistence.ready, applyMode, showToast]);
 
   // Sync PWA home-screen App Badge with today's completed session count
   useEffect(() => {
@@ -615,6 +633,55 @@ export function App() {
     [audio.setConfig, triggerUiFoley],
   );
 
+  const handleShareMoment = useCallback(async () => {
+    const mins = ((Math.round(celestial.minutesOfDay) % 1440) + 1440) % 1440;
+    const mode = audio.config.mode;
+    const waveCode = encodeWaveParam(waveSnapshotRef.current?.());
+    const url = `${window.location.origin}${window.location.pathname}?m=${mins}&mode=${mode}${
+      waveCode ? `&w=${waveCode}` : ''
+    }`;
+
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function'
+    ) {
+      try {
+        await navigator.share({
+          title: `Sone — ${formatMinutesHHMM(mins)} ${celestial.phaseLabel}`,
+          text: `${MODE_META[mode].name} — ${MODE_META[mode].cue}`,
+          url,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+        // Fall through to clipboard copy if native share failed
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+
+    setMomentCopied(true);
+    showToast('Shared sky link copied');
+    if (momentCopiedTimerRef.current !== null) {
+      window.clearTimeout(momentCopiedTimerRef.current);
+    }
+    momentCopiedTimerRef.current = window.setTimeout(() => {
+      setMomentCopied(false);
+      momentCopiedTimerRef.current = null;
+    }, 2200);
+  }, [
+    celestial.minutesOfDay,
+    celestial.phaseLabel,
+    audio.config.mode,
+    showToast,
+  ]);
+
   const handleShareUrl = useCallback(async () => {
     const hash = encodeMixToHash(audio.config);
     const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
@@ -654,6 +721,10 @@ export function App() {
           onTogglePiP={() => {
             void pip.togglePiP({ width: 364, height: 116 });
           }}
+          onShareMoment={() => {
+            void handleShareMoment();
+          }}
+          momentCopied={momentCopied}
         />
 
       {activeView === 'sanctuary' ? (
