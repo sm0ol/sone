@@ -8,6 +8,47 @@ export type BinauralBand = 'delta' | 'theta' | 'alpha' | 'beta' | 'gamma';
 
 export type BinauralToneStyle = 'pure' | 'velvet';
 
+export type SessionArcPhase = 'idle' | 'entry' | 'sustain' | 'landing';
+
+export interface SessionArcState {
+  active: boolean;
+  phase: SessionArcPhase;
+  phaseLabel: string;
+  progress: number;
+  currentBeatHz: number;
+  targetBeatHz: number;
+  entryBeatHz: number;
+}
+
+export interface ModeMeta {
+  name: string;
+  cue: string;
+  shortCue: string;
+}
+
+export const MODE_META: Record<MentalMode, ModeMeta> = {
+  focus: {
+    name: 'Steady',
+    cue: 'Deep sustained work',
+    shortCue: 'Sustained focus',
+  },
+  'adhd-beta': {
+    name: 'Pulse',
+    cue: 'Rhythmic kinetic drive',
+    shortCue: 'Kinetic drive',
+  },
+  'adhd-gamma': {
+    name: 'Lucid',
+    cue: 'Crisp high-clarity alertness',
+    shortCue: 'Crisp clarity',
+  },
+  relax: {
+    name: 'Drift',
+    cue: 'Unhurried calm & reset',
+    shortCue: 'Calm reset',
+  },
+};
+
 export interface BinauralConfig {
   enabled: boolean;
   /** Beat difference in Hz between Left and Right ears (1 - 45 Hz) */
@@ -92,6 +133,7 @@ export interface AudioTelemetry {
   currentChordName: string;
   sampleKitLoaded: boolean;
   macroPhaseLabel: string;
+  sessionArc: SessionArcState;
   leftAnalyser: AnalyserNode | null;
   rightAnalyser: AnalyserNode | null;
   masterAnalyser: AnalyserNode | null;

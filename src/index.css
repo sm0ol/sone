@@ -74,6 +74,17 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes sone-cue-fade {
+  from {
+    opacity: 0;
+    transform: translateY(1px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Ink Physics */
 .ink-multiply {
   mix-blend-mode: multiply;
@@ -153,6 +164,7 @@ body {
 
   /* Pure Iconic 60px Circular Hero Play / Pause Button (Solid Carbon -> Solid Forest) */
   .btn-hero-play {
+    position: relative;
     appearance: none;
     -webkit-appearance: none;
     forced-color-adjust: none;
@@ -170,8 +182,27 @@ body {
     transition: background-color 180ms ease, transform 130ms ease;
   }
 
+  /* Capillary wet-ink stamped rim (zero drop shadow, zero glow) */
+  .btn-hero-play::after {
+    content: '';
+    position: absolute;
+    inset: -2.5px;
+    border-radius: 9999px;
+    border: 1.5px solid var(--ink);
+    opacity: 0.34;
+    filter: url(#ink-bleed);
+    mix-blend-mode: multiply;
+    pointer-events: none;
+    transition: border-color 240ms ease, opacity 320ms ease, transform 320ms ease;
+  }
+
   .btn-hero-play:hover:not(:disabled) {
     background-color: var(--accent);
+  }
+
+  .btn-hero-play:hover:not(:disabled)::after {
+    border-color: var(--accent);
+    opacity: 0.4;
   }
 
   .btn-hero-play:active:not(:disabled) {
@@ -181,6 +212,12 @@ body {
   .btn-hero-play[data-playing="true"] {
     background-color: var(--accent);
     color: var(--paper);
+  }
+
+  .btn-hero-play[data-playing="true"]::after {
+    border-color: var(--accent);
+    opacity: 0.42;
+    transform: scale(1.015);
   }
 
   /* Hand-Inked Organic >> Skip Button (No rigid box border) */

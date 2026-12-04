@@ -14,13 +14,14 @@ import {
   SliderTrack,
 } from '@ui-sdk/react/slider';
 import type { TimerState } from '../hooks/useTimer';
-import type {
-  AudioMixConfig,
-  AudioTelemetry,
-  MentalMode,
-  NoiseMixerConfig,
-  SoundSourceMode,
-  TimerMode,
+import {
+  MODE_META,
+  type AudioMixConfig,
+  type AudioTelemetry,
+  type MentalMode,
+  type NoiseMixerConfig,
+  type SoundSourceMode,
+  type TimerMode,
 } from '../types/audio';
 import { BinauralVisualizer } from './BinauralVisualizer';
 import { TaperedRule, VerticalInkSmudgeDivider } from './CottonPaperCanvas';
@@ -48,12 +49,43 @@ interface SanctuaryViewProps {
 
 export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
 
-const HERO_MODES: { id: MentalMode; label: string }[] = [
-  { id: 'focus', label: 'Focus' },
-  { id: 'adhd-beta', label: 'ADHD' },
-  { id: 'adhd-gamma', label: 'Gamma' },
-  { id: 'relax', label: 'Relax' },
-];
+const HERO_MODES: MentalMode[] = ['focus', 'adhd-beta', 'adhd-gamma', 'relax'];
+
+function getArcInflections(totalDurationSec: number): {
+  entryPct: number;
+  landingStartPct: number;
+} {
+  if (totalDurationSec <= 0) {
+    return { entryPct: 12, landingStartPct: 92 };
+  }
+  const entryFrac = Math.max(
+    0.06,
+    Math.min(0.18, Math.min(180, totalDurationSec * 0.14) / totalDurationSec),
+  );
+  const landingFrac = Math.max(
+    0.05,
+    Math.min(0.14, Math.min(120, totalDurationSec * 0.1) / totalDurationSec),
+  );
+  return {
+    entryPct: entryFrac * 100,
+    landingStartPct: (1 - landingFrac) * 100,
+  };
+}
+
+function formatArcCadence(
+  mode: MentalMode,
+  arc: AudioTelemetry['sessionArc'],
+): string {
+  if (arc.phase === 'entry') {
+    return `${arc.currentBeatHz.toFixed(1)} → ${arc.targetBeatHz.toFixed(1)} Hz`;
+  }
+  if (arc.phase === 'landing') {
+    const landingEndHz =
+      mode === 'relax' ? Math.min(arc.targetBeatHz, 6.5) : 10;
+    return `${arc.currentBeatHz.toFixed(1)} → ${landingEndHz.toFixed(1)} Hz`;
+  }
+  return `${arc.currentBeatHz.toFixed(1)} Hz`;
+}
 
 type TimerChipId = '25' | '50' | '90' | 'infinite';
 
@@ -109,6 +141,8 @@ export function SanctuaryView({
   const intensity = getIntensityLevel(config);
   const timerChip = getTimerChipValue(timerState);
   const isPomodoro = timerState.mode === 'pomodoro';
+  const sessionArc = telemetry.sessionArc;
+  const arcInflections = getArcInflections(timerState.totalSec);
 
   // Remember each atmosphere layer's last non-zero level across off/on toggles
   const lastAtmoLevelsRef = useRef<Record<AtmosphereKey, number>>({
@@ -208,30 +242,62 @@ export function SanctuaryView({
     <main className="mx-auto w-full max-w-[820px] flex-1 px-5 sm:px-8 pt-9 pb-8 flex flex-col justify-between gap-8">
       {/* Top Focus Block */}
       <div className="flex flex-col gap-7">
-        {/* 1. Hero Mode Selector — EB Garamond 26px, 1px forest underline on active */}
-        <nav
-          aria-label="Mental Mode"
-          className="flex flex-wrap items-center justify-center gap-7 sm:gap-12"
-        >
-          {HERO_MODES.map((item) => {
-            const active = config.mode === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onSelectMode(item.id)}
-                className={`ink-multiply font-display text-[26px] leading-tight pb-1.5 cursor-pointer bg-transparent border-0 border-b transition-colors ${
-                  active
-                    ? 'text-[var(--accent)] border-[var(--accent)] font-medium'
-                    : 'text-[var(--ink-muted)] border-transparent hover:text-[var(--ink)]'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
+        {/* 1. Organic Mode Selector (Steady / Pulse / Lucid / Drift) + Capillary Ink Underline + Whisper Cue */}
+        <div className="flex flex-col items-center gap-2">
+          <nav
+            aria-label="Mental Mode"
+            className="flex flex-wrap items-center justify-center gap-7 sm:gap-12"
+          >
+            {HERO_MODES.map((modeId) => {
+              const active = config.mode === modeId;
+              const meta = MODE_META[modeId];
+              return (
+                <button
+                  key={modeId}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onSelectMode(modeId)}
+                  className={`appearance-none relative ink-multiply font-display text-[26px] leading-tight pb-2 cursor-pointer bg-transparent border-0 transition-colors ${
+                    active
+                      ? 'text-[var(--accent)] font-medium'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <span>{meta.name}</span>
+                  {active ? (
+                    <svg
+                      height="5"
+                      viewBox="0 0 100 6"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 right-0 bottom-0 w-full h-[5px] overflow-visible ink-multiply"
+                      style={{
+                        opacity: isPlaying ? 1 : 0.52,
+                        filter: isPlaying ? 'blur(0px)' : 'blur(0.6px)',
+                        transition: isPlaying
+                          ? 'opacity 400ms ease, filter 400ms ease'
+                          : 'opacity 900ms ease, filter 900ms ease',
+                      }}
+                    >
+                      <path
+                        d="M 1.5 3.4 C 24 2.2, 48 2.5, 72 2.9 C 84 3.1, 93 3.4, 98.5 2.9 C 93 4.0, 82 4.2, 68 3.9 C 44 3.6, 22 4.1, 1.5 3.4 Z"
+                        fill="var(--accent)"
+                        filter="url(#ink-bleed)"
+                      />
+                    </svg>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          <p
+            key={config.mode}
+            className="font-display italic text-[14px] leading-snug text-center text-[var(--ink-faint)] m-0 animate-[sone-cue-fade_360ms_ease]"
+          >
+            {MODE_META[config.mode].cue}
+          </p>
+        </div>
 
         {/* 2. Organic Spilled Ink <-> Coalescing 1px Forest Sine Wave (Floating freely on cotton paper) */}
         <BinauralVisualizer
@@ -401,7 +467,7 @@ export function SanctuaryView({
                 onClick={() =>
                   onTimerModeChange(isPomodoro ? 'countdown' : 'pomodoro')
                 }
-                className={`h-7 px-2 font-mono-tech text-[0.7rem] border rounded-[2px] cursor-pointer transition-colors ${
+                className={`appearance-none h-7 px-2 font-mono-tech text-[0.7rem] border rounded-[2px] cursor-pointer transition-colors ${
                   isPomodoro
                     ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)]'
                     : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--ink)]'
@@ -411,6 +477,40 @@ export function SanctuaryView({
               </button>
             </div>
           </div>
+
+          {/* Hairline 1px Brainwave Session Arc Thread (only when timed session arc is active) */}
+          {sessionArc.active ? (
+            <div
+              aria-label="Brainwave Session Arc"
+              className="max-w-[360px] w-full flex flex-col gap-1.5 pt-0.5"
+            >
+              <div className="flex items-baseline justify-between gap-3 font-mono-tech text-[10px] leading-none text-[var(--ink-faint)]">
+                <span>{sessionArc.phaseLabel}</span>
+                <span>{formatArcCadence(config.mode, sessionArc)}</span>
+              </div>
+              <div className="relative w-full h-[5px] flex items-center">
+                <div className="w-full h-px bg-[var(--rule)]" />
+                <div
+                  className="absolute left-0 top-1/2 -translate-y-1/2 h-px bg-[var(--accent)] transition-[width] duration-300"
+                  style={{
+                    width: `${(Math.max(0, Math.min(1, sessionArc.progress)) * 100).toFixed(2)}%`,
+                  }}
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-[3px] bg-[var(--ink-faint)] opacity-65"
+                  style={{ left: `${arcInflections.entryPct.toFixed(2)}%` }}
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-[3px] bg-[var(--ink-faint)] opacity-65"
+                  style={{
+                    left: `${arcInflections.landingStartPct.toFixed(2)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
         </section>
 
         <TaperedRule />

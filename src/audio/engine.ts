@@ -2,6 +2,8 @@ import {
   MODE_PRESETS,
   type AudioMixConfig,
   type AudioTelemetry,
+  type BinauralConfig,
+  type SessionArcState,
   type SoundSourceMode,
 } from '../types/audio';
 import { AmbientSynth, type HarmonyInfo } from './ambientSynth';
@@ -11,6 +13,7 @@ import { LofiSynth } from './lofiSynth';
 import { NeuralDspRack } from './neuralDsp';
 import { NoiseMixer } from './noiseMixer';
 import { SampleLoader } from './sampleLoader';
+import { computeSessionArc } from './sessionArc';
 import {
   clamp,
   computeHarmonicCarrierHz,
@@ -193,6 +196,16 @@ export class OpenBrainAudioEngine {
   private lastMacroTickMs = 0;
   private lastMacroApplyMs = 0;
   private macroPhaseLabel: string = MACRO_ARCS[0].label;
+
+  // Brainwave Session Arc state (non-mutating ramp over timed sessions)
+  private sessionArcProgress: number | null = null;
+  private sessionArcDurationSec = 0;
+  private sessionArc: SessionArcState = computeSessionArc(
+    MODE_PRESETS.focus.mode,
+    MODE_PRESETS.focus.binaural.beatHz,
+    null,
+    0
+  );
 
   private ambientHarmony: HarmonyInfo = {
     rootHz: getKeyDefinition(MODE_PRESETS.focus.music.keyIndex).rootHz,
@@ -514,19 +527,24 @@ export class OpenBrainAudioEngine {
 
     this.isPlaying = true;
     const now = ctx.currentTime;
-    const { music, binaural, neural, noise, masterVolume } = this.config;
+    const { music, neural, noise, masterVolume } = this.config;
     const { ambientGain, lofiGain } = computeSourceMixGains(
       music.source,
       music.hybridBalance
     );
     const keyDef = getKeyDefinition(music.keyIndex);
+    this.refreshSessionArc();
 
     this.ambientSynth?.start(music.keyIndex, music.brightness, ambientGain);
     this.lofiSynth?.start(music.keyIndex, music.bpm, music.brightness, lofiGain);
     this.neuralDsp?.start(neural);
     this.neuralDsp?.setBypass(this.neuralBypass);
     this.noiseMixer?.start(noise);
-    this.binaural?.start(binaural, keyDef.rootHz, shouldAutoTuckBinaural(this.config));
+    this.binaural?.start(
+      this.getEffectiveBinauralConfig(),
+      keyDef.rootHz,
+      shouldAutoTuckBinaural(this.config)
+    );
 
     if (this.musicBusGain) {
       smoothParam(
@@ -608,8 +626,9 @@ export class OpenBrainAudioEngine {
     const prevMasterVolume = this.config.masterVolume;
     this.config = cloneConfig(config);
 
-    const { music, binaural, neural, noise, masterVolume } = this.config;
+    const { music, neural, noise, masterVolume } = this.config;
     const keyDef = getKeyDefinition(music.keyIndex);
+    this.refreshSessionArc();
 
     if (prevKeyIndex !== music.keyIndex) {
       this.ambientHarmony = { rootHz: keyDef.rootHz, chordName: keyDef.shortName };
@@ -627,7 +646,11 @@ export class OpenBrainAudioEngine {
       this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain);
       this.neuralDsp?.update(neural);
       this.noiseMixer?.update(noise, this.isPlaying);
-      this.binaural?.update(binaural, keyDef.rootHz, shouldAutoTuckBinaural(this.config));
+      this.binaural?.update(
+        this.getEffectiveBinauralConfig(),
+        keyDef.rootHz,
+        shouldAutoTuckBinaural(this.config)
+      );
 
       if (this.musicBusGain) {
         smoothParam(
@@ -654,6 +677,55 @@ export class OpenBrainAudioEngine {
     }
 
     this.emitTelemetry();
+  }
+
+  private refreshSessionArc(): SessionArcState {
+    this.sessionArc = computeSessionArc(
+      this.config.mode,
+      this.config.binaural.beatHz,
+      this.sessionArcProgress,
+      this.sessionArcDurationSec
+    );
+    return this.sessionArc;
+  }
+
+  private getEffectiveBinauralConfig(): BinauralConfig {
+    if (!this.sessionArc.active) {
+      return this.config.binaural;
+    }
+    return {
+      ...this.config.binaural,
+      beatHz: this.sessionArc.currentBeatHz,
+    };
+  }
+
+  /**
+   * Drives the non-mutating Brainwave Session Arc (Entry -> Sustain -> Landing) across timed sessions.
+   * Pass `(null, 0)` when no timed arc is active to restore the user's direct target beatHz.
+   */
+  setSessionArcProgress(progress: number | null, totalDurationSec: number): void {
+    const prev = this.sessionArc;
+    this.sessionArcProgress = progress;
+    this.sessionArcDurationSec = totalDurationSec;
+
+    const next = this.refreshSessionArc();
+    const beatChanged =
+      Math.round(next.currentBeatHz * 10) !== Math.round(prev.currentBeatHz * 10);
+    const phaseChanged = next.phase !== prev.phase || next.active !== prev.active;
+    const progressChanged = Math.abs(next.progress - prev.progress) >= 0.002;
+
+    if (this.ctx && this.isPlaying && this.binaural && (beatChanged || phaseChanged)) {
+      const keyDef = getKeyDefinition(this.config.music.keyIndex);
+      this.binaural.update(
+        this.getEffectiveBinauralConfig(),
+        keyDef.rootHz,
+        shouldAutoTuckBinaural(this.config)
+      );
+    }
+
+    if (phaseChanged || beatChanged || progressChanged) {
+      this.emitTelemetry();
+    }
   }
 
   /**
@@ -781,7 +853,10 @@ export class OpenBrainAudioEngine {
       activeCarrierHz = state.activeCarrierHz;
       activeBeatHz = state.activeBeatHz;
     } else {
-      activeBeatHz = clamp(this.config.binaural.beatHz, 1, 45);
+      const effectiveBeat = this.sessionArc.active
+        ? this.sessionArc.currentBeatHz
+        : this.config.binaural.beatHz;
+      activeBeatHz = clamp(effectiveBeat, 1, 45);
       activeCarrierHz = this.config.binaural.harmonicLock
         ? computeHarmonicCarrierHz(harmony.rootHz, 140, 240)
         : clamp(this.config.binaural.carrierHz, 100, 350);
@@ -799,6 +874,7 @@ export class OpenBrainAudioEngine {
       currentChordName: harmony.chordName,
       sampleKitLoaded: this.sampleLoader?.isLoaded() ?? false,
       macroPhaseLabel: this.macroPhaseLabel,
+      sessionArc: { ...this.sessionArc },
       leftAnalyser: this.leftAnalyser,
       rightAnalyser: this.rightAnalyser,
       masterAnalyser: this.masterAnalyser,
@@ -825,6 +901,9 @@ export class OpenBrainAudioEngine {
     this.startSequence++;
     this.isPlaying = false;
     this.easeInUntilTime = 0;
+    this.sessionArcProgress = null;
+    this.sessionArcDurationSec = 0;
+    this.refreshSessionArc();
     this.clearSuspendTimer();
 
     this.clock?.dispose();

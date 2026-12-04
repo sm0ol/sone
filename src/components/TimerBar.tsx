@@ -27,10 +27,12 @@ import type { CelestialState } from '../lighting/celestial';
 import type { TimerMode } from '../types/audio';
 import { CelestialControl } from './CelestialControl';
 import { TaperedRule } from './CottonPaperCanvas';
+import { SoneMark } from './SoneMark';
 
 export type SoneViewMode = 'sanctuary' | 'lab';
 
 interface SoneHeaderProps {
+  isPlaying: boolean;
   viewMode: SoneViewMode;
   onViewModeChange: (mode: SoneViewMode) => void;
   presetCount: number;
@@ -45,6 +47,7 @@ interface SoneHeaderProps {
 }
 
 export function SoneHeader({
+  isPlaying,
   viewMode,
   onViewModeChange,
   presetCount,
@@ -64,9 +67,7 @@ export function SoneHeader({
           viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]'
         }`}
       >
-        <h1 className="ink-display text-[30px] leading-none font-normal tracking-tight text-[var(--ink)] select-none m-0">
-          Sone
-        </h1>
+        <SoneMark isPlaying={isPlaying} />
 
         <div className="flex items-center gap-2.5 sm:gap-3">
           {showExtendedControls ? (
@@ -380,14 +381,14 @@ export function TimerBar({
                 <button
                   type="button"
                   onClick={onToggleAutoRelax}
-                  title="Automatically shift audio to Relax mode during Pomodoro breaks"
+                  title="Automatically shift audio to Drift mode during Pomodoro breaks"
                   className={`rounded-[2px] px-2 py-0.5 font-mono-tech text-[0.65rem] border whitespace-nowrap transition-colors cursor-pointer ${
                     autoRelaxOnBreak
                       ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
                       : 'border-[var(--rule)] bg-transparent text-[var(--ink-faint)]'
                   }`}
                 >
-                  Break→Relax {autoRelaxOnBreak ? 'On' : 'Off'}
+                  Break→Drift {autoRelaxOnBreak ? 'On' : 'Off'}
                 </button>
               ) : null}
             </div>

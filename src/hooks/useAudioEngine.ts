@@ -9,19 +9,13 @@ import { audioEngine } from '../audio/engine';
 import { cloneMixConfig } from '../storage/db';
 import {
   getBinauralBand,
+  MODE_META,
   MODE_PRESETS,
   type AudioMixConfig,
   type AudioTelemetry,
   type MentalMode,
   type SoundSourceMode,
 } from '../types/audio';
-
-const MODE_LABELS: Record<MentalMode, string> = {
-  focus: 'Deep Focus',
-  'adhd-beta': 'ADHD Beta',
-  'adhd-gamma': 'ADHD Gamma',
-  relax: 'Relax & Reset',
-};
 
 const SOURCE_LABELS: Record<SoundSourceMode, string> = {
   ambient: 'Generative Ambient',
@@ -35,6 +29,10 @@ export interface UseAudioEngineResult {
   isPlaying: boolean;
   neuralBypass: boolean;
   setNeuralBypass: (bypassed: boolean) => void;
+  setSessionArcProgress: (
+    progress: number | null,
+    totalDurationSec: number,
+  ) => void;
   togglePlay: () => Promise<void>;
   start: () => Promise<void>;
   stop: () => void;
@@ -134,6 +132,13 @@ export function useAudioEngine(
     audioEngine.setNeuralBypass(bypassed);
   }, []);
 
+  const setSessionArcProgress = useCallback(
+    (progress: number | null, totalDurationSec: number) => {
+      audioEngine.setSessionArcProgress(progress, totalDurationSec);
+    },
+    [],
+  );
+
   const start = useCallback(async () => {
     if (startingRef.current || isPlayingRef.current) {
       return;
@@ -221,7 +226,7 @@ export function useAudioEngine(
     mediaSession.playbackState = telemetry.isPlaying ? 'playing' : 'paused';
 
     if (typeof MediaMetadata !== 'undefined') {
-      const modeLabel = MODE_LABELS[config.mode];
+      const modeLabel = MODE_META[config.mode].name;
       const sourceLabel = SOURCE_LABELS[config.music.source];
       const beatLabel = config.binaural.enabled
         ? `${config.binaural.beatHz} Hz ${getBinauralBand(config.binaural.beatHz).label}`
@@ -251,6 +256,7 @@ export function useAudioEngine(
     isPlaying: telemetry.isPlaying,
     neuralBypass,
     setNeuralBypass,
+    setSessionArcProgress,
     togglePlay,
     start,
     stop,

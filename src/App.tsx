@@ -170,6 +170,33 @@ export function App() {
     onPomodoroPhaseChange: handlePomodoroPhaseChange,
   });
 
+  // Drive neuro-acoustic Brainwave Session Arc smoothly during timed work sessions
+  const setSessionArcProgress = audio.setSessionArcProgress;
+  useEffect(() => {
+    const arcEligible =
+      timer.state.isRunning &&
+      timer.state.mode !== 'infinite' &&
+      (timer.state.mode !== 'pomodoro' || timer.state.phase === 'work') &&
+      timer.state.totalSec > 0;
+
+    if (arcEligible) {
+      const arcProgress = Math.max(
+        0,
+        Math.min(1, timer.state.elapsedSec / Math.max(1, timer.state.totalSec)),
+      );
+      setSessionArcProgress(arcProgress, timer.state.totalSec);
+    } else {
+      setSessionArcProgress(null, 0);
+    }
+  }, [
+    setSessionArcProgress,
+    timer.state.isRunning,
+    timer.state.mode,
+    timer.state.phase,
+    timer.state.elapsedSec,
+    timer.state.totalSec,
+  ]);
+
   // Global keyboard shortcuts: Space (play/pause) & L (toggle Sanctuary / Lab)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -316,6 +343,7 @@ export function App() {
 
       <div className="relative z-10 min-h-dvh flex flex-col">
         <SoneHeader
+          isPlaying={audio.isPlaying}
           viewMode={activeView}
           onViewModeChange={persistence.setViewMode}
           presetCount={persistence.presets.length}

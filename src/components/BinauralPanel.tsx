@@ -22,11 +22,11 @@ interface BinauralPanelProps {
 }
 
 const BINAURAL_PRESETS = [
-  { id: '14', hz: 14, short: '14 Hz', label: 'Focus Beta' },
-  { id: '18', hz: 18, short: '18 Hz', label: 'ADHD Beta' },
-  { id: '40', hz: 40, short: '40 Hz', label: 'Gamma' },
+  { id: '14', hz: 14, short: '14 Hz', label: 'Steady β' },
+  { id: '18', hz: 18, short: '18 Hz', label: 'Pulse β' },
+  { id: '40', hz: 40, short: '40 Hz', label: 'Lucid γ' },
   { id: '10', hz: 10, short: '10 Hz', label: 'Alpha' },
-  { id: '6', hz: 6, short: '6 Hz', label: 'Theta' },
+  { id: '6', hz: 6, short: '6 Hz', label: 'Drift θ' },
 ] as const;
 
 export function BinauralPanel({

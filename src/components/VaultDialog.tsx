@@ -36,6 +36,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs';
 import type { StorageStatus, WeeklyStats } from '../hooks/usePersistence';
 import { encodeMixToHash } from '../storage/durability';
 import {
+  MODE_META,
   type AudioMixConfig,
   type MentalMode,
   type SavedPreset,
@@ -65,12 +66,7 @@ interface VaultDialogProps {
 
 type VaultTab = 'presets' | 'stats' | 'storage';
 
-const MODE_LABELS: Record<MentalMode, string> = {
-  focus: 'Focus',
-  'adhd-beta': 'ADHD Beta',
-  'adhd-gamma': 'ADHD Gamma',
-  relax: 'Relax',
-};
+const MODE_ORDER: MentalMode[] = ['focus', 'adhd-beta', 'adhd-gamma', 'relax'];
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 KB';
@@ -312,7 +308,7 @@ export function VaultDialog({
               ) : (
                 presets.map((preset) => {
                   const band = getBinauralBand(preset.config.binaural.beatHz);
-                  const modeLabel = MODE_LABELS[preset.config.mode];
+                  const modeLabel = MODE_META[preset.config.mode].name;
                   const isCopied = copiedId === preset.id;
 
                   return (
@@ -465,13 +461,13 @@ export function VaultDialog({
               </div>
 
               <div className="flex flex-col gap-2.5">
-                {(Object.keys(MODE_LABELS) as MentalMode[]).map((m) => {
+                {MODE_ORDER.map((m) => {
                   const mins = stats.byMode[m];
                   const pct = Math.round((mins / totalModeMinutes) * 100);
                   return (
                     <Meter key={m} value={pct} min={0} max={100}>
                       <MeterLabel className="font-display text-base text-[var(--ink)]">
-                        {MODE_LABELS[m]}
+                        {MODE_META[m].name}
                       </MeterLabel>
                       <MeterValue className="font-mono-tech text-xs text-[var(--ink-muted)]">
                         {mins} min
@@ -520,7 +516,7 @@ export function VaultDialog({
                             key={session.id ?? `${session.startedAt}-${index}`}
                           >
                             <td className="py-2 pr-3 font-display text-base text-[var(--ink)]">
-                              {MODE_LABELS[session.mode]}
+                              {MODE_META[session.mode].name}
                             </td>
                             <td className="py-2 px-3 font-mono-tech text-xs text-[var(--ink-muted)]">
                               {session.binauralHz > 0

@@ -13,13 +13,14 @@ import {
   SegmentedControlItem,
 } from '@ui-sdk/react/segmented-control';
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch';
-import type {
-  AudioMixConfig,
-  MentalMode,
-  MusicConfig,
-  NeuralDspConfig,
-  NoiseMixerConfig,
-  SoundSourceMode,
+import {
+  MODE_META,
+  type AudioMixConfig,
+  type MentalMode,
+  type MusicConfig,
+  type NeuralDspConfig,
+  type NoiseMixerConfig,
+  type SoundSourceMode,
 } from '../types/audio';
 import { ChapterRule } from './CottonPaperCanvas';
 import { StudioSlider } from './StudioSlider';
@@ -37,34 +38,12 @@ interface NeuralDspPanelProps {
 
 const MODE_CARDS: {
   id: MentalMode;
-  label: string;
   hzTag: string;
-  desc: string;
 }[] = [
-  {
-    id: 'focus',
-    label: 'Focus',
-    hzTag: '14 Hz β',
-    desc: 'Balanced deep work',
-  },
-  {
-    id: 'adhd-beta',
-    label: 'ADHD Beta',
-    hzTag: '18 Hz β',
-    desc: 'High-drive groove',
-  },
-  {
-    id: 'adhd-gamma',
-    label: 'ADHD Gamma',
-    hzTag: '40 Hz γ',
-    desc: 'Peak alertness',
-  },
-  {
-    id: 'relax',
-    label: 'Relax',
-    hzTag: '8 Hz α',
-    desc: 'Calm reset',
-  },
+  { id: 'focus', hzTag: '14 Hz β' },
+  { id: 'adhd-beta', hzTag: '18 Hz β' },
+  { id: 'adhd-gamma', hzTag: '40 Hz γ' },
+  { id: 'relax', hzTag: '8 Hz α' },
 ];
 
 const KEY_OPTIONS = [
@@ -77,7 +56,7 @@ const KEY_OPTIONS = [
 function getNelLabel(depth: number): string {
   if (depth < 0.34) return 'Low';
   if (depth < 0.68) return 'Medium';
-  return 'High ADHD';
+  return 'High';
 }
 
 export function NeuralDspPanel({
@@ -158,6 +137,7 @@ export function NeuralDspPanel({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {MODE_CARDS.map((card) => {
             const active = mode === card.id;
+            const meta = MODE_META[card.id];
             return (
               <Button
                 key={card.id}
@@ -187,10 +167,10 @@ export function NeuralDspPanel({
                         : 'text-[var(--ink)]'
                     }`}
                   >
-                    {card.label}
+                    {meta.name}
                   </span>
                   <span className="font-mono-tech text-[0.68rem] text-[var(--ink-muted)] leading-snug">
-                    {card.desc}
+                    {meta.shortCue}
                   </span>
                 </div>
               </Button>
@@ -277,7 +257,7 @@ export function NeuralDspPanel({
           disabled={!neural.enabled}
           badge={getNelLabel(neural.depth)}
           displayValue={`${Math.round(neural.depth * 100)}%`}
-          sublabel="Higher NEL (65–85%) increases rhythmic salience for ADHD focus."
+          sublabel="Higher NEL (65–85%) increases rhythmic salience for Pulse & Lucid drive."
           onChange={(depth) => onNeuralChange({ depth })}
           ariaLabel="Neural Effect Level Depth"
         />
@@ -467,7 +447,7 @@ export function NeuralDspPanel({
             <div className="paper-well px-3 py-2.5 border-[var(--accent)]/35">
               <StudioSlider
                 label="Brown Noise"
-                badge="ADHD Fav"
+                badge="Warm Floor"
                 value={noise.brown}
                 min={0}
                 max={1}
