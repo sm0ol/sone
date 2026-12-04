@@ -146,10 +146,11 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const ogImage = `${url.origin}/og/${sky}-${mode}.jpg`;
   const ogTitle =
     parsedMinutes !== null
-      ? `Sone — ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}, ${modeMeta.name}`
-      : `Sone — ${phaseLabel}, ${modeMeta.name}`;
-  const ogDescription = `${modeMeta.name} — ${modeMeta.cue}. Shared from Sone.`;
-  const ogImageAlt = `${ogTitle} — circadian cotton paper and generative focus audio`;
+      ? `Sone — ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}`
+      : `Sone — ${phaseLabel}`;
+  const ogDescription =
+    'Generative focus audio, binaural beats, and circadian cotton paper.';
+  const ogImageAlt = `${ogTitle} — circadian cotton paper and capillary sine wave`;
   const ogUrl = url.toString();
 
   const setContent = (value: string): CfElementHandler => ({

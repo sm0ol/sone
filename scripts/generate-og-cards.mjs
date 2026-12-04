@@ -212,42 +212,76 @@ const RENDER_HTML = `<!doctype html>
         return off;
       }
 
-      function paintFeatheredFourSkies(ctx) {
+      function paintFourSkiesPanels(ctx) {
         const order = [SKIES.dawn, SKIES.day, SKIES.golden, SKIES.moonlit];
-        const panels = order.map((sky, idx) => paintCottonCanvas(1200, 630, sky, 5050 + idx * 131));
-        const W = 1200;
-        const H = 630;
-        const feather = 46; // Tight yet organic ~92px total feather zone across each seam
+        const stripW = 300;
+        order.forEach((sky, idx) => {
+          const panel = paintCottonCanvas(stripW, 630, sky, 4040 + idx * 97);
+          ctx.drawImage(panel, idx * stripW, 0);
+        });
 
-        // Draw base first panel (Dawn) full width, then feather each subsequent sky softly across its boundary
-        ctx.drawImage(panels[0], 0, 0);
+        // Subtle atmospheric kiss across panel seams (just like original Four Skies!)
+        const blend = ctx.createLinearGradient(0, 0, 1200, 0);
+        blend.addColorStop(0.22, 'rgba(238,220,195,0)');
+        blend.addColorStop(0.25, 'rgba(240,229,212,0.22)');
+        blend.addColorStop(0.28, 'rgba(241,237,228,0)');
+        blend.addColorStop(0.47, 'rgba(241,237,228,0)');
+        blend.addColorStop(0.5, 'rgba(238,227,208,0.22)');
+        blend.addColorStop(0.53, 'rgba(235,218,193,0)');
+        blend.addColorStop(0.72, 'rgba(235,218,193,0)');
+        blend.addColorStop(0.75, 'rgba(182,184,180,0.26)');
+        blend.addColorStop(0.78, 'rgba(140,150,166,0)');
+        ctx.fillStyle = blend;
+        ctx.fillRect(0, 0, 1200, 630);
+      }
 
-        const boundaries = [300, 600, 900];
-        const temp = document.createElement('canvas');
-        temp.width = W;
-        temp.height = H;
-        const tCtx = temp.getContext('2d');
+      /**
+       * Draws a vertical hairline panel divider at x = bx that gracefully fades
+       * to zero right where the primary sine wave punches through at yHit, then
+       * re-emerges cleanly on the far side.
+       */
+      function drawPunchThroughDivider(ctx, bx, yHit) {
+        const topY = 44;
+        const botY = 586;
+        const gapHalf = 14;
+        const fadeLen = 36;
+        const lineColor = 'rgba(38, 36, 32, 0.22)';
 
-        for (let i = 1; i < panels.length; i++) {
-          const edge = boundaries[i - 1];
-          tCtx.clearRect(0, 0, W, H);
-          tCtx.globalCompositeOperation = 'source-over';
-          tCtx.drawImage(panels[i], 0, 0);
+        const upperEnd = Math.max(topY + 12, yHit - gapHalf);
+        const upperFadeStart = Math.max(topY, upperEnd - fadeLen);
+        const lowerStart = Math.min(botY - 12, yHit + gapHalf);
+        const lowerFadeEnd = Math.min(botY, lowerStart + fadeLen);
 
-          // Tight cosine-like alpha feather across [edge - feather, edge + feather]
-          const mask = tCtx.createLinearGradient(edge - feather, 0, edge + feather, 0);
-          mask.addColorStop(0.0, 'rgba(0,0,0,0)');
-          mask.addColorStop(0.25, 'rgba(0,0,0,0.18)');
-          mask.addColorStop(0.5, 'rgba(0,0,0,0.52)');
-          mask.addColorStop(0.75, 'rgba(0,0,0,0.85)');
-          mask.addColorStop(1.0, 'rgba(0,0,0,1)');
+        ctx.save();
+        ctx.lineWidth = 1;
 
-          tCtx.globalCompositeOperation = 'destination-in';
-          tCtx.fillStyle = mask;
-          tCtx.fillRect(0, 0, W, H);
+        // Upper segment (fades in from top edge -> crisp hairline -> fades away before wave punch-through)
+        const gTop = ctx.createLinearGradient(0, topY, 0, upperEnd);
+        gTop.addColorStop(0, 'rgba(38, 36, 32, 0)');
+        gTop.addColorStop(0.12, lineColor);
+        const upperFadeFrac = Math.max(0.15, Math.min(0.95, (upperFadeStart - topY) / Math.max(1, upperEnd - topY)));
+        gTop.addColorStop(upperFadeFrac, lineColor);
+        gTop.addColorStop(1, 'rgba(38, 36, 32, 0)');
+        ctx.strokeStyle = gTop;
+        ctx.beginPath();
+        ctx.moveTo(bx + 0.5, topY);
+        ctx.lineTo(bx + 0.5, upperEnd);
+        ctx.stroke();
 
-          ctx.drawImage(temp, 0, 0);
-        }
+        // Lower segment (fades back in below wave punch-through -> crisp hairline -> fades out at bottom)
+        const gBot = ctx.createLinearGradient(0, lowerStart, 0, botY);
+        gBot.addColorStop(0, 'rgba(38, 36, 32, 0)');
+        const lowerFadeFrac = Math.max(0.05, Math.min(0.85, (lowerFadeEnd - lowerStart) / Math.max(1, botY - lowerStart)));
+        gBot.addColorStop(lowerFadeFrac, lineColor);
+        gBot.addColorStop(0.88, lineColor);
+        gBot.addColorStop(1, 'rgba(38, 36, 32, 0)');
+        ctx.strokeStyle = gBot;
+        ctx.beginPath();
+        ctx.moveTo(bx + 0.5, lowerStart);
+        ctx.lineTo(bx + 0.5, botY);
+        ctx.stroke();
+
+        ctx.restore();
       }
 
       function drawDampedSineMark(ctx, x, y, scale, ink, accent) {
@@ -283,6 +317,11 @@ const RENDER_HTML = `<!doctype html>
         const taper = Math.pow(Math.sin(u * Math.PI), 0.68);
         if (modeKey === 'relax') {
           return Math.sin(u * Math.PI) * 0.86 * taper + Math.sin(u * Math.PI * 2.2) * 0.14 * taper;
+        }
+        if (modeKey === 'four-skies') {
+          // Exact expressive hero wave contour from original Four Skies (hits each boundary at a distinct height!)
+          const beatEnv = 0.56 + 0.44 * Math.cos(u * 2.15 * Math.PI - 0.55);
+          return Math.sin(u * 3.1 * Math.PI * 2 - 0.35) * beatEnv * taper;
         }
         const beatEnv = 0.58 + 0.42 * Math.cos(u * m.beatCycles * Math.PI - 0.55);
         return Math.sin(u * m.cycles * Math.PI * 2 - 0.35) * beatEnv * taper;
@@ -338,9 +377,9 @@ const RENDER_HTML = `<!doctype html>
           trace(l.pts);
           ctx.stroke();
         }
-        ctx.filter = 'blur(0.6px)';
-        ctx.strokeStyle = 'rgba(' + aR + ', ' + aG + ', ' + aB + ', 0.28)';
-        ctx.lineWidth = 1.6;
+        ctx.filter = 'blur(0.7px)';
+        ctx.strokeStyle = 'rgba(' + aR + ', ' + aG + ', ' + aB + ', 0.46)';
+        ctx.lineWidth = 1.75;
         trace(primary);
         ctx.stroke();
         ctx.filter = 'none';
@@ -459,7 +498,19 @@ const RENDER_HTML = `<!doctype html>
         const ctx = canvas.getContext('2d');
 
         if (kind === 'four-skies') {
-          paintFeatheredFourSkies(ctx);
+          paintFourSkiesPanels(ctx);
+
+          const waveCenterY = 386;
+          const waveAmp = 78;
+          const padX = 88;
+          const innerW = 1200 - padX * 2;
+
+          // Draw vertical hairline dividers that fade out where the darker sine wave punches through!
+          for (const bx of [300, 600, 900]) {
+            const u = (bx - padX) / innerW;
+            const yHit = waveCenterY - sampleModeWave('four-skies', u) * waveAmp;
+            drawPunchThroughDivider(ctx, bx, yHit);
+          }
 
           // Larger, clearly visible circadian glyphs across all 4 skies
           const glyphSpecs = [
@@ -483,8 +534,8 @@ const RENDER_HTML = `<!doctype html>
           ctx.fillText('Sone', 580, 206);
           ctx.restore();
 
-          // Unbroken capillary ink-bleed sine wave crossing all four skies
-          drawCapillaryHeroWave(ctx, 386, [34, 66, 50], [32, 32, 30], 'focus', 76);
+          // Unbroken capillary ink-bleed sine wave punching cleanly across all four skies
+          drawCapillaryHeroWave(ctx, waveCenterY, [34, 66, 50], [32, 32, 30], 'four-skies', waveAmp);
 
           // Quiet editorial colophon at bottom
           ctx.save();
@@ -499,51 +550,40 @@ const RENDER_HTML = `<!doctype html>
           // Marginally larger, clearly legible vermilion Hanko chop seal
           drawHankoSeal(ctx, 1110, 536, 36, '#8C3820', 'focus');
         } else {
-          // Individual Sky x Mode Moment Card
+          // Individual Sky x Mode Moment Card — diagonal flow: sky glyph top-left -> wave center -> stamp bottom-right
           const sky = SKIES[skyId] || SKIES.dawn;
           const mode = MODES[modeId] || MODES.focus;
           const baseCanvas = paintCottonCanvas(1200, 630, sky, 7070 + sky.label.length * 97 + mode.seed);
           ctx.drawImage(baseCanvas, 0, 0);
 
-          // Larger circadian sky glyph top-right
-          drawSkyGlyph(ctx, 1106, 84, sky.body, sky.inkMuted, 2.45);
+          // Enlarged circadian sky glyph top-LEFT (diagonal balance with Hanko stamp bottom-right!)
+          drawSkyGlyph(ctx, 94, 84, sky.body, sky.inkMuted, 2.5);
 
           // Centered Sone mark & wordmark
-          drawDampedSineMark(ctx, 504, 128, 2.18, sky.ink, sky.accent);
+          drawDampedSineMark(ctx, 504, 136, 2.2, sky.ink, sky.accent);
           ctx.save();
           ctx.globalCompositeOperation = 'multiply';
           ctx.fillStyle = sky.ink;
-          ctx.font = '400 82px "EB Garamond", Georgia, serif';
+          ctx.font = '400 84px "EB Garamond", Georgia, serif';
           ctx.textBaseline = 'middle';
           ctx.textAlign = 'left';
-          ctx.fillText('Sone', 580, 150);
+          ctx.fillText('Sone', 582, 158);
           ctx.restore();
 
           // Mode-specific capillary ink-bleed hero sine wave
-          drawCapillaryHeroWave(ctx, 356, sky.accentRgb, sky.inkRgb, modeId, 82);
+          drawCapillaryHeroWave(ctx, 362, sky.accentRgb, sky.inkRgb, modeId, 82);
 
-          // Quiet editorial mode cue
+          // Keep the Four Skies tagline (clean, universal, zero confusing track/mode names)
           ctx.save();
           ctx.globalCompositeOperation = 'multiply';
           ctx.fillStyle = sky.inkMuted;
-          ctx.font = 'italic 400 29px "EB Garamond", Georgia, serif';
+          ctx.font = 'italic 400 28px "EB Garamond", Georgia, serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(mode.name + ' — ' + mode.cue, 600, 532);
+          ctx.fillText('Generative focus audio & binaural calm', 600, 538);
           ctx.restore();
 
-          // Quiet sky colophon bottom-left
-          ctx.save();
-          ctx.globalCompositeOperation = 'multiply';
-          ctx.fillStyle = sky.inkMuted;
-          ctx.globalAlpha = 0.65;
-          ctx.font = '400 16px "Courier Prime", ui-monospace, monospace';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(sky.label.toUpperCase(), 74, 540);
-          ctx.restore();
-
-          // Larger Hanko chop seal etched with this mode's wave signature
+          // Larger Hanko chop seal bottom-RIGHT etched with this mode's wave signature
           drawHankoSeal(ctx, 1104, 534, 40, sky.rust, modeId);
         }
       }
