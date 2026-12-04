@@ -1,5 +1,5 @@
 import { useRef, useState, type MutableRefObject } from 'react';
-import { Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
+import { RotateCcw, SkipForward } from 'lucide-react';
 import type { TimerState } from '../hooks/useTimer';
 import {
   MODE_META,
@@ -11,6 +11,7 @@ import {
   type TimerMode,
 } from '../types/audio';
 import { BinauralVisualizer } from './BinauralVisualizer';
+import { ConcentricPlaySeal } from './ConcentricPlaySeal';
 import { TaperedRule } from './CottonPaperCanvas';
 import { InkStamp } from './InkStamp';
 import { RotaryInkDial } from './RotaryInkDial';
@@ -29,6 +30,7 @@ interface SanctuaryViewProps {
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
   onMasterVolumeChange: (volume: number) => void;
   timerState: TimerState;
+  timerHeld?: boolean;
   onTimerModeChange: (mode: TimerMode) => void;
   onDurationChange: (minutes: number) => void;
   onTimerToggle: () => void;
@@ -92,10 +94,10 @@ const MODE_MICRO_WAVES: Record<
 type TimerChipId = '25' | '50' | '90' | 'infinite';
 
 const TIMER_DURATION_OPTIONS: readonly { id: TimerChipId; label: string }[] = [
+  { id: 'infinite', label: '∞' },
   { id: '25', label: '25m' },
   { id: '50', label: '50m' },
   { id: '90', label: '90m' },
-  { id: 'infinite', label: '∞' },
 ];
 
 type AtmosphereKey = 'brown' | 'rain' | 'vinyl';
@@ -198,6 +200,7 @@ export function SanctuaryView({
   onNoiseChange,
   onMasterVolumeChange,
   timerState,
+  timerHeld = false,
   onTimerModeChange,
   onDurationChange,
   onTimerToggle,
@@ -217,7 +220,11 @@ export function SanctuaryView({
   const [hoveredMode, setHoveredMode] = useState<MentalMode | null>(null);
   const depthValue = getContinuousDepth(config);
   const timerChip = getTimerChipValue(timerState);
+  const isTimed = timerState.mode !== 'infinite';
   const isPomodoro = timerState.mode === 'pomodoro';
+  const isHeldVisual =
+    timerHeld ||
+    (isPlaying && !timerState.isRunning && timerState.progress > 0);
   const sessionArc = telemetry.sessionArc;
   const arcInflections = getArcInflections(timerState.totalSec);
   const soundscapeBalance = getSoundscapeBalance(config);
@@ -252,9 +259,6 @@ export function SanctuaryView({
     }
     const mins = Number(val);
     if (!Number.isFinite(mins)) return;
-    if (timerState.mode === 'infinite') {
-      onTimerModeChange('countdown');
-    }
     onDurationChange(mins);
   };
 
@@ -404,34 +408,26 @@ export function SanctuaryView({
           waveSnapshotRef={waveSnapshotRef}
         />
 
-        {/* 3. Centered Hero Play Seal + Quiet Typographic Session Timer Strip */}
+        {/* 3. Concentric Escapement Play Seal + Collapsible Readout + Single-Baseline Preset Row */}
         <section
           aria-label="Playback and Session Timer"
-          className="flex flex-col items-center gap-5"
+          className="flex flex-col items-center gap-4"
         >
-          {/* Symmetrical 3-Column Transport Row: Play button locked dead-center with 0.00px horizontal shift */}
+          {/* Symmetrical 3-Column Transport Row: Play Seal locked dead-center with 0.00px horizontal shift */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center w-full">
             <div aria-hidden="true" />
 
-            <button
-              type="button"
-              onClick={onTogglePlay}
-              data-playing={isPlaying ? 'true' : 'false'}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-              title="Play / Pause (Space)"
-              className="btn-hero-play"
-            >
-              {isPlaying ? (
-                <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
-              ) : (
-                <Play
-                  className="h-5 w-5 fill-current translate-x-[1.5px]"
-                  aria-hidden="true"
-                />
-              )}
-            </button>
+            <ConcentricPlaySeal
+              isPlaying={isPlaying}
+              timerMode={timerState.mode}
+              timerPhase={timerState.phase}
+              timerRunning={timerState.isRunning}
+              timerHeld={timerHeld}
+              progress={timerState.progress}
+              onTogglePlay={onTogglePlay}
+            />
 
-            <div className="justify-self-start pl-5">
+            <div className="justify-self-start pl-4 sm:pl-5">
               <button
                 type="button"
                 onClick={onNextVariation}
@@ -477,107 +473,138 @@ export function SanctuaryView({
             </div>
           </div>
 
-          {/* Open Typographic Session Timer Strip (Zero boxes, zero segmented bars) */}
-          <div className="flex flex-wrap items-center justify-center gap-x-5 sm:gap-x-7 gap-y-2.5 pt-1 max-w-full">
-            {/* Left cluster: Phase (if Pomodoro) + 20px tabular readout + bare Start/Pause + bare Reset */}
-            <div className="flex items-center gap-3">
-              {isPomodoro ? (
-                <span
-                  className={`font-mono-tech text-[10px] uppercase tracking-[0.12em] ${
-                    timerState.phase === 'work'
-                      ? 'text-[var(--rust)]'
-                      : 'text-[var(--ink-muted)]'
-                  }`}
-                >
-                  {timerState.phase === 'work' ? 'Work' : 'Break'}
-                </span>
-              ) : null}
+          {/* Smoothly Collapsible Readout Row (ZERO duplicate Start/Pause button — tap digits to hold/resume!) */}
+          <div
+            aria-hidden={!isTimed}
+            className={`grid w-full transition-[grid-template-rows,opacity] duration-300 ease-out ${
+              isTimed
+                ? 'grid-rows-[1fr] opacity-100'
+                : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+            }`}
+          >
+            <div className="overflow-hidden">
+              <div className="flex items-center justify-center gap-3 pb-0.5">
+                {isHeldVisual ? (
+                  <span
+                    className={`font-mono-tech text-[10px] uppercase tracking-[0.12em] opacity-75 ${
+                      isPomodoro
+                        ? 'text-[var(--rust)]'
+                        : 'text-[var(--accent)]'
+                    }`}
+                  >
+                    Held
+                  </span>
+                ) : isPomodoro ? (
+                  <span
+                    className={`font-mono-tech text-[10px] uppercase tracking-[0.12em] font-bold ${
+                      timerState.phase === 'work'
+                        ? 'text-[var(--rust)]'
+                        : 'text-[var(--accent)]'
+                    }`}
+                  >
+                    {timerState.phase === 'work' ? 'Work' : 'Break'}
+                  </span>
+                ) : null}
 
-              <span
-                className="ink-multiply font-mono-tech text-[20px] leading-none tracking-tight text-[var(--ink)] min-w-[4.25rem] text-center"
-                aria-live="off"
-              >
-                {timerState.formattedTime}
-              </span>
-
-              <button
-                type="button"
-                onClick={onTimerToggle}
-                aria-label={
-                  timerState.isRunning ? 'Pause timer' : 'Start timer'
-                }
-                className={`appearance-none bg-transparent border-0 px-0.5 py-1 font-mono-tech text-[11px] uppercase tracking-[0.12em] cursor-pointer transition-colors ${
-                  timerState.isRunning
-                    ? 'text-[var(--accent)] font-bold'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {timerState.isRunning ? 'Pause' : 'Start'}
-              </button>
-
-              <button
-                type="button"
-                onClick={onTimerReset}
-                aria-label="Reset timer"
-                title="Reset timer"
-                className="appearance-none inline-flex items-center justify-center bg-transparent border-0 p-1 text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer transition-colors"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-
-              {isPomodoro ? (
                 <button
                   type="button"
-                  onClick={onSkipPhase}
-                  aria-label="Skip Pomodoro phase"
-                  title="Skip to next phase"
+                  onClick={onTimerToggle}
+                  tabIndex={isTimed ? 0 : -1}
+                  aria-label={
+                    timerState.isRunning
+                      ? 'Hold session timer'
+                      : 'Resume session timer'
+                  }
+                  title={
+                    timerState.isRunning
+                      ? 'Tap to hold clock (audio keeps playing)'
+                      : 'Tap to resume clock'
+                  }
+                  className={`appearance-none ink-multiply font-mono-tech text-[23px] leading-none tracking-tight text-[var(--ink)] bg-transparent border-0 border-b border-dashed border-[var(--rule)] hover:border-[var(--ink-muted)] pb-0.5 px-0.5 cursor-pointer transition-opacity ${
+                    isHeldVisual ? 'opacity-55' : 'opacity-100'
+                  }`}
+                >
+                  {timerState.formattedTime}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onTimerReset}
+                  tabIndex={isTimed ? 0 : -1}
+                  aria-label="Reset timer"
+                  title="Reset timer"
                   className="appearance-none inline-flex items-center justify-center bg-transparent border-0 p-1 text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer transition-colors"
                 >
-                  <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
-              ) : null}
+
+                {isPomodoro ? (
+                  <button
+                    type="button"
+                    onClick={onSkipPhase}
+                    tabIndex={isTimed ? 0 : -1}
+                    aria-label="Skip Pomodoro phase"
+                    title="Skip to next phase"
+                    className="appearance-none inline-flex items-center justify-center bg-transparent border-0 p-1 text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer transition-colors"
+                  >
+                    <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {/* Single-Baseline Preset Selector Row: ∞  25m  50m  90m  |  ● Pomodoro (+ 4-cycle pips) */}
+          <div className="flex flex-wrap items-start justify-center gap-x-4 sm:gap-x-5 gap-y-2 max-w-full">
+            <div
+              role="group"
+              aria-label="Session Duration"
+              className="flex items-start gap-3.5 sm:gap-4"
+            >
+              {TIMER_DURATION_OPTIONS.map((opt) => {
+                const selected = timerChip === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleTimerChip(opt.id)}
+                    className={`appearance-none relative flex flex-col items-center gap-1 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer transition-colors ${
+                      selected
+                        ? 'text-[var(--accent)] font-bold'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    <span
+                      aria-hidden="true"
+                      className={`w-[3px] h-[3px] rounded-full bg-[var(--accent)] transition-opacity ${
+                        selected ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Right cluster: Bare inline duration links + Pomodoro vermilion-rust ink toggle */}
-            <div className="flex items-center gap-4 sm:gap-5">
-              <div
-                role="group"
-                aria-label="Session Duration"
-                className="flex items-center gap-3.5 sm:gap-4"
-              >
-                {TIMER_DURATION_OPTIONS.map((opt) => {
-                  const selected = timerChip === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => handleTimerChip(opt.id)}
-                      className={`appearance-none relative flex flex-col items-center gap-1 bg-transparent border-0 px-0.5 pt-1 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer transition-colors ${
-                        selected
-                          ? 'text-[var(--accent)] font-bold'
-                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      <span>{opt.label}</span>
-                      <span
-                        aria-hidden="true"
-                        className={`w-[3px] h-[3px] rounded-full bg-[var(--accent)] transition-opacity ${
-                          selected ? 'opacity-100' : 'opacity-0'
-                        }`}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
+            {/* Delicate fading vertical hairline */}
+            <span
+              aria-hidden="true"
+              className="w-px h-3.5 shrink-0 mt-0.5 ink-multiply"
+              style={{
+                backgroundImage:
+                  'linear-gradient(180deg, transparent, var(--rule) 22%, var(--rule) 78%, transparent)',
+              }}
+            />
 
+            <div className="inline-flex items-start gap-2.5">
               <button
                 type="button"
                 aria-pressed={isPomodoro}
                 onClick={() =>
                   onTimerModeChange(isPomodoro ? 'countdown' : 'pomodoro')
                 }
-                className={`appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pb-1.5 pt-1 font-mono-tech text-xs leading-none cursor-pointer transition-colors ${
+                className={`appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer transition-colors ${
                   isPomodoro
                     ? 'text-[var(--rust)] font-bold'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -593,6 +620,32 @@ export function SanctuaryView({
                 />
                 <span>Pomodoro</span>
               </button>
+
+              {isPomodoro ? (
+                <span
+                  aria-label={`Pomodoro cycle ${(timerState.completedCycles % 4) + 1} of 4`}
+                  className="inline-flex items-center gap-1 pt-[5px]"
+                >
+                  {[0, 1, 2, 3].map((idx) => {
+                    const completedInBlock = timerState.completedCycles % 4;
+                    const isDone = idx < completedInBlock;
+                    const isCurrent = idx === completedInBlock;
+                    return (
+                      <span
+                        key={idx}
+                        aria-hidden="true"
+                        className={`w-[4px] h-[4px] rounded-full border transition-colors ${
+                          isDone
+                            ? 'border-[var(--rust)] bg-[var(--rust)]'
+                            : isCurrent
+                              ? 'border-[var(--rust)] bg-[var(--rust)]/35'
+                              : 'border-[var(--rule)] bg-transparent'
+                        }`}
+                      />
+                    );
+                  })}
+                </span>
+              ) : null}
             </div>
           </div>
 

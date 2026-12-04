@@ -97,6 +97,7 @@ export function App() {
   const [momentCopied, setMomentCopied] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [updateReady, setUpdateReady] = useState(false);
+  const [timerHeld, setTimerHeld] = useState(false);
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
   const [liveClock, setLiveClock] = useState(
     () => typeof sharedMomentRef.current?.minutesOfDay !== 'number',
@@ -168,6 +169,7 @@ export function App() {
   // Refs for timer callbacks so they always read fresh config & handlers
   const configRef = useRef<AudioMixConfig>(audio.config);
   const isPlayingRef = useRef<boolean>(audio.isPlaying);
+  const timerHeldRef = useRef<boolean>(timerHeld);
   const autoRelaxRef = useRef<boolean>(autoRelaxOnBreak);
   const notificationsEnabledRef = useRef<boolean>(notificationsEnabled);
   const timerMetaRef = useRef<{ durationMinutes: number; breakMinutes: number }>({
@@ -181,6 +183,7 @@ export function App() {
 
   configRef.current = audio.config;
   isPlayingRef.current = audio.isPlaying;
+  timerHeldRef.current = timerHeld;
   autoRelaxRef.current = autoRelaxOnBreak;
   notificationsEnabledRef.current = notificationsEnabled;
   triggerChimeRef.current = audio.triggerChime;
@@ -310,10 +313,73 @@ export function App() {
     onPomodoroPhaseChange: handlePomodoroPhaseChange,
   });
 
+  const timerStateRef = useRef(timer.state);
+  timerStateRef.current = timer.state;
+
   timerMetaRef.current = {
     durationMinutes: timer.state.durationMinutes,
     breakMinutes: timer.state.breakMinutes,
   };
+
+  // Coupled Play Seal: starts/pauses timer with audio unless timer is explicitly held
+  const audioTogglePlay = audio.togglePlay;
+  const timerStart = timer.start;
+  const timerPause = timer.pause;
+  const timerReset = timer.reset;
+  const timerSkipPhase = timer.skipPhase;
+  const timerSetMode = timer.setTimerMode;
+  const timerSetDuration = timer.setDurationMinutes;
+
+  const handleTogglePlay = useCallback(() => {
+    if (!isPlayingRef.current) {
+      void audioTogglePlay();
+      if (timerStateRef.current.mode !== 'infinite' && !timerHeldRef.current) {
+        timerStart();
+      }
+    } else {
+      void audioTogglePlay();
+      if (timerStateRef.current.isRunning) {
+        timerPause();
+      }
+    }
+  }, [audioTogglePlay, timerStart, timerPause]);
+
+  // External Lock Screen / Dynamic Island pause sync (preserve elapsed time without marking held)
+  const prevIsPlayingRef = useRef<boolean>(audio.isPlaying);
+  useEffect(() => {
+    if (
+      prevIsPlayingRef.current &&
+      !audio.isPlaying &&
+      timerStateRef.current.isRunning
+    ) {
+      timerPause();
+    }
+    prevIsPlayingRef.current = audio.isPlaying;
+  }, [audio.isPlaying, timerPause]);
+
+  // Tap-the-digits Hold / Resume (audio continues uninterrupted!)
+  const handleTimerToggle = useCallback(() => {
+    if (timerStateRef.current.isRunning) {
+      timerPause();
+      setTimerHeld(true);
+    } else {
+      setTimerHeld(false);
+      timerStart();
+    }
+  }, [timerPause, timerStart]);
+
+  const handleTimerReset = useCallback(() => {
+    timerReset();
+    setTimerHeld(isPlayingRef.current);
+  }, [timerReset]);
+
+  const handleSkipPhase = useCallback(() => {
+    setTimerHeld(false);
+    timerSkipPhase();
+    if (isPlayingRef.current) {
+      timerStart();
+    }
+  }, [timerSkipPhase, timerStart]);
 
   // Apply shared-moment (?m=, ?mode=, ?w=) or PWA shortcut (?mode=) params after persistence settles
   const applyMode = audio.applyMode;
@@ -486,13 +552,13 @@ export function App() {
       }
 
       event.preventDefault();
-      void audio.togglePlay();
+      handleTogglePlay();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    audio.togglePlay,
+    handleTogglePlay,
     persistence.setViewMode,
     persistence.viewMode,
     vaultOpen,
@@ -573,9 +639,28 @@ export function App() {
   const handleTimerModeChange = useCallback(
     (mode: TimerMode) => {
       triggerUiFoley('toggle');
-      timer.setTimerMode(mode);
+      setTimerHeld(false);
+      timerSetMode(mode);
+      if (mode !== 'infinite' && isPlayingRef.current) {
+        timerStart();
+      }
     },
-    [timer.setTimerMode, triggerUiFoley],
+    [timerSetMode, timerStart, triggerUiFoley],
+  );
+
+  const handleDurationChange = useCallback(
+    (minutes: number) => {
+      triggerUiFoley('toggle');
+      setTimerHeld(false);
+      if (timerStateRef.current.mode === 'infinite') {
+        timerSetMode('countdown');
+      }
+      timerSetDuration(minutes);
+      if (isPlayingRef.current) {
+        timerStart();
+      }
+    },
+    [timerSetMode, timerSetDuration, timerStart, triggerUiFoley],
   );
 
   const handleMasterVolumeChange = useCallback(
@@ -792,9 +877,7 @@ export function App() {
           config={audio.config}
           telemetry={audio.telemetry}
           isPlaying={audio.isPlaying}
-          onTogglePlay={() => {
-            void audio.togglePlay();
-          }}
+          onTogglePlay={handleTogglePlay}
           onSelectMode={handleSelectMode}
           onNextVariation={handleNextVariation}
           onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
@@ -803,11 +886,12 @@ export function App() {
           onNoiseChange={handleNoiseChange}
           onMasterVolumeChange={handleMasterVolumeChange}
           timerState={timer.state}
+          timerHeld={timerHeld}
           onTimerModeChange={handleTimerModeChange}
-          onDurationChange={timer.setDurationMinutes}
-          onTimerToggle={timer.toggle}
-          onTimerReset={timer.reset}
-          onSkipPhase={timer.skipPhase}
+          onDurationChange={handleDurationChange}
+          onTimerToggle={handleTimerToggle}
+          onTimerReset={handleTimerReset}
+          onSkipPhase={handleSkipPhase}
           onOpenLab={() => persistence.setViewMode('lab')}
           showLabLink={SHOW_EXTENDED_UI}
           completedSessions={persistence.stats.completedSessions}
@@ -825,17 +909,15 @@ export function App() {
         <>
           <TimerBar
             isPlaying={audio.isPlaying}
-            onTogglePlay={() => {
-              void audio.togglePlay();
-            }}
+            onTogglePlay={handleTogglePlay}
             masterVolume={audio.config.masterVolume}
             onMasterVolumeChange={handleMasterVolumeChange}
             timerState={timer.state}
             onTimerModeChange={handleTimerModeChange}
-            onDurationChange={timer.setDurationMinutes}
-            onTimerToggle={timer.toggle}
-            onTimerReset={timer.reset}
-            onSkipPhase={timer.skipPhase}
+            onDurationChange={handleDurationChange}
+            onTimerToggle={handleTimerToggle}
+            onTimerReset={handleTimerReset}
+            onSkipPhase={handleSkipPhase}
             autoRelaxOnBreak={autoRelaxOnBreak}
             onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
           />
@@ -928,12 +1010,10 @@ export function App() {
               config={audio.config}
               telemetry={audio.telemetry}
               isPlaying={audio.isPlaying}
-              onTogglePlay={() => {
-                void audio.togglePlay();
-              }}
+              onTogglePlay={handleTogglePlay}
               onNextVariation={handleNextVariation}
               timerState={timer.state}
-              onTimerToggle={timer.toggle}
+              onTimerToggle={handleTimerToggle}
               celestial={celestial}
             />,
             pip.container,

@@ -157,7 +157,7 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
   }, [opts.onComplete, opts.onPomodoroPhaseChange]);
 
   const engineRef = useRef<InternalTimerEngine>({
-    mode: 'countdown',
+    mode: 'infinite',
     phase: 'work',
     isRunning: false,
     durationMinutes: DEFAULT_DURATION_MINUTES,
