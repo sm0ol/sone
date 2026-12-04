@@ -290,6 +290,7 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
     rootStyle.setProperty('--rust', celestial.rust);
     rootStyle.setProperty('--rust-wash', celestial.rustWash);
 
+    document.documentElement.style.backgroundColor = celestial.paperBase;
     document.body.style.backgroundColor = celestial.paperBase;
     document.body.style.color = celestial.ink;
 
@@ -319,9 +320,15 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
         state,
       );
       if (!dataUrl) return;
-      document.body.style.backgroundImage = `url(${dataUrl})`;
-      document.body.style.backgroundRepeat = 'repeat';
-      document.body.style.backgroundSize = `${TILE_SIZE}px ${TILE_SIZE}px`;
+      const bgImage = `url(${dataUrl})`;
+      const bgSize = `${TILE_SIZE}px ${TILE_SIZE}px`;
+
+      for (const el of [document.documentElement, document.body]) {
+        el.style.backgroundImage = bgImage;
+        el.style.backgroundRepeat = 'repeat';
+        el.style.backgroundSize = bgSize;
+        el.style.backgroundColor = state.paperBase;
+      }
       lastRenderMsRef.current = performance.now();
     };
 

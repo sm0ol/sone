@@ -45,6 +45,9 @@ interface SanctuaryViewProps {
   freshStampKey?: number | null;
   onOpenLedger: () => void;
   waveSnapshotRef?: MutableRefObject<(() => number[]) | null>;
+  notificationsAvailable?: boolean;
+  notificationsEnabled?: boolean;
+  onToggleNotifications?: () => void;
 }
 
 export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
@@ -204,6 +207,9 @@ export function SanctuaryView({
   freshStampKey = null,
   onOpenLedger,
   waveSnapshotRef,
+  notificationsAvailable = false,
+  notificationsEnabled = false,
+  onToggleNotifications,
 }: SanctuaryViewProps) {
   const [hoveredMode, setHoveredMode] = useState<MentalMode | null>(null);
   const intensity = getIntensityLevel(config);
@@ -981,6 +987,33 @@ export function SanctuaryView({
                 />
               </svg>
               <span>Seals</span>
+            </button>
+          ) : null}
+          {notificationsAvailable && onToggleNotifications ? (
+            <button
+              type="button"
+              aria-pressed={notificationsEnabled}
+              onClick={onToggleNotifications}
+              aria-label={
+                notificationsEnabled
+                  ? 'Disable session completion notifications'
+                  : 'Enable session completion notifications'
+              }
+              className={`appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 p-0 cursor-pointer underline-offset-4 hover:underline transition-colors ${
+                notificationsEnabled
+                  ? 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  : 'text-[var(--ink-faint)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-[5px] h-[5px] rounded-full border shrink-0 transition-colors ${
+                  notificationsEnabled
+                    ? 'bg-[var(--accent)] border-[var(--accent)]'
+                    : 'bg-transparent border-[var(--ink-faint)]'
+                }`}
+              />
+              <span>Notify</span>
             </button>
           ) : null}
           {showLabLink ? (

@@ -45,6 +45,36 @@ export default defineConfig(({ mode }) => {
               purpose: 'any',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Drift',
+              short_name: 'Drift',
+              description: 'Soft alpha rest and ease',
+              url: `${base}?mode=relax`,
+              icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Steady',
+              short_name: 'Steady',
+              description: 'Deep sustained work',
+              url: `${base}?mode=focus`,
+              icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Pulse',
+              short_name: 'Pulse',
+              description: 'Rhythmic kinetic drive',
+              url: `${base}?mode=adhd-beta`,
+              icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Lucid',
+              short_name: 'Lucid',
+              description: 'Crisp high-frequency clarity',
+              url: `${base}?mode=adhd-gamma`,
+              icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,woff2,mp3,m4a,ogg,wav,json}'],

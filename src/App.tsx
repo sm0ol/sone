@@ -43,6 +43,16 @@ import {
   generateMediaArtworkDataUrl,
   updateDynamicFavicon,
 } from './utils/liveArtwork';
+import {
+  consumeLaunchModeParam,
+  getNotificationPermission,
+  isNotificationSupported,
+  readNotificationsEnabled,
+  requestNotificationPermission,
+  sendSessionNotification,
+  syncTodayAppBadge,
+  writeNotificationsEnabled,
+} from './utils/pwa';
 
 function cloneConfig(config: AudioMixConfig): AudioMixConfig {
   return {
@@ -77,11 +87,28 @@ export function App() {
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
   const [liveClock, setLiveClock] = useState(true);
   const [fontsReady, setFontsReady] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => getNotificationPermission());
+  const [notifPrefEnabled, setNotifPrefEnabled] = useState<boolean>(() =>
+    readNotificationsEnabled(),
+  );
   const [minutesOfDay, setMinutesOfDay] = useState<number>(() =>
     getCurrentLocalMinutes(),
   );
   const toastTimerRef = useRef<number | null>(null);
   const waveSnapshotRef = useRef<(() => number[]) | null>(null);
+  const latestArtworkUrlRef = useRef<string>('');
+  const launchModeRef = useRef<MentalMode | null | undefined>(undefined);
+  if (launchModeRef.current === undefined) {
+    launchModeRef.current = consumeLaunchModeParam();
+  }
+  const launchModeAppliedRef = useRef<boolean>(false);
+
+  const notificationsAvailable =
+    isNotificationSupported() && notifPermission !== 'denied';
+  const notificationsEnabled =
+    notifPermission === 'granted' && notifPrefEnabled;
 
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
 
@@ -123,6 +150,11 @@ export function App() {
   const configRef = useRef<AudioMixConfig>(audio.config);
   const isPlayingRef = useRef<boolean>(audio.isPlaying);
   const autoRelaxRef = useRef<boolean>(autoRelaxOnBreak);
+  const notificationsEnabledRef = useRef<boolean>(notificationsEnabled);
+  const timerMetaRef = useRef<{ durationMinutes: number; breakMinutes: number }>({
+    durationMinutes: 25,
+    breakMinutes: 5,
+  });
   const savedWorkMixRef = useRef<AudioMixConfig | null>(null);
   const triggerChimeRef = useRef(audio.triggerChime);
   const setConfigRef = useRef(audio.setConfig);
@@ -131,6 +163,7 @@ export function App() {
   configRef.current = audio.config;
   isPlayingRef.current = audio.isPlaying;
   autoRelaxRef.current = autoRelaxOnBreak;
+  notificationsEnabledRef.current = notificationsEnabled;
   triggerChimeRef.current = audio.triggerChime;
   setConfigRef.current = audio.setConfig;
   logSessionRef.current = persistence.logSession;
@@ -177,6 +210,16 @@ export function App() {
         triggerUiFoley('stamp');
         showToast(`Session stamped  ${mins}m ${MODE_META[cfg.mode].name}`);
 
+        if (info.mode !== 'pomodoro' && notificationsEnabledRef.current) {
+          void sendSessionNotification({
+            title: 'Session stamped',
+            body: `${mins}m ${MODE_META[cfg.mode].name} complete`,
+            icon: latestArtworkUrlRef.current || undefined,
+            silent: isPlayingRef.current,
+            tag: 'sone-session',
+          });
+        }
+
         void logSessionRef.current({
           mode: cfg.mode,
           source: cfg.music.source,
@@ -196,24 +239,47 @@ export function App() {
   const handlePomodoroPhaseChange = useCallback((nextPhase: TimerPhase) => {
     triggerChimeRef.current(nextPhase === 'break' ? 'focus-end' : 'break-end');
 
-    if (!autoRelaxRef.current) {
-      return;
+    let nextMode: MentalMode = configRef.current.mode;
+
+    if (autoRelaxRef.current) {
+      const currentMasterVolume = configRef.current.masterVolume;
+
+      if (nextPhase === 'break') {
+        if (configRef.current.mode !== 'relax') {
+          savedWorkMixRef.current = cloneConfig(configRef.current);
+        }
+        const relaxMix = cloneConfig(MODE_PRESETS.relax);
+        relaxMix.masterVolume = currentMasterVolume;
+        nextMode = relaxMix.mode;
+        setConfigRef.current(relaxMix);
+      } else if (savedWorkMixRef.current) {
+        const restoredMix = cloneConfig(savedWorkMixRef.current);
+        restoredMix.masterVolume = currentMasterVolume;
+        nextMode = restoredMix.mode;
+        setConfigRef.current(restoredMix);
+        savedWorkMixRef.current = null;
+      }
     }
 
-    const currentMasterVolume = configRef.current.masterVolume;
-
-    if (nextPhase === 'break') {
-      if (configRef.current.mode !== 'relax') {
-        savedWorkMixRef.current = cloneConfig(configRef.current);
+    if (notificationsEnabledRef.current) {
+      const { durationMinutes, breakMinutes } = timerMetaRef.current;
+      if (nextPhase === 'break') {
+        void sendSessionNotification({
+          title: 'Work session complete',
+          body: `${breakMinutes}m break started — ${MODE_META[nextMode].name}`,
+          icon: latestArtworkUrlRef.current || undefined,
+          silent: isPlayingRef.current,
+          tag: 'sone-session',
+        });
+      } else {
+        void sendSessionNotification({
+          title: 'Break complete',
+          body: `Back to ${MODE_META[nextMode].name} — ${durationMinutes}m work`,
+          icon: latestArtworkUrlRef.current || undefined,
+          silent: isPlayingRef.current,
+          tag: 'sone-session',
+        });
       }
-      const relaxMix = cloneConfig(MODE_PRESETS.relax);
-      relaxMix.masterVolume = currentMasterVolume;
-      setConfigRef.current(relaxMix);
-    } else if (savedWorkMixRef.current) {
-      const restoredMix = cloneConfig(savedWorkMixRef.current);
-      restoredMix.masterVolume = currentMasterVolume;
-      setConfigRef.current(restoredMix);
-      savedWorkMixRef.current = null;
     }
   }, []);
 
@@ -221,6 +287,55 @@ export function App() {
     onComplete: handleTimerComplete,
     onPomodoroPhaseChange: handlePomodoroPhaseChange,
   });
+
+  timerMetaRef.current = {
+    durationMinutes: timer.state.durationMinutes,
+    breakMinutes: timer.state.breakMinutes,
+  };
+
+  // Apply long-press PWA shortcut ?mode=... launch parameter after persistence settles
+  const applyMode = audio.applyMode;
+  useEffect(() => {
+    if (!persistence.ready || launchModeAppliedRef.current) return;
+    launchModeAppliedRef.current = true;
+    const launchMode = launchModeRef.current;
+    if (launchMode) {
+      applyMode(launchMode);
+    }
+  }, [persistence.ready, applyMode]);
+
+  // Sync PWA home-screen App Badge with today's completed session count
+  useEffect(() => {
+    void syncTodayAppBadge(persistence.stats.completedSessions);
+  }, [persistence.stats.completedSessions]);
+
+  const handleToggleNotifications = useCallback(async () => {
+    if (!isNotificationSupported()) return;
+
+    if (notifPermission === 'default') {
+      const nextPerm = await requestNotificationPermission();
+      setNotifPermission(nextPerm);
+      if (nextPerm === 'granted') {
+        writeNotificationsEnabled(true);
+        setNotifPrefEnabled(true);
+        showToast('Session notifications enabled');
+      } else if (nextPerm === 'denied') {
+        showToast('Notifications blocked in browser settings');
+      }
+      return;
+    }
+
+    if (notifPermission === 'granted') {
+      const nextEnabled = !notifPrefEnabled;
+      writeNotificationsEnabled(nextEnabled);
+      setNotifPrefEnabled(nextEnabled);
+      showToast(
+        nextEnabled
+          ? 'Session notifications enabled'
+          : 'Session notifications paused',
+      );
+    }
+  }, [notifPermission, notifPrefEnabled, showToast]);
 
   // Drive neuro-acoustic Brainwave Session Arc smoothly during timed work sessions
   const setSessionArcProgress = audio.setSessionArcProgress;
@@ -292,6 +407,7 @@ export function App() {
       celestial,
     });
     if (artworkDataUrl) {
+      latestArtworkUrlRef.current = artworkDataUrl;
       setMediaArtwork(artworkDataUrl);
     }
   }, [
@@ -507,7 +623,7 @@ export function App() {
     <div className="min-h-dvh flex flex-col text-[var(--ink)] relative">
       <CottonPaperCanvas celestial={celestial} />
 
-      <div className="relative z-10 min-h-dvh flex flex-col">
+      <div className="pwa-safe-frame relative z-10 min-h-dvh flex flex-col">
         <SoneHeader
           isPlaying={audio.isPlaying}
           viewMode={activeView}
@@ -557,6 +673,11 @@ export function App() {
           freshStampKey={freshStampKey}
           onOpenLedger={() => setLedgerOpen(true)}
           waveSnapshotRef={waveSnapshotRef}
+          notificationsAvailable={notificationsAvailable}
+          notificationsEnabled={notificationsEnabled}
+          onToggleNotifications={() => {
+            void handleToggleNotifications();
+          }}
         />
       ) : (
         <>

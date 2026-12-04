@@ -23,6 +23,13 @@ const SOURCE_LABELS: Record<SoundSourceMode, string> = {
   hybrid: 'Ambient + Lo-Fi Hybrid',
 };
 
+const MODE_CYCLE_ORDER: readonly MentalMode[] = [
+  'relax',
+  'focus',
+  'adhd-beta',
+  'adhd-gamma',
+];
+
 export interface MediaTimerSnapshot {
   mode: TimerMode;
   phase: 'work' | 'break';
@@ -293,6 +300,13 @@ export function useAudioEngine(
     setHandlerSafe('nexttrack', () => {
       nextVariation();
     });
+    // Cycle modes on Lock Screen / Dynamic Island << or AirPods triple-tap
+    setHandlerSafe('previoustrack', () => {
+      const idx = MODE_CYCLE_ORDER.indexOf(configRef.current.mode);
+      const nextMode =
+        MODE_CYCLE_ORDER[(idx + 1) % MODE_CYCLE_ORDER.length] ?? 'focus';
+      applyMode(nextMode);
+    });
     // Prevent Lock Screen scrubbing from skipping or affecting live synthesis
     setHandlerSafe('seekto', () => {
       syncMediaPositionState(mediaTimerRef.current);
@@ -305,11 +319,12 @@ export function useAudioEngine(
       setHandlerSafe('pause', null);
       setHandlerSafe('stop', null);
       setHandlerSafe('nexttrack', null);
+      setHandlerSafe('previoustrack', null);
       setHandlerSafe('seekto', null);
       setHandlerSafe('seekbackward', null);
       setHandlerSafe('seekforward', null);
     };
-  }, [start, stop, nextVariation]);
+  }, [start, stop, nextVariation, applyMode]);
 
   // Sync Lock Screen timer scrubber position whenever finite timer state or playback changes
   useEffect(() => {
@@ -317,11 +332,10 @@ export function useAudioEngine(
   }, [mediaTimer, telemetry.isPlaying]);
 
   const activeArtworkUrl = artworkUrl ?? manualArtworkUrl;
-  const isPomodoroBreak = Boolean(
-    mediaTimer?.isRunning &&
-      mediaTimer.mode === 'pomodoro' &&
-      mediaTimer.phase === 'break',
-  );
+  const activePomodoroPhase: 'work' | 'break' | null =
+    mediaTimer?.isRunning && mediaTimer.mode === 'pomodoro'
+      ? mediaTimer.phase
+      : null;
 
   // Keep MediaMetadata calm & stable (no chord-change flashing on Lock Screen)
   useEffect(() => {
@@ -335,7 +349,12 @@ export function useAudioEngine(
     if (typeof MediaMetadata !== 'undefined') {
       const modeLabel = MODE_META[config.mode].name;
       const sourceLabel = SOURCE_LABELS[config.music.source];
-      const title = isPomodoroBreak ? `Break — ${modeLabel}` : modeLabel;
+      const title =
+        activePomodoroPhase === 'break'
+          ? `${modeLabel} — Break`
+          : activePomodoroPhase === 'work'
+            ? `${modeLabel} — Work`
+            : modeLabel;
 
       mediaSession.metadata = new MediaMetadata({
         title,
@@ -350,7 +369,7 @@ export function useAudioEngine(
     config.mode,
     config.music.source,
     telemetry.isPlaying,
-    isPomodoroBreak,
+    activePomodoroPhase,
     activeArtworkUrl,
   ]);
 
