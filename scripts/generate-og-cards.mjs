@@ -537,14 +537,20 @@ const RENDER_HTML = `<!doctype html>
           // Unbroken capillary ink-bleed sine wave punching cleanly across all four skies
           drawCapillaryHeroWave(ctx, waveCenterY, [34, 66, 50], [32, 32, 30], 'four-skies', waveAmp);
 
-          // Quiet editorial colophon at bottom
+          // Quiet editorial colophon + letterpress invite at bottom
           ctx.save();
           ctx.globalCompositeOperation = 'multiply';
-          ctx.fillStyle = 'rgba(34, 33, 30, 0.76)';
+          ctx.fillStyle = 'rgba(34, 33, 30, 0.78)';
           ctx.font = 'italic 400 28px "EB Garamond", Georgia, serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('Generative focus audio & binaural calm', 600, 546);
+          ctx.fillText('Generative focus audio & binaural calm', 600, 524);
+
+          ctx.fillStyle = 'rgba(34, 33, 30, 0.56)';
+          ctx.font = '400 13.5px "Courier Prime", ui-monospace, monospace';
+          ctx.letterSpacing = '2.4px';
+          ctx.fillText('LISTEN FREE — NO SIGN-UP', 600, 566);
+          ctx.letterSpacing = '0px';
           ctx.restore();
 
           // Marginally larger, clearly legible vermilion Hanko chop seal
@@ -571,16 +577,22 @@ const RENDER_HTML = `<!doctype html>
           ctx.restore();
 
           // Mode-specific capillary ink-bleed hero sine wave
-          drawCapillaryHeroWave(ctx, 362, sky.accentRgb, sky.inkRgb, modeId, 82);
+          drawCapillaryHeroWave(ctx, 356, sky.accentRgb, sky.inkRgb, modeId, 82);
 
-          // Keep the Four Skies tagline (clean, universal, zero confusing track/mode names)
+          // Universal tagline + quiet letterpress invite
           ctx.save();
           ctx.globalCompositeOperation = 'multiply';
           ctx.fillStyle = sky.inkMuted;
           ctx.font = 'italic 400 28px "EB Garamond", Georgia, serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('Generative focus audio & binaural calm', 600, 538);
+          ctx.fillText('Generative focus audio & binaural calm', 600, 520);
+
+          ctx.globalAlpha = 0.62;
+          ctx.font = '400 13.5px "Courier Prime", ui-monospace, monospace';
+          ctx.letterSpacing = '2.4px';
+          ctx.fillText('LISTEN FREE — NO SIGN-UP', 600, 562);
+          ctx.letterSpacing = '0px';
           ctx.restore();
 
           // Larger Hanko chop seal bottom-RIGHT etched with this mode's wave signature

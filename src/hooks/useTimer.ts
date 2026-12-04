@@ -54,7 +54,7 @@ interface InternalTimerEngine {
 const DEFAULT_DURATION_MINUTES = 25;
 const DEFAULT_BREAK_MINUTES = 5;
 const TICK_INTERVAL_MS = 250;
-const DEFAULT_TITLE = 'Sone — Focus & Binaural Audio';
+const DEFAULT_TITLE = 'Sone — Free Generative Focus Audio & Binaural Calm';
 
 export function formatTimerSeconds(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));

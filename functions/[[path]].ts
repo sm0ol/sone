@@ -146,10 +146,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const ogImage = `${url.origin}/og/${sky}-${mode}.jpg`;
   const ogTitle =
     parsedMinutes !== null
-      ? `Sone — ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}`
-      : `Sone — ${phaseLabel}`;
+      ? `Sone — ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}, Free Focus Audio & Calm`
+      : `Sone — ${phaseLabel}, Free Generative Focus Audio & Calm`;
   const ogDescription =
-    'Generative focus audio, binaural beats, and circadian cotton paper.';
+    'Pure-browser binaural beats, neural modulation, and generative Ambient & Lo-Fi on living circadian cotton paper. Free, offline, zero sign-up.';
   const ogImageAlt = `${ogTitle} — circadian cotton paper and capillary sine wave`;
   const ogUrl = url.toString();
 
