@@ -149,7 +149,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
       ? `Sone — ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}, Free Focus Audio & Calm`
       : `Sone — ${phaseLabel}, Free Generative Focus Audio & Calm`;
   const ogDescription =
-    'Pure-browser binaural beats, neural modulation, and generative Ambient & Lo-Fi on living circadian cotton paper. Free, offline, zero sign-up.';
+    'Binaural beats, neural modulation, and generative Ambient & Lo-Fi on living circadian cotton paper. Free, offline.';
   const ogImageAlt = `${ogTitle} — circadian cotton paper and capillary sine wave`;
   const ogUrl = url.toString();
 
