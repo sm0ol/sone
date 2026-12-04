@@ -223,48 +223,77 @@ function renderConvexCottonTile(
   return canvas.toDataURL('image/png');
 }
 
-function CelestialBeamLayer({ beam }: { beam: CelestialBeam }) {
-  if (beam.weight <= 0.005) return null;
+interface BackgroundStack {
+  backgroundImage: string;
+  backgroundRepeat: string;
+  backgroundSize: string;
+}
 
-  const lightXPct = (beam.lightX * 100).toFixed(1);
-  const lightYPct = (beam.lightY * 100).toFixed(1);
-  const oppXPct = ((1 - beam.lightX) * 100).toFixed(1);
-  const beamRx = (58 + beam.arcHeight * 44).toFixed(1);
-  const beamRy = (54 + beam.arcHeight * 38).toFixed(1);
-  const angleDeg = beam.lightAngleDeg.toFixed(1);
+/**
+ * Stacks all active circadian light, shaft, and penumbra gradients directly
+ * on `<html>` above the repeating 420x420 cotton paper tile.
+ * Zero `position: fixed` full-screen divs -> zero iOS 26 Safari Liquid Glass
+ * bottom-bar seam and zero fixed-layer scroll compositing lag.
+ */
+function buildCircadianBackgroundLayers(
+  celestial: CelestialState,
+  cottonDataUrl: string | null,
+): BackgroundStack {
+  const images: string[] = [];
+  const repeats: string[] = [];
+  const sizes: string[] = [];
 
-  const shaftRotateDeg = (beam.lightAngleDeg - 180).toFixed(1);
-  const shaftAnchorX = ((0.12 + 0.76 * beam.arcProgress) * 100).toFixed(1);
-  const shaftWidthPct = (34 + beam.arcHeight * 24).toFixed(1);
+  const pushBeam = (beam: CelestialBeam) => {
+    if (beam.weight <= 0.005) return;
 
-  return (
-    <div
-      aria-hidden="true"
-      data-celestial-beam={beam.body}
-      className="pointer-events-none fixed top-0 left-0 w-full z-0 overflow-hidden"
-      style={{
-        height: '100lvh',
-        minHeight: '100vh',
-        transform: 'translateZ(0)',
-        contain: 'strict',
-        backgroundImage: [
-          `radial-gradient(ellipse ${beamRx}% ${beamRy}% at ${lightXPct}% ${lightYPct}%, ${beam.glowRgba} 0%, ${beam.glowSecondaryRgba} 46%, transparent 80%)`,
-          `linear-gradient(${angleDeg}deg, ${beam.diagonalLitRgba} 0%, transparent 45%, ${beam.penumbraRgba} 100%)`,
-          `radial-gradient(ellipse 76% 72% at ${oppXPct}% 108%, ${beam.penumbraRgba} 0%, transparent 72%)`,
-        ].join(', '),
-      }}
-    >
-      <div
-        className="absolute -top-[28%] h-[165%] w-[140%]"
-        style={{
-          left: `calc(${shaftAnchorX}% - 70%)`,
-          transformOrigin: '50% 18%',
-          transform: `rotate(${shaftRotateDeg}deg)`,
-          backgroundImage: `radial-gradient(ellipse ${shaftWidthPct}% 68% at 50% 24%, ${beam.shaftRgba} 0%, ${beam.glowSecondaryRgba} 44%, transparent 76%)`,
-        }}
-      />
-    </div>
-  );
+    const lightXPct = (beam.lightX * 100).toFixed(1);
+    const lightYPct = (beam.lightY * 100).toFixed(1);
+    const oppXPct = ((1 - beam.lightX) * 100).toFixed(1);
+    const beamRx = (58 + beam.arcHeight * 44).toFixed(1);
+    const beamRy = (54 + beam.arcHeight * 38).toFixed(1);
+    const angleDeg = beam.lightAngleDeg.toFixed(1);
+    const shaftAnchorX = ((0.12 + 0.76 * beam.arcProgress) * 100).toFixed(1);
+    const shaftWidthPct = (34 + beam.arcHeight * 24).toFixed(1);
+
+    images.push(
+      `radial-gradient(ellipse ${shaftWidthPct}% 62% at ${shaftAnchorX}% 16%, ${beam.shaftRgba} 0%, ${beam.glowSecondaryRgba} 44%, transparent 74%)`,
+      `radial-gradient(ellipse ${beamRx}% ${beamRy}% at ${lightXPct}% ${lightYPct}%, ${beam.glowRgba} 0%, ${beam.glowSecondaryRgba} 46%, transparent 80%)`,
+      `linear-gradient(${angleDeg}deg, ${beam.diagonalLitRgba} 0%, transparent 45%, ${beam.penumbraRgba} 100%)`,
+      `radial-gradient(ellipse 76% 72% at ${oppXPct}% 108%, ${beam.penumbraRgba} 0%, transparent 72%)`,
+    );
+    repeats.push('no-repeat', 'no-repeat', 'no-repeat', 'no-repeat');
+    sizes.push('100% 100%', '100% 100%', '100% 100%', '100% 100%');
+  };
+
+  pushBeam(celestial.sunBeam);
+  pushBeam(celestial.moonBeam);
+
+  if (cottonDataUrl) {
+    images.push(`url(${cottonDataUrl})`);
+    repeats.push('repeat');
+    sizes.push(`${TILE_SIZE}px ${TILE_SIZE}px`);
+  }
+
+  return {
+    backgroundImage: images.length > 0 ? images.join(', ') : 'none',
+    backgroundRepeat: repeats.length > 0 ? repeats.join(', ') : 'repeat',
+    backgroundSize: sizes.length > 0 ? sizes.join(', ') : 'auto',
+  };
+}
+
+function applyRootBackground(
+  celestial: CelestialState,
+  cottonDataUrl: string | null,
+): void {
+  const stack = buildCircadianBackgroundLayers(celestial, cottonDataUrl);
+  const htmlStyle = document.documentElement.style;
+  htmlStyle.backgroundImage = stack.backgroundImage;
+  htmlStyle.backgroundRepeat = stack.backgroundRepeat;
+  htmlStyle.backgroundSize = stack.backgroundSize;
+  htmlStyle.backgroundColor = celestial.paperBase;
+
+  document.body.style.backgroundImage = 'none';
+  document.body.style.backgroundColor = 'transparent';
 }
 
 interface CottonPaperCanvasProps {
@@ -273,13 +302,14 @@ interface CottonPaperCanvasProps {
 
 export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
   const tileCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cottonDataUrlRef = useRef<string | null>(null);
   const lastRenderMsRef = useRef<number>(0);
   const pendingTimerRef = useRef<number | null>(null);
   const latestCelestialRef = useRef<CelestialState>(celestial);
 
   latestCelestialRef.current = celestial;
 
-  // Apply dynamic circadian CSS custom properties & theme-color immediately
+  // Apply dynamic circadian CSS custom properties, stacked root gradients & theme-color immediately
   useEffect(() => {
     const rootStyle = document.documentElement.style;
     rootStyle.setProperty('--paper', celestial.paperBase);
@@ -294,9 +324,7 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
     rootStyle.setProperty('--rust', celestial.rust);
     rootStyle.setProperty('--rust-wash', celestial.rustWash);
 
-    document.documentElement.style.backgroundColor = celestial.paperBase;
-    document.body.style.backgroundImage = 'none';
-    document.body.style.backgroundColor = 'transparent';
+    applyRootBackground(celestial, cottonDataUrlRef.current);
     document.body.style.color = celestial.ink;
 
     const themeMeta = document.querySelector<HTMLMetaElement>(
@@ -325,17 +353,8 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
         state,
       );
       if (!dataUrl) return;
-      const bgImage = `url(${dataUrl})`;
-      const bgSize = `${TILE_SIZE}px ${TILE_SIZE}px`;
-
-      const htmlStyle = document.documentElement.style;
-      htmlStyle.backgroundImage = bgImage;
-      htmlStyle.backgroundRepeat = 'repeat';
-      htmlStyle.backgroundSize = bgSize;
-      htmlStyle.backgroundColor = state.paperBase;
-
-      document.body.style.backgroundImage = 'none';
-      document.body.style.backgroundColor = 'transparent';
+      cottonDataUrlRef.current = dataUrl;
+      applyRootBackground(latestCelestialRef.current, dataUrl);
       lastRenderMsRef.current = performance.now();
     };
 
@@ -368,19 +387,14 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
   }, []);
 
   return (
-    <>
-      {/* Independent simultaneous Sun & Moon diffuse light fields for seamless twilight handoff (z-0) */}
-      <CelestialBeamLayer beam={celestial.moonBeam} />
-      <CelestialBeamLayer beam={celestial.sunBeam} />
-
-      {/* Hidden SVG ink physics filters */}
-      <svg
-        width="0"
-        height="0"
-        className="pointer-events-none absolute"
-        aria-hidden="true"
-      >
-        <defs>
+    /* Hidden SVG ink physics filters for Lab / ChapterRule consumers */
+    <svg
+      width="0"
+      height="0"
+      className="pointer-events-none absolute"
+      aria-hidden="true"
+    >
+      <defs>
           <filter id="ink-bleed" x="-5%" y="-5%" width="110%" height="110%">
             <feTurbulence
               type="fractalNoise"
@@ -431,7 +445,6 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
           </filter>
         </defs>
       </svg>
-    </>
   );
 }
 

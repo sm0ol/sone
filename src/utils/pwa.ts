@@ -203,3 +203,112 @@ export function consumeLaunchModeParam(): MentalMode | null {
     return null;
   }
 }
+
+const SW_UPDATE_THROTTLE_MS = 30_000;
+
+/**
+ * Manually registers Sone's production service worker with `updateViaCache: 'none'`
+ * so GitHub Pages HTTP caching never holds back fresh deploys, and reloads seamlessly
+ * when an update activates while audio is not playing (or notifies the UI if playing).
+ */
+export function registerSoneServiceWorker(opts: {
+  isAudioPlaying: () => boolean;
+  onUpdateReady?: () => void;
+}): () => void {
+  const meta = import.meta as ImportMeta & {
+    env?: { PROD?: boolean; BASE_URL?: string };
+  };
+  if (
+    !meta.env?.PROD ||
+    typeof navigator === 'undefined' ||
+    !('serviceWorker' in navigator)
+  ) {
+    return () => {};
+  }
+
+  const rawBase = meta.env.BASE_URL ?? '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const hadController = Boolean(navigator.serviceWorker.controller);
+
+  let disposed = false;
+  let reloading = false;
+  let registration: ServiceWorkerRegistration | null = null;
+  let lastUpdateCheckMs = 0;
+
+  const checkForUpdate = (force = false) => {
+    if (disposed || !registration) {
+      return;
+    }
+    const now = Date.now();
+    if (!force && now - lastUpdateCheckMs < SW_UPDATE_THROTTLE_MS) {
+      return;
+    }
+    lastUpdateCheckMs = now;
+    void registration.update().catch(() => {
+      // Ignore offline or transient SW update errors.
+    });
+  };
+
+  const handleControllerChange = () => {
+    if (disposed || reloading || !hadController) {
+      return;
+    }
+    if (!opts.isAudioPlaying()) {
+      reloading = true;
+      window.location.reload();
+    } else {
+      opts.onUpdateReady?.();
+    }
+  };
+
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+      checkForUpdate(false);
+    }
+  };
+
+  const handleOnline = () => {
+    checkForUpdate(false);
+  };
+
+  navigator.serviceWorker.addEventListener(
+    'controllerchange',
+    handleControllerChange,
+  );
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', handleOnline);
+  }
+
+  void navigator.serviceWorker
+    .register(`${base}sw.js`, {
+      scope: base,
+      updateViaCache: 'none',
+    })
+    .then((reg) => {
+      if (disposed) {
+        return;
+      }
+      registration = reg;
+      checkForUpdate(true);
+    })
+    .catch(() => {
+      // Ignore registration failures in unsupported/private contexts.
+    });
+
+  return () => {
+    disposed = true;
+    navigator.serviceWorker.removeEventListener(
+      'controllerchange',
+      handleControllerChange,
+    );
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', handleOnline);
+    }
+  };
+}

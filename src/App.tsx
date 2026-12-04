@@ -48,6 +48,7 @@ import {
   getNotificationPermission,
   isNotificationSupported,
   readNotificationsEnabled,
+  registerSoneServiceWorker,
   requestNotificationPermission,
   sendSessionNotification,
   syncTodayAppBadge,
@@ -84,6 +85,7 @@ export function App() {
   const [freshStampKey, setFreshStampKey] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [updateReady, setUpdateReady] = useState(false);
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
   const [liveClock, setLiveClock] = useState(true);
   const [fontsReady, setFontsReady] = useState(false);
@@ -125,6 +127,14 @@ export function App() {
     return () => {
       active = false;
     };
+  }, []);
+
+  // Register production Service Worker with updateViaCache: 'none' for instant PWA deploys
+  useEffect(() => {
+    return registerSoneServiceWorker({
+      isAudioPlaying: () => isPlayingRef.current,
+      onUpdateReady: () => setUpdateReady(true),
+    });
   }, []);
 
   useEffect(() => {
@@ -754,8 +764,16 @@ export function App() {
         </>
       )}
 
-      {/* Paper-Slip Toast */}
-      {toastMessage ? (
+      {/* Paper-Slip Update Prompt or Status Toast */}
+      {updateReady ? (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="fixed bottom-5 right-5 z-40 paper-toast cursor-pointer hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+        >
+          New version ready — Tap to reload
+        </button>
+      ) : toastMessage ? (
         <div
           role="status"
           aria-live="polite"
