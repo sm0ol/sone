@@ -68,55 +68,163 @@ export function SoneHeader({
   pipOpen = false,
   onTogglePiP,
 }: SoneHeaderProps) {
-  const headerRef = useRef<HTMLElement | null>(null);
-  const [isScrolledPast, setIsScrolledPast] = useState(false);
+  const headerInnerRef = useRef<HTMLDivElement | null>(null);
+  const logoSlotRef = useRef<HTMLSpanElement | null>(null);
+  const celestialSlotRef = useRef<HTMLSpanElement | null>(null);
+  const safeTopProbeRef = useRef<HTMLDivElement | null>(null);
+  const floatingLogoRef = useRef<HTMLDivElement | null>(null);
+  const floatingCelestialRef = useRef<HTMLDivElement | null>(null);
+
+  const [logoPickedUp, setLogoPickedUp] = useState(false);
+  const [celestialPickedUp, setCelestialPickedUp] = useState(false);
+
+  const logoPickedRef = useRef(false);
+  const celPickedRef = useRef(false);
 
   useEffect(() => {
-    const headerEl = headerRef.current;
-    if (!headerEl) return;
+    const reducedMotionQuery = window.matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    );
 
-    const updateScrolledPast = () => {
-      const rect = headerEl.getBoundingClientRect();
-      setIsScrolledPast(rect.bottom <= 4);
+    let rafId = 0;
+
+    const syncPositions = () => {
+      rafId = 0;
+      const innerEl = headerInnerRef.current;
+      const logoSlot = logoSlotRef.current;
+      const celSlot = celestialSlotRef.current;
+      const floatingLogo = floatingLogoRef.current;
+      const floatingCel = floatingCelestialRef.current;
+      if (!innerEl || !logoSlot || !celSlot || !floatingLogo || !floatingCel) {
+        return;
+      }
+
+      const reducedMotion = reducedMotionQuery.matches;
+      const safeTop =
+        safeTopProbeRef.current?.getBoundingClientRect().height ?? 0;
+      const pinnedLogoTop = safeTop + 14;
+      const pinnedCelestialTop = safeTop + 17; // 14+10 === 17+7 === 24px optical center
+
+      // 1. Left Sone Damped-Sine Mark physical lift-off & dock-back
+      const logoRect = logoSlot.getBoundingClientRect();
+      const logoPicked = logoRect.top <= pinnedLogoTop;
+
+      if (!logoPicked) {
+        logoSlot.style.visibility = 'visible';
+        floatingLogo.style.visibility = 'hidden';
+      } else {
+        const rawT = Math.max(
+          0,
+          Math.min(1, (pinnedLogoTop - logoRect.top) / 48),
+        );
+        const popScale = reducedMotion
+          ? 1
+          : 1 + 0.07 * Math.sin(rawT * Math.PI);
+        logoSlot.style.visibility = 'hidden';
+        floatingLogo.style.visibility = 'visible';
+        floatingLogo.style.transform = `translate3d(${logoRect.left.toFixed(2)}px, ${pinnedLogoTop.toFixed(2)}px, 0) scale(${popScale.toFixed(4)})`;
+      }
+
+      if (logoPicked !== logoPickedRef.current) {
+        logoPickedRef.current = logoPicked;
+        setLogoPickedUp(logoPicked);
+      }
+
+      // 2. Right Circadian Sun/Moon Glyph physical lift-off, horizontal glide & dock-back
+      const celRect = celSlot.getBoundingClientRect();
+      const innerRect = innerEl.getBoundingClientRect();
+      const padRight =
+        parseFloat(window.getComputedStyle(innerEl).paddingRight) || 16;
+      const rightEdgeX = innerRect.right - padRight - 14;
+      const celPicked = celRect.top <= pinnedCelestialTop;
+
+      const glyphEl = floatingCel.querySelector<HTMLElement>(
+        '[data-floating-celestial-glyph]',
+      );
+
+      if (!celPicked) {
+        celSlot.style.visibility = 'visible';
+        floatingCel.style.visibility = 'hidden';
+        if (glyphEl) {
+          glyphEl.style.transform = 'scale(1)';
+        }
+      } else {
+        const rawT = Math.max(
+          0,
+          Math.min(1, (pinnedCelestialTop - celRect.top) / 60),
+        );
+        const easeT = 1 - Math.pow(1 - rawT, 3);
+        const x = celRect.left + (rightEdgeX - celRect.left) * easeT;
+        const popArc = reducedMotion ? 0 : 0.08 * Math.sin(rawT * Math.PI);
+        const glyphScale = 1 + 0.14 * easeT + popArc;
+
+        celSlot.style.visibility = 'hidden';
+        floatingCel.style.visibility = 'visible';
+        floatingCel.style.transform = `translate3d(${x.toFixed(2)}px, ${pinnedCelestialTop.toFixed(2)}px, 0)`;
+        if (glyphEl) {
+          glyphEl.style.transform = `scale(${glyphScale.toFixed(4)})`;
+        }
+      }
+
+      if (celPicked !== celPickedRef.current) {
+        celPickedRef.current = celPicked;
+        setCelestialPickedUp(celPicked);
+      }
     };
 
-    updateScrolledPast();
+    const scheduleSync = () => {
+      if (rafId !== 0) return;
+      rafId = window.requestAnimationFrame(syncPositions);
+    };
 
-    let observer: IntersectionObserver | null = null;
-    if (typeof IntersectionObserver !== 'undefined') {
-      observer = new IntersectionObserver(
-        (entries) => {
-          const entry = entries[0];
-          if (!entry) return;
-          setIsScrolledPast(
-            !entry.isIntersecting && entry.boundingClientRect.bottom <= 4,
-          );
-        },
-        { threshold: 0 },
-      );
-      observer.observe(headerEl);
-    }
+    syncPositions();
 
-    window.addEventListener('scroll', updateScrolledPast, { passive: true });
-    window.addEventListener('resize', updateScrolledPast, { passive: true });
+    window.addEventListener('scroll', scheduleSync, { passive: true });
+    window.addEventListener('resize', scheduleSync, { passive: true });
+    window.visualViewport?.addEventListener('resize', scheduleSync);
+    window.visualViewport?.addEventListener('scroll', scheduleSync);
 
     return () => {
-      observer?.disconnect();
-      window.removeEventListener('scroll', updateScrolledPast);
-      window.removeEventListener('resize', updateScrolledPast);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('resize', scheduleSync);
+      window.visualViewport?.removeEventListener('resize', scheduleSync);
+      window.visualViewport?.removeEventListener('scroll', scheduleSync);
     };
-  }, []);
+  }, [viewMode]);
 
   const maxWidthClass =
     viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]';
 
   return (
     <>
-      <header ref={headerRef} className="w-full relative z-20">
+      {/* Hidden fixed safe-area-inset-top pixel probe for exact iOS lift-off height */}
+      <div
+        ref={safeTopProbeRef}
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          width: 0,
+          height: 'env(safe-area-inset-top, 0px)',
+          pointerEvents: 'none',
+          visibility: 'hidden',
+        }}
+      />
+
+      <header className="w-full relative z-20">
         <div
+          ref={headerInnerRef}
           className={`mx-auto w-full px-4 sm:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${maxWidthClass}`}
         >
-          <SoneMark isPlaying={isPlaying} />
+          <SoneMark
+            isPlaying={isPlaying}
+            iconSlotRef={logoSlotRef}
+            hideIcon={logoPickedUp}
+          />
 
           <div className="flex items-center gap-2.5 sm:gap-3">
             {showExtendedControls ? (
@@ -180,6 +288,9 @@ export function SoneHeader({
               liveClock={liveClock}
               onLiveClockChange={onLiveClockChange}
               onMinutesChange={onMinutesChange}
+              iconSlotRef={celestialSlotRef}
+              hideIcon={celestialPickedUp}
+              disabled={celestialPickedUp}
             />
 
             {pipSupported && onTogglePiP ? (
@@ -210,48 +321,45 @@ export function SoneHeader({
         </div>
       </header>
 
-      {/* Scroll-pinned floating minimal Sone mark (left) + clickable Sun/Moon (right): zero bar, zero blur, zero box */}
+      {/* Scroll-linked physical lift-off: Left Sone damped-sine mark (0.00px handoff) */}
       <div
-        aria-hidden={!isScrolledPast}
-        className="fixed left-0 right-0 z-30 pointer-events-none"
-        style={{ top: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
+        ref={floatingLogoRef}
+        aria-hidden={!logoPickedUp}
+        style={{ visibility: logoPickedUp ? 'visible' : 'hidden' }}
+        className={`fixed left-0 top-0 z-30 w-[28px] h-[20px] will-change-transform ${
+          logoPickedUp ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
       >
-        <div
-          className={`mx-auto w-full px-4 sm:px-8 flex items-center justify-between transition-all duration-300 ease-out ${maxWidthClass} ${
-            isScrolledPast
-              ? 'opacity-100 translate-y-0'
-              : 'opacity-0 -translate-y-1.5'
-          }`}
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Scroll to top"
+          title="Scroll to top"
+          tabIndex={logoPickedUp ? 0 : -1}
+          disabled={!logoPickedUp}
+          className="relative w-[28px] h-[20px] inline-flex items-center justify-center appearance-none bg-transparent border-0 p-0 cursor-pointer before:content-[''] before:absolute before:-inset-2.5"
         >
-          <button
-            type="button"
-            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            aria-label="Scroll to top"
-            title="Scroll to top"
-            tabIndex={isScrolledPast ? 0 : -1}
-            disabled={!isScrolledPast}
-            className={`appearance-none inline-flex items-center justify-center w-9 h-9 bg-transparent border-0 cursor-pointer ${
-              isScrolledPast ? 'pointer-events-auto' : 'pointer-events-none'
-            }`}
-          >
-            <SoneMark isPlaying={isPlaying} compact />
-          </button>
+          <SoneMark isPlaying={isPlaying} compact />
+        </button>
+      </div>
 
-          <div
-            className={
-              isScrolledPast ? 'pointer-events-auto' : 'pointer-events-none'
-            }
-          >
-            <CelestialControl
-              compact
-              disabled={!isScrolledPast}
-              celestial={celestial}
-              liveClock={liveClock}
-              onLiveClockChange={onLiveClockChange}
-              onMinutesChange={onMinutesChange}
-            />
-          </div>
-        </div>
+      {/* Scroll-linked physical lift-off & glide: Right Sun/Moon celestial trigger (0.00px handoff) */}
+      <div
+        ref={floatingCelestialRef}
+        aria-hidden={!celestialPickedUp}
+        style={{ visibility: celestialPickedUp ? 'visible' : 'hidden' }}
+        className={`fixed left-0 top-0 z-30 w-3.5 h-3.5 will-change-transform ${
+          celestialPickedUp ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
+        <CelestialControl
+          compact
+          disabled={!celestialPickedUp}
+          celestial={celestial}
+          liveClock={liveClock}
+          onLiveClockChange={onLiveClockChange}
+          onMinutesChange={onMinutesChange}
+        />
       </div>
     </>
   );

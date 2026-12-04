@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   Slider,
   SliderControl,
@@ -20,6 +20,10 @@ interface CelestialControlProps {
   onMinutesChange: (minutes: number) => void;
   compact?: boolean;
   disabled?: boolean;
+  iconSlotRef?: RefObject<HTMLSpanElement | null>;
+  hideIcon?: boolean;
+  iconScale?: number;
+  onOpenChange?: (open: boolean) => void;
 }
 
 function SunGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
@@ -70,13 +74,27 @@ export function CelestialControl({
   onMinutesChange,
   compact = false,
   disabled = false,
+  iconSlotRef,
+  hideIcon = false,
+  iconScale,
+  onOpenChange,
 }: CelestialControlProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  const setOpenState = (next: boolean | ((prev: boolean) => boolean)) => {
+    setOpen((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      if (resolved !== prev) {
+        onOpenChange?.(resolved);
+      }
+      return resolved;
+    });
+  };
+
   useEffect(() => {
     if (disabled && open) {
-      setOpen(false);
+      setOpenState(false);
     }
   }, [disabled, open]);
 
@@ -88,13 +106,13 @@ export function CelestialControl({
         containerRef.current &&
         !containerRef.current.contains(event.target as Node)
       ) {
-        setOpen(false);
+        setOpenState(false);
       }
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setOpen(false);
+        setOpenState(false);
       }
     };
 
@@ -109,12 +127,15 @@ export function CelestialControl({
   const timeStr = formatMinutesHHMM(celestial.minutesOfDay);
 
   return (
-    <div ref={containerRef} className="relative">
+    <div
+      ref={containerRef}
+      className={compact ? 'relative w-3.5 h-3.5' : 'relative'}
+    >
       {compact ? (
         <button
           type="button"
           onClick={() => {
-            if (!disabled) setOpen((prev) => !prev);
+            if (!disabled) setOpenState((prev) => !prev);
           }}
           disabled={disabled}
           tabIndex={disabled ? -1 : 0}
@@ -122,23 +143,29 @@ export function CelestialControl({
           aria-haspopup="dialog"
           aria-label={`Circadian lighting ${timeStr} ${celestial.phaseLabel}`}
           title={`Circadian lighting (${timeStr} ${celestial.phaseLabel})`}
-          className={`appearance-none inline-flex items-center justify-center w-9 h-9 bg-transparent border-0 cursor-pointer transition-colors ${
+          className={`relative w-3.5 h-3.5 inline-flex items-center justify-center appearance-none bg-transparent border-0 p-0 cursor-pointer transition-colors before:content-[''] before:absolute before:-inset-3 ${
             open
               ? 'text-[var(--ink)]'
               : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
           }`}
         >
-          {celestial.body === 'sun' ? (
-            <SunGlyph className="h-4 w-4" />
-          ) : (
-            <MoonGlyph className="h-4 w-4" />
-          )}
+          <span
+            data-floating-celestial-glyph=""
+            className="inline-flex items-center justify-center w-3.5 h-3.5 will-change-transform"
+            style={
+              typeof iconScale === 'number'
+                ? { transform: `scale(${iconScale})` }
+                : undefined
+            }
+          >
+            {celestial.body === 'sun' ? <SunGlyph /> : <MoonGlyph />}
+          </span>
         </button>
       ) : (
         <button
           type="button"
           onClick={() => {
-            if (!disabled) setOpen((prev) => !prev);
+            if (!disabled) setOpenState((prev) => !prev);
           }}
           disabled={disabled}
           tabIndex={disabled ? -1 : 0}
@@ -151,7 +178,13 @@ export function CelestialControl({
               : 'border-transparent bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--rule)]'
           }`}
         >
-          {celestial.body === 'sun' ? <SunGlyph /> : <MoonGlyph />}
+          <span
+            ref={iconSlotRef}
+            className="inline-flex items-center justify-center w-3.5 h-3.5 shrink-0"
+            style={{ visibility: hideIcon ? 'hidden' : 'visible' }}
+          >
+            {celestial.body === 'sun' ? <SunGlyph /> : <MoonGlyph />}
+          </span>
           <span>{timeStr}</span>
           <span className="text-[var(--ink-faint)]">
             {celestial.phaseLabel}
@@ -163,7 +196,9 @@ export function CelestialControl({
         <div
           role="dialog"
           aria-label="Circadian Lighting Preview"
-          className="absolute right-0 top-full mt-2 z-40 w-72 rounded-[2px] border border-[var(--ink)] bg-[var(--paper-elevated)] p-4 flex flex-col gap-3.5"
+          className={`absolute right-0 top-full z-40 w-72 rounded-[2px] border border-[var(--ink)] bg-[var(--paper-elevated)] p-4 flex flex-col gap-3.5 ${
+            compact ? 'mt-3' : 'mt-2'
+          }`}
         >
           {/* Live Clock Switch */}
           <div className="flex items-center justify-between gap-3">

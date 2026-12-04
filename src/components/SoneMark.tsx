@@ -1,6 +1,10 @@
+import type { RefObject } from 'react';
+
 interface SoneMarkProps {
   isPlaying: boolean;
   compact?: boolean;
+  iconSlotRef?: RefObject<HTMLSpanElement | null>;
+  hideIcon?: boolean;
 }
 
 /**
@@ -10,7 +14,12 @@ interface SoneMarkProps {
  * Restraint-first ink physics: softens into rag paper when paused, pulls crisp
  * and taut in deep forest ink when playing.
  */
-export function SoneMark({ isPlaying, compact = false }: SoneMarkProps) {
+export function SoneMark({
+  isPlaying,
+  compact = false,
+  iconSlotRef,
+  hideIcon = false,
+}: SoneMarkProps) {
   const emblem = (
     <svg
       width="28"
@@ -63,7 +72,7 @@ export function SoneMark({ isPlaying, compact = false }: SoneMarkProps) {
 
   if (compact) {
     return (
-      <span className="inline-flex items-center justify-center select-none">
+      <span className="inline-flex items-center justify-center w-[28px] h-[20px] select-none">
         {emblem}
       </span>
     );
@@ -71,7 +80,13 @@ export function SoneMark({ isPlaying, compact = false }: SoneMarkProps) {
 
   return (
     <div className="inline-flex items-center gap-2.5 select-none">
-      {emblem}
+      <span
+        ref={iconSlotRef}
+        className="inline-flex items-center justify-center w-[28px] h-[20px] shrink-0"
+        style={{ visibility: hideIcon ? 'hidden' : 'visible' }}
+      >
+        {emblem}
+      </span>
 
       <h1 className="ink-display text-[30px] leading-none font-normal tracking-[-0.025em] text-[var(--ink)] select-none m-0">
         Sone
