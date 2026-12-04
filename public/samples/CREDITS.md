@@ -37,6 +37,6 @@ All audio samples bundled in `public/samples/` are 100% open-licensed (MIT, CC-B
 ## Atmosphere Field Recordings (`atmosphere/`)
 
 - **Fireplace Hearth** (`atmosphere/fire.mp3`):
-  - Source: [**Fireplace**](https://soundbible.com/1543-Fireplace.html) by **ezwa** (SoundBible #1543), curated via [`rafaelmardojai/blanket`](https://github.com/rafaelmardojai/blanket)
-  - License: **Public Domain**
-  - Processing: 48 Hz high-pass, loudness normalized (`-18 LUFS` target), transcoded to 112 kbps 44.1 kHz stereo MP3 via FFmpeg (`libmp3lame`) for universal iOS/desktop Web Audio playback and offline PWA precaching; trimmed and equal-power crossfaded at runtime in `NoiseMixer` for a zero-click seamless loop.
+  - Source: [**Fireplace**](https://freesound.org/people/inchadney/sounds/132534/) by **inchadney** (Freesound #132534)
+  - License: **Creative Commons 0 (CC0 1.0 Public Domain)**
+  - Processing: Settled late-ember section (`t=175–201s`) gently pitch-slowed to `0.80×` for unhurried hearth warmth, `48 Hz` high-pass, `7 kHz` warm rolloff, loudness normalized (`-19 LUFS` target), transcoded to `112 kbps` 44.1 kHz stereo MP3 via FFmpeg (`libmp3lame`) for universal iOS/desktop Web Audio playback and offline PWA precaching; trimmed and equal-power crossfaded at runtime in `NoiseMixer` for a zero-click seamless loop.
