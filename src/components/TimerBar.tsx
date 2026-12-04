@@ -70,7 +70,7 @@ export function SoneHeader({
   return (
     <header className="w-full relative z-20">
       <div
-        className={`mx-auto w-full px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3 ${
+        className={`mx-auto w-full px-4 sm:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${
           viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]'
         }`}
       >
@@ -161,7 +161,7 @@ export function SoneHeader({
       </div>
 
       <div
-        className={`mx-auto w-full px-5 sm:px-8 ${
+        className={`mx-auto w-full px-4 sm:px-8 ${
           viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]'
         }`}
       >

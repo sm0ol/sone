@@ -3,8 +3,10 @@ import {
   type AudioMixConfig,
   type AudioTelemetry,
   type BinauralConfig,
+  type PressingTrack,
   type SessionArcState,
   type SoundSourceMode,
+  type UiFoleyKind,
 } from '../types/audio';
 import { AmbientSynth, type HarmonyInfo } from './ambientSynth';
 import { BinauralEngine } from './binaural';
@@ -12,8 +14,10 @@ import { SchedulerClock } from './clockWorker';
 import { LofiSynth } from './lofiSynth';
 import { NeuralDspRack } from './neuralDsp';
 import { NoiseMixer } from './noiseMixer';
+import { PressingsPlayer } from './pressingsPlayer';
 import { SampleLoader } from './sampleLoader';
 import { computeSessionArc } from './sessionArc';
+import { playUiFoley as synthUiFoley } from './uiFoley';
 import {
   clamp,
   computeHarmonicCarrierHz,
@@ -161,6 +165,7 @@ export class OpenBrainAudioEngine {
   private ctx: AudioContext | null = null;
   private clock: SchedulerClock | null = null;
   private sampleLoader: SampleLoader | null = null;
+  private pressingsPlayer: PressingsPlayer | null = null;
   private keepAliveAudio: HTMLAudioElement | null = null;
   private keepAliveBlobUrl: string | null = null;
 
@@ -185,8 +190,11 @@ export class OpenBrainAudioEngine {
   private config: AudioMixConfig = cloneConfig(MODE_PRESETS.focus);
   private isPlaying = false;
   private neuralBypass = false;
+  private activePressingId: string | null = null;
+  private pressingStreaming = false;
   private startSequence = 0;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
+  private skipTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Gentle 3-second ease-in guard so non-volume updates during ease-in don't cut it short
   private easeInUntilTime = 0;
@@ -357,6 +365,10 @@ export class OpenBrainAudioEngine {
       this.emitTelemetry();
     });
 
+    // Sone Pressings curated audio stream player (routes through musicSumGain -> Neural DSP -> mixMasterGain)
+    const pressingsPlayer = new PressingsPlayer(ctx);
+    void pressingsPlayer.loadManifest();
+
     // Instantiate sub-engines
     const binaural = new BinauralEngine(ctx);
     const neuralDsp = new NeuralDspRack(ctx);
@@ -380,9 +392,10 @@ export class OpenBrainAudioEngine {
       sampleLoader
     );
 
-    // Wire Music -> 3-Band Neural AM Rack -> musicBusGain -> mixMasterGain
+    // Wire Music + Pressings -> 3-Band Neural AM Rack -> musicBusGain -> mixMasterGain
     ambientSynth.output.connect(musicSumGain);
     lofiSynth.output.connect(musicSumGain);
+    pressingsPlayer.output.connect(musicSumGain);
     musicSumGain.connect(neuralDsp.input);
     neuralDsp.output.connect(musicBusGain);
     musicBusGain.connect(mixMasterGain);
@@ -417,6 +430,7 @@ export class OpenBrainAudioEngine {
     this.masterAnalyser = masterAnalyser;
 
     this.sampleLoader = sampleLoader;
+    this.pressingsPlayer = pressingsPlayer;
     this.binaural = binaural;
     this.neuralDsp = neuralDsp;
     this.noiseMixer = noiseMixer;
@@ -435,7 +449,35 @@ export class OpenBrainAudioEngine {
     }
   }
 
+  private clearSkipTimer(): void {
+    if (this.skipTimer !== null) {
+      clearTimeout(this.skipTimer);
+      this.skipTimer = null;
+    }
+  }
+
+  private getEffectiveSourceMixGains(): { ambientGain: number; lofiGain: number } {
+    if (this.pressingStreaming) {
+      return { ambientGain: 0, lofiGain: 0 };
+    }
+    return computeSourceMixGains(
+      this.config.music.source,
+      this.config.music.hybridBalance
+    );
+  }
+
   private getActiveHarmony(): HarmonyInfo {
+    const activePressing = this.pressingStreaming
+      ? this.pressingsPlayer?.getActiveTrack()
+      : null;
+    if (activePressing) {
+      const keyDef = getKeyDefinition(this.config.music.keyIndex);
+      return {
+        rootHz: activePressing.rootHz ?? keyDef.rootHz,
+        chordName: activePressing.title,
+      };
+    }
+
     const keyDef = getKeyDefinition(this.config.music.keyIndex);
     const { source, hybridBalance } = this.config.music;
     const preferLofi = source === 'lofi' || (source === 'hybrid' && hybridBalance >= 0.5);
@@ -528,11 +570,8 @@ export class OpenBrainAudioEngine {
     this.isPlaying = true;
     const now = ctx.currentTime;
     const { music, neural, noise, masterVolume } = this.config;
-    const { ambientGain, lofiGain } = computeSourceMixGains(
-      music.source,
-      music.hybridBalance
-    );
-    const keyDef = getKeyDefinition(music.keyIndex);
+    const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
+    const harmony = this.getActiveHarmony();
     this.refreshSessionArc();
 
     this.ambientSynth?.start(music.keyIndex, music.brightness, ambientGain);
@@ -542,9 +581,13 @@ export class OpenBrainAudioEngine {
     this.noiseMixer?.start(noise);
     this.binaural?.start(
       this.getEffectiveBinauralConfig(),
-      keyDef.rootHz,
+      harmony.rootHz,
       shouldAutoTuckBinaural(this.config)
     );
+
+    if (this.activePressingId) {
+      this.applyActivePressing();
+    }
 
     if (this.musicBusGain) {
       smoothParam(
@@ -571,10 +614,7 @@ export class OpenBrainAudioEngine {
 
     this.clock?.start(() => {
       if (!this.isPlaying) return;
-      const gains = computeSourceMixGains(
-        this.config.music.source,
-        this.config.music.hybridBalance
-      );
+      const gains = this.getEffectiveSourceMixGains();
       this.ambientSynth?.tick(gains.ambientGain > 0.01);
       this.lofiSynth?.tick(gains.lofiGain > 0.01);
       this.stepMacroDirector(performance.now());
@@ -588,7 +628,10 @@ export class OpenBrainAudioEngine {
     this.isPlaying = false;
     this.easeInUntilTime = 0;
     this.lastMacroTickMs = 0;
+    this.clearSkipTimer();
     this.clock?.stop();
+    this.pressingStreaming = false;
+    this.pressingsPlayer?.stop(0.22);
 
     if (this.keepAliveAudio) {
       try {
@@ -637,10 +680,8 @@ export class OpenBrainAudioEngine {
 
     if (this.ctx) {
       const now = this.ctx.currentTime;
-      const { ambientGain, lofiGain } = computeSourceMixGains(
-        music.source,
-        music.hybridBalance
-      );
+      const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
+      const harmony = this.getActiveHarmony();
 
       this.ambientSynth?.update(music.keyIndex, music.brightness, ambientGain);
       this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain);
@@ -648,7 +689,7 @@ export class OpenBrainAudioEngine {
       this.noiseMixer?.update(noise, this.isPlaying);
       this.binaural?.update(
         this.getEffectiveBinauralConfig(),
-        keyDef.rootHz,
+        harmony.rootHz,
         shouldAutoTuckBinaural(this.config)
       );
 
@@ -832,7 +873,105 @@ export class OpenBrainAudioEngine {
     }
   }
 
+  /**
+   * Returns curated Sone Pressings loaded from `/pressings/manifest.json`.
+   */
+  getPressings(): PressingTrack[] {
+    return this.pressingsPlayer?.getTracks() ?? [];
+  }
+
+  /**
+   * Selects a curated pressing stream by ID (or `null` for built-in generative synths).
+   * Falls back seamlessly to built-in synths if offline or unavailable.
+   */
+  setActivePressing(id: string | null): void {
+    this.activePressingId = id;
+    this.applyActivePressing();
+  }
+
+  private applyActivePressing(): void {
+    const id = this.activePressingId;
+    if (!id) {
+      const wasStreaming = this.pressingStreaming;
+      this.pressingStreaming = false;
+      this.pressingsPlayer?.stop(0.35);
+      if (wasStreaming) {
+        this.syncSourceGainsAndHarmony();
+      }
+      return;
+    }
+
+    if (!this.isPlaying || !this.pressingsPlayer) {
+      return;
+    }
+
+    const track = this.pressingsPlayer.getTracks().find((t) => t.id === id);
+    if (!track) {
+      this.pressingStreaming = false;
+      this.pressingsPlayer.stop(0.35);
+      this.syncSourceGainsAndHarmony();
+      return;
+    }
+
+    void this.pressingsPlayer.play(track, 0.55).then((ok) => {
+      if (this.activePressingId !== id || !this.isPlaying) return;
+      this.pressingStreaming = ok;
+      this.syncSourceGainsAndHarmony();
+    });
+  }
+
+  private syncSourceGainsAndHarmony(): void {
+    const { music } = this.config;
+    const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
+    this.ambientSynth?.update(music.keyIndex, music.brightness, ambientGain);
+    this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain);
+    this.syncHarmonicLockAndNotify();
+  }
+
+  /**
+   * Plays an ultra-quiet (-26 dB to -22 dB) tactile pen-and-paper micro-foley cue.
+   * Safe no-op when AudioContext is not running (never wakes suspended contexts unexpectedly).
+   */
+  playUiFoley(kind: UiFoleyKind): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.chimeBus) return;
+    synthUiFoley(this.ctx, this.chimeBus, kind, this.config.masterVolume);
+  }
+
+  /**
+   * Silky `>>` skip crossfade: dips musicBusGain over 140 ms -> swaps variation -> blooms back
+   * over 260 ms while keeping Velvet Binaural Beats and Atmosphere 100% uninterrupted.
+   */
   nextVariation(): void {
+    this.clearSkipTimer();
+
+    if (this.ctx && this.isPlaying && this.musicBusGain) {
+      const now = this.ctx.currentTime;
+      const gainParam = this.musicBusGain.gain;
+      const targetMusicGain =
+        Math.pow(clamp(this.config.music.volume, 0, 1), 1.25) * 0.88;
+      const dipLevel = targetMusicGain * 0.06;
+
+      gainParam.cancelScheduledValues(now);
+      gainParam.setValueAtTime(gainParam.value, now);
+      gainParam.linearRampToValueAtTime(dipLevel, now + 0.14);
+
+      this.skipTimer = setTimeout(() => {
+        this.skipTimer = null;
+        this.ambientSynth?.nextVariation();
+        this.lofiSynth?.nextVariation();
+        if (this.ctx && this.isPlaying && this.musicBusGain) {
+          const swapNow = this.ctx.currentTime;
+          const bloomTarget =
+            Math.pow(clamp(this.config.music.volume, 0, 1), 1.25) * 0.88;
+          this.musicBusGain.gain.cancelScheduledValues(swapNow);
+          this.musicBusGain.gain.setValueAtTime(this.musicBusGain.gain.value, swapNow);
+          this.musicBusGain.gain.linearRampToValueAtTime(bloomTarget, swapNow + 0.26);
+        }
+        this.emitTelemetry();
+      }, 140);
+      return;
+    }
+
     this.ambientSynth?.nextVariation();
     this.lofiSynth?.nextVariation();
     this.emitTelemetry();
@@ -905,9 +1044,15 @@ export class OpenBrainAudioEngine {
     this.sessionArcDurationSec = 0;
     this.refreshSessionArc();
     this.clearSuspendTimer();
+    this.clearSkipTimer();
 
     this.clock?.dispose();
     this.clock = null;
+
+    this.pressingsPlayer?.dispose();
+    this.pressingsPlayer = null;
+    this.activePressingId = null;
+    this.pressingStreaming = false;
 
     this.sampleLoader?.dispose();
     this.sampleLoader = null;

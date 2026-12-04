@@ -668,6 +668,9 @@ export class LofiSynth {
     const keyDef = getKeyDefinition(this.keyIndex);
 
     const sixteenthSec = 60 / this.bpm / 4;
+    // Gentle 8-bar dynamic velocity breathing (+/- 9%) for human organic flow
+    const dynBreath =
+      1 + 0.09 * Math.sin(((this.totalBarsPlayed + stepInBar / 16) / 8) * Math.PI * 2);
 
     // 1. Varied Rhodes / Kalimba Chord Articulation Styles
     this.scheduleChordArticulation(
@@ -676,7 +679,8 @@ export class LofiSynth {
       barIndex,
       stepInBar,
       stepTime,
-      sixteenthSec
+      sixteenthSec,
+      dynBreath
     );
 
     // 2. Sparse, meditative Rhodes or Kalimba top-line call-and-response phrases
@@ -687,20 +691,26 @@ export class LofiSynth {
           const semitone = keyDef.pentatonic[note.degree % keyDef.pentatonic.length];
           const motifMidi = keyDef.rootMidi + 12 + semitone;
           const micro = (Math.random() - 0.5) * 0.011;
-          const pan = 0.24 + (Math.random() - 0.5) * 0.42;
+          const pan = 0.14 + (Math.random() - 0.5) * 0.22;
           const t = Math.max(this.ctx.currentTime, stepTime + micro);
 
           if (
             this.sampleLoader?.hasInstrument('shimmer') &&
             Math.random() < groove.kalimbaAccentProb
           ) {
-            this.triggerKalimbaSparkle(motifMidi, t, sixteenthSec * 6, note.vel * 0.72, pan);
+            this.triggerKalimbaSparkle(
+              motifMidi,
+              t,
+              sixteenthSec * 6,
+              note.vel * 0.72 * dynBreath,
+              pan
+            );
           } else {
             this.triggerRhodesNote(
               motifMidi,
               t,
               sixteenthSec * 5.8,
-              note.vel * (0.86 + Math.random() * 0.2),
+              note.vel * (0.86 + Math.random() * 0.2) * dynBreath,
               pan
             );
           }
@@ -712,22 +722,22 @@ export class LofiSynth {
     if (stepInBar === 0) {
       const bassDur =
         groove.id === 'beatless-drift' ? sixteenthSec * 14 : sixteenthSec * 10.5;
-      this.triggerBass(chord.bassMidi, stepTime, bassDur, 0.82);
+      this.triggerBass(chord.bassMidi, stepTime, bassDur, 0.82 * dynBreath);
     } else if (
       groove.id !== 'beatless-drift' &&
       ((groove.id === 'minimal-pulse' && stepInBar === 8) ||
         (groove.id !== 'minimal-pulse' && stepInBar === 10 && Math.random() < 0.55))
     ) {
-      this.triggerBass(chord.bassMidi, stepTime, sixteenthSec * 3.4, 0.52);
+      this.triggerBass(chord.bassMidi, stepTime, sixteenthSec * 3.4, 0.52 * dynBreath);
     } else if (stepInBar === 14 && (groove.id !== 'beatless-drift' || Math.random() < 0.45)) {
-      this.triggerBass(chord.pickupMidi, stepTime, sixteenthSec * 2.2, 0.48);
+      this.triggerBass(chord.pickupMidi, stepTime, sixteenthSec * 2.2, 0.48 * dynBreath);
     }
 
     // 4. Groove-Specific Dusty Acoustic Drums
     const kickVel = groove.kick[stepInBar];
     if (kickVel > 0) {
       const micro = (Math.random() - 0.5) * 0.006;
-      const vel = clamp(kickVel * (0.9 + Math.random() * 0.14), 0.1, 1);
+      const vel = clamp(kickVel * (0.9 + Math.random() * 0.14) * dynBreath, 0.1, 1);
       this.triggerKick(
         Math.max(this.ctx.currentTime, stepTime + micro),
         vel,
@@ -739,21 +749,21 @@ export class LofiSynth {
     if (snareVel > 0) {
       // J-Dilla lazy snare pocket: laid back +10 to +16 ms
       const lazyLag = snareVel > 0.5 ? 0.01 + Math.random() * 0.006 : 0.005;
-      const vel = clamp(snareVel * (0.88 + Math.random() * 0.16), 0.1, 1);
+      const vel = clamp(snareVel * (0.88 + Math.random() * 0.16) * dynBreath, 0.1, 1);
       this.triggerSnare(stepTime + lazyLag, vel);
     }
 
     const rimVel = groove.rim[stepInBar];
     if (rimVel > 0) {
       const lazyLag = 0.007 + Math.random() * 0.006;
-      const vel = clamp(rimVel * (0.88 + Math.random() * 0.18), 0.08, 1);
+      const vel = clamp(rimVel * (0.88 + Math.random() * 0.18) * dynBreath, 0.08, 1);
       this.triggerRim(stepTime + lazyLag, vel);
     }
 
     const hatVel = groove.hat[stepInBar];
     if (hatVel > 0) {
       const micro = (Math.random() - 0.35) * 0.008;
-      const vel = clamp(hatVel * (0.82 + Math.random() * 0.24), 0.06, 1);
+      const vel = clamp(hatVel * (0.82 + Math.random() * 0.24) * dynBreath, 0.06, 1);
       this.triggerClosedHat(Math.max(this.ctx.currentTime, stepTime + micro), vel);
     }
 
@@ -762,7 +772,7 @@ export class LofiSynth {
       const micro = (Math.random() - 0.35) * 0.008;
       this.triggerOpenHat(
         Math.max(this.ctx.currentTime, stepTime + micro),
-        openHatVel * (0.85 + Math.random() * 0.2)
+        clamp(openHatVel * (0.85 + Math.random() * 0.2) * dynBreath, 0.06, 1)
       );
     }
   }
@@ -773,7 +783,8 @@ export class LofiSynth {
     barIndex: number,
     stepInBar: number,
     stepTime: number,
-    sixteenthSec: number
+    sixteenthSec: number,
+    dynBreath: number
   ): void {
     switch (style) {
       case 'rolled-strum': {
@@ -784,14 +795,20 @@ export class LofiSynth {
             voicing,
             stepTime,
             sixteenthSec * 14.5,
-            0.72,
+            0.72 * dynBreath,
             0.032,
             reverse
           );
         } else if (stepInBar === 11 && Math.random() < 0.45) {
-          // Soft upper dyad echo
-          this.triggerRhodesNote(voicing[2], stepTime, sixteenthSec * 4.5, 0.34, 0.18);
-          this.triggerRhodesNote(voicing[3], stepTime + 0.024, sixteenthSec * 4.5, 0.3, 0.36);
+          // Soft upper dyad echo (right-hand natural stereo spread)
+          this.triggerRhodesNote(voicing[2], stepTime, sixteenthSec * 4.5, 0.34 * dynBreath, 0.09);
+          this.triggerRhodesNote(
+            voicing[3],
+            stepTime + 0.024,
+            sixteenthSec * 4.5,
+            0.3 * dynBreath,
+            0.18
+          );
         }
         break;
       }
@@ -799,11 +816,32 @@ export class LofiSynth {
       case 'syncopated-comp': {
         // Classic jazz comping: beat-1 chord + anticipated syncopated push on step 6 or step 10
         if (stepInBar === 0) {
-          this.triggerRhodesChord(voicing, stepTime, sixteenthSec * 6.5, 0.72, 0.014, false);
+          this.triggerRhodesChord(
+            voicing,
+            stepTime,
+            sixteenthSec * 6.5,
+            0.72 * dynBreath,
+            0.014,
+            false
+          );
         } else if (stepInBar === 6 && Math.random() < 0.62) {
-          this.triggerRhodesChord(voicing, stepTime, sixteenthSec * 4.2, 0.42, 0.012, false);
+          this.triggerRhodesChord(
+            voicing,
+            stepTime,
+            sixteenthSec * 4.2,
+            0.42 * dynBreath,
+            0.012,
+            false
+          );
         } else if (stepInBar === 10 && Math.random() < 0.72) {
-          this.triggerRhodesChord(voicing, stepTime, sixteenthSec * 5.8, 0.48, 0.016, false);
+          this.triggerRhodesChord(
+            voicing,
+            stepTime,
+            sixteenthSec * 5.8,
+            0.48 * dynBreath,
+            0.016,
+            false
+          );
         }
         break;
       }
@@ -813,15 +851,21 @@ export class LofiSynth {
         const arpSteps: readonly number[] = [0, 3, 6, 8, 11, 14];
         const idx = arpSteps.indexOf(stepInBar);
         if (idx >= 0) {
-          // Anchor warm lower dyad softly on beat 1 so harmony stays grounded
+          // Anchor warm lower dyad softly on beat 1 (left-hand spread -0.16 / -0.05)
           if (stepInBar === 0) {
-            this.triggerRhodesNote(voicing[0], stepTime, sixteenthSec * 11, 0.56, -0.3);
-            this.triggerRhodesNote(voicing[1], stepTime + 0.018, sixteenthSec * 10, 0.48, -0.1);
+            this.triggerRhodesNote(voicing[0], stepTime, sixteenthSec * 11, 0.56 * dynBreath, -0.16);
+            this.triggerRhodesNote(
+              voicing[1],
+              stepTime + 0.018,
+              sixteenthSec * 10,
+              0.48 * dynBreath,
+              -0.05
+            );
           } else {
             const voiceOrder = [0, 2, 1, 3, 2, 3];
             const midi = voicing[voiceOrder[idx]];
-            const pan = -0.32 + (idx / 5) * 0.64;
-            const vel = idx === 3 ? 0.52 : 0.38;
+            const pan = -0.16 + (idx / 5) * 0.34;
+            const vel = (idx === 3 ? 0.52 : 0.38) * dynBreath;
             const micro = (Math.random() - 0.5) * 0.008;
             const t = Math.max(this.ctx.currentTime, stepTime + micro);
 
@@ -842,7 +886,14 @@ export class LofiSynth {
       case 'sparse-sustain': {
         // Lush whole-bar warm sustained voicing, leaving spacious room for top-line phrases & bass
         if (stepInBar === 0) {
-          this.triggerRhodesChord(voicing, stepTime, sixteenthSec * 16.5, 0.66, 0.024, false);
+          this.triggerRhodesChord(
+            voicing,
+            stepTime,
+            sixteenthSec * 16.5,
+            0.66 * dynBreath,
+            0.024,
+            false
+          );
         }
         break;
       }
@@ -857,11 +908,12 @@ export class LofiSynth {
     rollStepSec: number,
     reverse: boolean
   ): void {
-    const pans = [-0.36, -0.12, 0.14, 0.38];
+    // Natural acoustic keyboard hand-spread: lower left-hand tones -0.16, upper extensions +0.18
+    const pans = [-0.16, -0.05, 0.07, 0.18];
     for (let i = 0; i < voicing.length; i++) {
       const idx = reverse ? voicing.length - 1 - i : i;
       const rollOffset = i * (rollStepSec + Math.random() * 0.009);
-      const vel = baseVelocity * (0.86 + Math.random() * 0.18);
+      const vel = clamp(baseVelocity * (0.86 + Math.random() * 0.18), 0.08, 1);
       this.triggerRhodesNote(
         voicing[idx],
         startTime + rollOffset,

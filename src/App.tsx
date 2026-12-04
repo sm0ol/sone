@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { audioEngine } from './audio/engine';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
 import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
@@ -30,10 +31,13 @@ import {
   MODE_PRESETS,
   type AudioMixConfig,
   type BinauralConfig,
+  type MentalMode,
   type MusicConfig,
   type NeuralDspConfig,
   type NoiseMixerConfig,
   type SoundSourceMode,
+  type TimerMode,
+  type UiFoleyKind,
 } from './types/audio';
 import {
   generateMediaArtworkDataUrl,
@@ -101,6 +105,7 @@ export function App() {
 
   // Refs for timer callbacks so they always read fresh config & handlers
   const configRef = useRef<AudioMixConfig>(audio.config);
+  const isPlayingRef = useRef<boolean>(audio.isPlaying);
   const autoRelaxRef = useRef<boolean>(autoRelaxOnBreak);
   const savedWorkMixRef = useRef<AudioMixConfig | null>(null);
   const triggerChimeRef = useRef(audio.triggerChime);
@@ -108,10 +113,16 @@ export function App() {
   const logSessionRef = useRef(persistence.logSession);
 
   configRef.current = audio.config;
+  isPlayingRef.current = audio.isPlaying;
   autoRelaxRef.current = autoRelaxOnBreak;
   triggerChimeRef.current = audio.triggerChime;
   setConfigRef.current = audio.setConfig;
   logSessionRef.current = persistence.logSession;
+
+  const triggerUiFoley = useCallback((kind: UiFoleyKind) => {
+    if (!isPlayingRef.current) return;
+    audioEngine.playUiFoley(kind);
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -147,6 +158,7 @@ export function App() {
         const mins = Math.max(1, Math.round(info.durationSec / 60));
 
         setFreshStampKey(now);
+        triggerUiFoley('stamp');
         showToast(`Session stamped  ${mins}m ${MODE_META[cfg.mode].name}`);
 
         void logSessionRef.current({
@@ -162,7 +174,7 @@ export function App() {
         });
       }
     },
-    [showToast],
+    [showToast, triggerUiFoley],
   );
 
   const handlePomodoroPhaseChange = useCallback((nextPhase: TimerPhase) => {
@@ -340,12 +352,51 @@ export function App() {
 
   const handleNoiseChange = useCallback(
     (patch: Partial<NoiseMixerConfig>) => {
+      const prevNoise = configRef.current.noise;
+      let toggledLayer = false;
+      for (const key of ['brown', 'pink', 'rain', 'vinyl'] as const) {
+        const nextVal = patch[key];
+        if (typeof nextVal === 'number') {
+          const wasOn = prevNoise[key] > 0.005;
+          const nowOn = nextVal > 0.005;
+          if (wasOn !== nowOn) {
+            toggledLayer = true;
+            break;
+          }
+        }
+      }
+      if (toggledLayer) {
+        triggerUiFoley('toggle');
+      }
       audio.setConfig((prev) => ({
         ...prev,
         noise: { ...prev.noise, ...patch },
       }));
     },
-    [audio.setConfig],
+    [audio.setConfig, triggerUiFoley],
+  );
+
+  const handleSelectMode = useCallback(
+    (mode: MentalMode) => {
+      if (mode !== configRef.current.mode) {
+        triggerUiFoley('mode');
+      }
+      audio.applyMode(mode);
+    },
+    [audio.applyMode, triggerUiFoley],
+  );
+
+  const handleNextVariation = useCallback(() => {
+    triggerUiFoley('skip');
+    audio.nextVariation();
+  }, [audio.nextVariation, triggerUiFoley]);
+
+  const handleTimerModeChange = useCallback(
+    (mode: TimerMode) => {
+      triggerUiFoley('toggle');
+      timer.setTimerMode(mode);
+    },
+    [timer.setTimerMode, triggerUiFoley],
   );
 
   const handleMasterVolumeChange = useCallback(
@@ -437,14 +488,14 @@ export function App() {
           onTogglePlay={() => {
             void audio.togglePlay();
           }}
-          onSelectMode={audio.applyMode}
-          onNextVariation={audio.nextVariation}
+          onSelectMode={handleSelectMode}
+          onNextVariation={handleNextVariation}
           onSoundSourceChange={handleSoundSourceChange}
           onIntensityChange={handleIntensityChange}
           onNoiseChange={handleNoiseChange}
           onMasterVolumeChange={handleMasterVolumeChange}
           timerState={timer.state}
-          onTimerModeChange={timer.setTimerMode}
+          onTimerModeChange={handleTimerModeChange}
           onDurationChange={timer.setDurationMinutes}
           onTimerToggle={timer.toggle}
           onTimerReset={timer.reset}
@@ -467,7 +518,7 @@ export function App() {
             masterVolume={audio.config.masterVolume}
             onMasterVolumeChange={handleMasterVolumeChange}
             timerState={timer.state}
-            onTimerModeChange={timer.setTimerMode}
+            onTimerModeChange={handleTimerModeChange}
             onDurationChange={timer.setDurationMinutes}
             onTimerToggle={timer.toggle}
             onTimerReset={timer.reset}
@@ -500,11 +551,11 @@ export function App() {
                   config={audio.config}
                   neuralBypass={audio.neuralBypass}
                   onNeuralBypassChange={audio.setNeuralBypass}
-                  onSelectMode={audio.applyMode}
+                  onSelectMode={handleSelectMode}
                   onMusicChange={handleMusicChange}
                   onNeuralChange={handleNeuralChange}
                   onNoiseChange={handleNoiseChange}
-                  onNextVariation={audio.nextVariation}
+                  onNextVariation={handleNextVariation}
                 />
               </div>
             </div>
@@ -559,7 +610,7 @@ export function App() {
               onTogglePlay={() => {
                 void audio.togglePlay();
               }}
-              onNextVariation={audio.nextVariation}
+              onNextVariation={handleNextVariation}
               timerState={timer.state}
               onTimerToggle={timer.toggle}
             />,

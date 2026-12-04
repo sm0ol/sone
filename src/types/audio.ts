@@ -8,6 +8,21 @@ export type BinauralBand = 'delta' | 'theta' | 'alpha' | 'beta' | 'gamma';
 
 export type BinauralToneStyle = 'pure' | 'velvet';
 
+export type UiFoleyKind = 'mode' | 'toggle' | 'skip' | 'stamp';
+
+export interface PressingTrack {
+  id: string;
+  title: string;
+  edition?: string;
+  mode: MentalMode;
+  genre: 'ambient' | 'lofi';
+  url: string;
+  rootHz?: number;
+  bpm?: number;
+  license: string;
+  attribution?: string;
+}
+
 export type SessionArcPhase = 'idle' | 'entry' | 'sustain' | 'landing';
 
 export interface SessionArcState {

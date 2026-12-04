@@ -100,3 +100,45 @@ To break Sone out of "forgotten browser tab #37" without shipping Electron:
 - **Dynamic Live Favicon:** Live `64×64` canvas favicon reflecting the current sunlit/golden/moonlit cotton sheet + crisp forest damped-sine mark when playing (softened when paused).
 
 *Verification:* `npm run build` clean (0 errors, 40 PWA precache entries), seeded 3 IndexedDB sessions in headless Chrome verifying 3 unique stamp geometries, flat paper-sheet Ledger modal, PiP header button detection, and live PNG data-URL favicon.
+
+
+---
+
+## Chapter 5 — Pressings Architecture, Pen/Paper Micro-Foley, Smooth Skip & Mobile Polish
+
+### Sone Pressings Engine (`src/audio/pressingsPlayer.ts`, `public/pressings/`)
+To fulfill Milestone 4 without spending a cent on streaming servers or locking us into one audio format:
+- Created a clean zero-backend `PressingsPlayer` that reads `public/pressings/manifest.json` (`import.meta.env.BASE_URL` aware so `/sone/` on GitHub Pages works cleanly).
+- Routes curated CC0 or offline ACE-Step tracks (`<audio crossOrigin="anonymous">` → `MediaElementAudioSourceNode`) directly into `musicSumGain` — meaning **any curated track automatically inherits Sone's Velvet Binaural Beats (with Harmonic Carrier Lock via `track.rootHz`), Neural AM shimmer, and Atmosphere sliders**.
+- Gracefully falls back to our built-in generative engine whenever `activePressingId === null` or offline.
+- Documented the exact manifest schema & free Cloudflare R2 / GitHub hosting recipe in `public/pressings/README.md` so dropping in real CC0/ACE-Step pressings tomorrow requires zero code changes.
+
+### Tactile Pen & Paper Micro-Foley (`src/audio/uiFoley.ts`)
+One subtle detail that makes physical instruments feel unmistakably premium is *micro-acoustics* — quiet enough that you barely consciously register them, tactile enough that clicking feels physical:
+- 0 KB synthesized acoustics (`-26 dB` to `-22 dB`, strictly gated on active running AudioContext and `masterVolume >= 0.02`, never waking a suspended context):
+  - Mode switch (`Steady / Pulse / Lucid / Drift`) → 30ms warm cotton-paper brush whisper
+  - Atmosphere & timer toggles → 11ms dry fountain-pen detent click (strictly on off/on toggle, never during slider drag!)
+  - `>>` Next variation → 24ms parchment turn whisper
+  - Session stamp completion → 65ms muted wooden hanko-block *thump* right alongside the singing-bowl chime
+
+### Silky `>>` Skip Crossfades & Lo-Fi Stereo Soul (`engine.ts`, `lofiSynth.ts`)
+- `nextVariation()` now dips `musicBusGain` smoothly over 140ms → swaps progression/groove/chapter → blooms back over 260ms, while **Velvet Binaural Beats and Atmosphere continue uninterrupted with zero gap**.
+- Added subtle Rhodes voicing hand-spread (`-0.16` low voicings → `+0.18` upper extensions) and gentle 8-bar dynamic velocity breathing (`±9%`) in `lofiSynth.ts`.
+- Left `binaural.ts` and `neuralDsp.ts` 100% untouched since you already loved how Velvet Binaural and subliminal NEL sounded.
+
+### Mobile (`390×844`) Dark-Mode & Spacing Audit
+Verified in headless Chrome at `390×844` with `prefers-color-scheme: dark` emulated:
+- Tightened `< 430px` spacing so `Steady  Pulse  Lucid  Drift` sits cleanly on a single line, Atmosphere sliders get wider touch travel (`10px` mobile smudge dividers), and the Colophon Stamp Margin wraps cleanly (`scrollWidth: 390 === innerWidth: 390`, zero overflow).
+- Confirmed both `npm run build` and `GITHUB_PAGES=true npm run build` pass with 0 errors and **41 PWA precache entries (~1.29 MB)**.
+
+---
+
+## Morning Notes & Open Decisions for Sam
+
+Good morning! Everything is built, visually verified across Desktop (`1440×1040` Golden Hour & Moonlit) and Mobile (`390×844` Dark Mode), and committed cleanly in **3 checkpoint commits** locally on `main` (nothing pushed yet so you can review first — run `git push origin main` whenever you're ready to deploy to https://sm0ol.github.io/sone/!).
+
+### Things I'd Love Your Gut Check On Over Coffee
+1. **Mode Names (`Steady · Pulse · Lucid · Drift`):** Do these four feel right on the tongue, or do you want to swap any word? (Super easy 1-object edit in `MODE_META` inside `src/types/audio.ts`.)
+2. **Hanko Stamp Visibility Before First Completion:** Right now the Colophon Stamp Margin stays 100% invisible until you finish your first timed session (maximum Sanctuary minimalism). Want to keep it pure like that, or add a tiny quiet `Ledger` text link in the footer once you want easy access to stats/backups?
+3. **Micro-Foley Volume / Toggle:** Give the mode switches and atmosphere toggles a click while playing on headphones — if the whisper-quiet pen/paper cues feel awesome, we're golden; if you want them softer or behind a setting, 1-line tweak in `src/audio/uiFoley.ts`.
+4. **First Real CC0 / ACE-Step Pressings:** Whenever you're ready to test `PressingsPlayer` with real tracks, we can either pull 3–5 curated CC0 ambient/lo-fi tracks (e.g., from `btahir/open-lofi`) or spin up an offline ACE-Step batch run and add a subtle `Pressings` selector!

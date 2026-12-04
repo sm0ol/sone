@@ -219,12 +219,12 @@ export function SanctuaryView({
       return <div className="min-h-[3rem]" aria-hidden="true" />;
     }
     return (
-      <div className="min-h-[3rem] flex flex-col justify-center gap-1 px-1.5">
-        <div className="flex items-center justify-between">
-          <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.08em] text-[var(--ink-faint)]">
+      <div className="min-h-[3rem] flex flex-col justify-center gap-1 px-1 sm:px-1.5 min-w-0">
+        <div className="flex items-center justify-between gap-1">
+          <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.08em] text-[var(--ink-faint)] truncate">
             {label}
           </span>
-          <span className="font-mono-tech text-[0.6875rem] text-[var(--ink)]">
+          <span className="font-mono-tech text-[0.6875rem] text-[var(--ink)] shrink-0">
             {Math.round(level * 100)}%
           </span>
         </div>
@@ -251,14 +251,14 @@ export function SanctuaryView({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[820px] flex-1 px-5 sm:px-8 pt-9 pb-8 flex flex-col justify-between gap-8">
+    <main className="mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 pb-6 sm:pb-8 flex flex-col justify-between gap-6 sm:gap-8">
       {/* Top Focus Block */}
-      <div className="flex flex-col gap-7">
+      <div className="flex flex-col gap-5 sm:gap-7">
         {/* 1. Organic Mode Selector (Steady / Pulse / Lucid / Drift) + Capillary Ink Underline + Whisper Cue */}
         <div className="flex flex-col items-center gap-2">
           <nav
             aria-label="Mental Mode"
-            className="flex flex-wrap items-center justify-center gap-7 sm:gap-12"
+            className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 sm:gap-x-12"
           >
             {HERO_MODES.map((modeId) => {
               const active = config.mode === modeId;
@@ -269,7 +269,7 @@ export function SanctuaryView({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onSelectMode(modeId)}
-                  className={`appearance-none relative ink-multiply font-display text-[26px] leading-tight pb-2 cursor-pointer bg-transparent border-0 transition-colors ${
+                  className={`appearance-none relative ink-multiply font-display text-[23px] sm:text-[26px] leading-tight pb-2 cursor-pointer bg-transparent border-0 transition-colors ${
                     active
                       ? 'text-[var(--accent)] font-medium'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -395,7 +395,7 @@ export function SanctuaryView({
           </div>
 
           {/* Symmetrical Editorial Timer Bar directly below */}
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2.5 pt-1 max-w-full">
             <div className="flex items-center gap-2.5">
               {isPomodoro ? (
                 <span
@@ -614,7 +614,7 @@ export function SanctuaryView({
               {/* Per-Atmosphere Sliders Row (reserved height when any layer is active) */}
               {anyAtmoOn ? (
                 <div
-                  className="grid grid-cols-[1fr_14px_1fr_14px_1fr] items-center pt-0.5"
+                  className="grid grid-cols-[1fr_10px_1fr_10px_1fr] sm:grid-cols-[1fr_14px_1fr_14px_1fr] items-center pt-0.5"
                   aria-label="Atmosphere Layer Levels"
                 >
                   {renderAtmoSliderCell('brown', 'Brown', brownOn)}
@@ -681,9 +681,9 @@ export function SanctuaryView({
               type="button"
               onClick={onOpenLedger}
               aria-label="Open Session Ledger and Collected Acoustic Seals"
-              className="appearance-none group inline-flex flex-wrap items-center justify-center gap-3.5 px-3 py-1.5 bg-transparent border-0 cursor-pointer rounded-[2px] transition-colors"
+              className="appearance-none group max-w-full inline-flex flex-wrap items-center justify-center gap-x-3.5 gap-y-2 px-2 sm:px-3 py-1.5 bg-transparent border-0 cursor-pointer rounded-[2px] transition-colors"
             >
-              <span className="inline-flex items-center gap-2">
+              <span className="inline-flex flex-wrap items-center justify-center gap-2">
                 {completedSessions
                   .slice(0, 7)
                   .reverse()
@@ -735,7 +735,7 @@ export function SanctuaryView({
 
         <TaperedRule />
         <div
-          className={`flex flex-wrap items-center gap-3 font-mono-tech text-xs ${
+          className={`flex flex-wrap items-center gap-3 font-mono-tech text-xs text-center leading-relaxed ${
             showLabLink ? 'justify-between' : 'justify-center'
           }`}
         >
