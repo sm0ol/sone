@@ -1,0 +1,587 @@
+import { useRef } from 'react';
+import { Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
+import { Button } from '@ui-sdk/react/button';
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from '@ui-sdk/react/segmented-control';
+import {
+  Slider,
+  SliderControl,
+  SliderIndicator,
+  SliderThumb,
+  SliderTrack,
+} from '@ui-sdk/react/slider';
+import type { TimerState } from '../hooks/useTimer';
+import type {
+  AudioMixConfig,
+  AudioTelemetry,
+  MentalMode,
+  NoiseMixerConfig,
+  SoundSourceMode,
+  TimerMode,
+} from '../types/audio';
+import { BinauralVisualizer } from './BinauralVisualizer';
+import { TaperedRule, VerticalInkSmudgeDivider } from './CottonPaperCanvas';
+
+interface SanctuaryViewProps {
+  config: AudioMixConfig;
+  telemetry: AudioTelemetry;
+  isPlaying: boolean;
+  onTogglePlay: () => void;
+  onSelectMode: (mode: MentalMode) => void;
+  onNextVariation: () => void;
+  onSoundSourceChange: (source: SoundSourceMode) => void;
+  onIntensityChange: (level: IntensityLevel) => void;
+  onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
+  onMasterVolumeChange: (volume: number) => void;
+  timerState: TimerState;
+  onTimerModeChange: (mode: TimerMode) => void;
+  onDurationChange: (minutes: number) => void;
+  onTimerToggle: () => void;
+  onTimerReset: () => void;
+  onSkipPhase: () => void;
+  onOpenLab: () => void;
+  showLabLink?: boolean;
+}
+
+export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
+
+const HERO_MODES: { id: MentalMode; label: string }[] = [
+  { id: 'focus', label: 'Focus' },
+  { id: 'adhd-beta', label: 'ADHD' },
+  { id: 'adhd-gamma', label: 'Gamma' },
+  { id: 'relax', label: 'Relax' },
+];
+
+type TimerChipId = '25' | '50' | '90' | 'infinite';
+
+type AtmosphereKey = 'brown' | 'rain' | 'vinyl';
+
+const ATMOSPHERE_ITEMS: {
+  key: AtmosphereKey;
+  label: string;
+  defaultLevel: number;
+}[] = [
+  { key: 'brown', label: 'Brown', defaultLevel: 0.24 },
+  { key: 'rain', label: 'Rain', defaultLevel: 0.22 },
+  { key: 'vinyl', label: 'Vinyl', defaultLevel: 0.2 },
+];
+
+function getIntensityLevel(config: AudioMixConfig): IntensityLevel {
+  const combined =
+    (config.binaural.enabled ? config.binaural.volume : 0) * 0.45 +
+    (config.neural.enabled ? config.neural.depth : 0) * 0.55;
+  if (combined < 0.34) return 'subtle';
+  if (combined < 0.56) return 'balanced';
+  return 'strong';
+}
+
+function getTimerChipValue(state: TimerState): TimerChipId | null {
+  if (state.mode === 'infinite') return 'infinite';
+  if (state.durationMinutes === 25) return '25';
+  if (state.durationMinutes === 50) return '50';
+  if (state.durationMinutes === 90) return '90';
+  return null;
+}
+
+export function SanctuaryView({
+  config,
+  telemetry,
+  isPlaying,
+  onTogglePlay,
+  onSelectMode,
+  onNextVariation,
+  onSoundSourceChange,
+  onIntensityChange,
+  onNoiseChange,
+  onMasterVolumeChange,
+  timerState,
+  onTimerModeChange,
+  onDurationChange,
+  onTimerToggle,
+  onTimerReset,
+  onSkipPhase,
+  onOpenLab,
+  showLabLink = true,
+}: SanctuaryViewProps) {
+  const intensity = getIntensityLevel(config);
+  const timerChip = getTimerChipValue(timerState);
+  const isPomodoro = timerState.mode === 'pomodoro';
+
+  // Remember each atmosphere layer's last non-zero level across off/on toggles
+  const lastAtmoLevelsRef = useRef<Record<AtmosphereKey, number>>({
+    brown: config.noise.brown > 0.005 ? config.noise.brown : 0.24,
+    rain: config.noise.rain > 0.005 ? config.noise.rain : 0.22,
+    vinyl: config.noise.vinyl > 0.005 ? config.noise.vinyl : 0.2,
+  });
+
+  for (const item of ATMOSPHERE_ITEMS) {
+    const level = config.noise[item.key];
+    if (level > 0.005) {
+      lastAtmoLevelsRef.current[item.key] = level;
+    }
+  }
+
+  const brownOn = config.noise.brown > 0.005;
+  const rainOn = config.noise.rain > 0.005;
+  const vinylOn = config.noise.vinyl > 0.005;
+  const anyAtmoOn = brownOn || rainOn || vinylOn;
+
+  // Exact Adjacency Rule: Divider A only if Brown && Rain; Divider B only if Rain && Vinyl
+  const showDividerBrownRain = brownOn && rainOn;
+  const showDividerRainVinyl = rainOn && vinylOn;
+
+  const handleTimerChip = (val: string | null) => {
+    if (!val) return;
+    if (val === 'infinite') {
+      onTimerModeChange('infinite');
+      return;
+    }
+    const mins = Number(val);
+    if (!Number.isFinite(mins)) return;
+    if (timerState.mode === 'infinite') {
+      onTimerModeChange('countdown');
+    }
+    onDurationChange(mins);
+  };
+
+  const toggleAtmosphere = (key: AtmosphereKey, fallbackLevel: number) => {
+    const current = config.noise[key];
+    if (current > 0.005) {
+      lastAtmoLevelsRef.current[key] = current;
+      onNoiseChange({ [key]: 0 });
+    } else {
+      const restore = Math.max(
+        0.02,
+        lastAtmoLevelsRef.current[key] || fallbackLevel,
+      );
+      onNoiseChange({ [key]: restore });
+    }
+  };
+
+  const handleAtmosphereLevel = (key: AtmosphereKey, nextLevel: number) => {
+    const clamped = Math.max(0.02, Math.min(1, nextLevel));
+    lastAtmoLevelsRef.current[key] = clamped;
+    onNoiseChange({ [key]: clamped });
+  };
+
+  const renderAtmoSliderCell = (key: AtmosphereKey, label: string, on: boolean) => {
+    const level = config.noise[key];
+    if (!on) {
+      return <div className="min-h-[3rem]" aria-hidden="true" />;
+    }
+    return (
+      <div className="min-h-[3rem] flex flex-col justify-center gap-1 px-1.5">
+        <div className="flex items-center justify-between">
+          <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.08em] text-[var(--ink-faint)]">
+            {label}
+          </span>
+          <span className="font-mono-tech text-[0.6875rem] text-[var(--ink)]">
+            {Math.round(level * 100)}%
+          </span>
+        </div>
+        <Slider
+          value={Math.max(0.02, level)}
+          min={0.02}
+          max={1}
+          step={0.01}
+          onValueChange={(val) => {
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              handleAtmosphereLevel(key, val);
+            }
+          }}
+        >
+          <SliderControl>
+            <SliderTrack>
+              <SliderIndicator />
+              <SliderThumb aria-label={`${label} Atmosphere Level`} />
+            </SliderTrack>
+          </SliderControl>
+        </Slider>
+      </div>
+    );
+  };
+
+  return (
+    <main className="mx-auto w-full max-w-[820px] flex-1 px-5 sm:px-8 pt-9 pb-8 flex flex-col justify-between gap-8">
+      {/* Top Focus Block */}
+      <div className="flex flex-col gap-7">
+        {/* 1. Hero Mode Selector — EB Garamond 26px, 1px forest underline on active */}
+        <nav
+          aria-label="Mental Mode"
+          className="flex flex-wrap items-center justify-center gap-7 sm:gap-12"
+        >
+          {HERO_MODES.map((item) => {
+            const active = config.mode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelectMode(item.id)}
+                className={`ink-multiply font-display text-[26px] leading-tight pb-1.5 cursor-pointer bg-transparent border-0 border-b transition-colors ${
+                  active
+                    ? 'text-[var(--accent)] border-[var(--accent)] font-medium'
+                    : 'text-[var(--ink-muted)] border-transparent hover:text-[var(--ink)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* 2. Organic Spilled Ink <-> Coalescing 1px Forest Sine Wave (Floating freely on cotton paper) */}
+        <BinauralVisualizer
+          config={config}
+          telemetry={telemetry}
+          isPlaying={isPlaying}
+          variant="sanctuary"
+          onTogglePlay={onTogglePlay}
+        />
+
+        {/* 3. Centered Hero Play CTA + Symmetrical Editorial Session Timer */}
+        <section
+          aria-label="Playback and Session Timer"
+          className="flex flex-col items-center gap-5"
+        >
+          {/* Symmetrical 3-Column Transport Row: Play button locked dead-center with 0.00px horizontal shift */}
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center w-full">
+            <div aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={onTogglePlay}
+              data-playing={isPlaying ? 'true' : 'false'}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              title="Play / Pause (Space)"
+              className="btn-hero-play"
+            >
+              {isPlaying ? (
+                <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+              ) : (
+                <Play
+                  className="h-5 w-5 fill-current translate-x-[1.5px]"
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+
+            <div className="justify-self-start pl-5">
+              <button
+                type="button"
+                onClick={onNextVariation}
+                disabled={!isPlaying}
+                tabIndex={isPlaying ? 0 : -1}
+                aria-label="Next variation"
+                title="Next variation"
+                aria-hidden={!isPlaying}
+                className={`btn-ink-skip ${
+                  isPlaying
+                    ? 'opacity-100'
+                    : 'opacity-0 pointer-events-none'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 28 24"
+                  className="h-5 w-6 overflow-visible"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <g filter="url(#ink-bleed)">
+                    {/* Soft capillary outer ink halo */}
+                    <path
+                      d="M 4.2 5.4 C 6.8 7.5 10.6 9.8 13.6 11.9 C 10.7 14.3 7.1 16.7 4.4 18.8 C 4.9 14.6 4.8 9.6 4.2 5.4 Z"
+                      opacity="0.22"
+                    />
+                    <path
+                      d="M 13.8 5.2 C 16.6 7.4 20.5 9.9 23.8 12.1 C 20.4 14.4 16.8 16.8 14.0 18.9 C 14.5 14.7 14.4 9.4 13.8 5.2 Z"
+                      opacity="0.22"
+                    />
+                    {/* Hand-inked slightly irregular double chevrons */}
+                    <path
+                      d="M 5.0 6.3 C 7.5 8.1 10.3 10.1 12.8 12.0 C 10.2 13.9 7.6 15.9 5.2 17.8 C 5.5 14.2 5.4 9.8 5.0 6.3 Z"
+                      opacity="0.88"
+                    />
+                    <path
+                      d="M 14.6 6.1 C 17.2 8.0 20.1 10.1 22.8 12.0 C 20.0 14.0 17.3 16.0 14.8 17.9 C 15.1 14.3 15.0 9.6 14.6 6.1 Z"
+                      opacity="0.88"
+                    />
+                  </g>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {/* Symmetrical Editorial Timer Bar directly below */}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <div className="flex items-center gap-2.5">
+              {isPomodoro ? (
+                <span
+                  className={`font-mono-tech text-[0.6875rem] uppercase tracking-[0.1em] px-1.5 py-0.5 border rounded-[2px] ${
+                    timerState.phase === 'work'
+                      ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-wash)]'
+                      : 'border-[var(--ink-muted)] text-[var(--ink-muted)]'
+                  }`}
+                >
+                  {timerState.phase === 'work' ? 'Work' : 'Break'}
+                </span>
+              ) : null}
+
+              <span
+                className="ink-multiply font-mono-tech text-xl tracking-tight text-[var(--ink)] min-w-[4.5rem] text-center"
+                aria-live="off"
+              >
+                {timerState.formattedTime}
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                <Button
+                  onClick={onTimerToggle}
+                  aria-label={
+                    timerState.isRunning ? 'Pause timer' : 'Start timer'
+                  }
+                  className={`h-7 px-2.5 text-xs ${
+                    timerState.isRunning
+                      ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-wash)]'
+                      : ''
+                  }`}
+                >
+                  {timerState.isRunning ? 'Pause' : 'Start'}
+                </Button>
+                <Button
+                  onClick={onTimerReset}
+                  aria-label="Reset timer"
+                  className="h-7 w-7 px-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </Button>
+                {isPomodoro ? (
+                  <Button
+                    onClick={onSkipPhase}
+                    aria-label="Skip Pomodoro phase"
+                    title="Skip to next phase"
+                    className="h-7 w-7 px-0"
+                  >
+                    <SkipForward className="h-3.5 w-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <SegmentedControl
+                value={timerChip}
+                onValueChange={handleTimerChip}
+                aria-label="Session Duration"
+              >
+                <SegmentedControlIndicator />
+                <SegmentedControlItem value="25" className="h-7 px-2 text-xs">
+                  25m
+                </SegmentedControlItem>
+                <SegmentedControlItem value="50" className="h-7 px-2 text-xs">
+                  50m
+                </SegmentedControlItem>
+                <SegmentedControlItem value="90" className="h-7 px-2 text-xs">
+                  90m
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  value="infinite"
+                  className="h-7 px-2 text-xs"
+                >
+                  ∞
+                </SegmentedControlItem>
+              </SegmentedControl>
+
+              <button
+                type="button"
+                aria-pressed={isPomodoro}
+                onClick={() =>
+                  onTimerModeChange(isPomodoro ? 'countdown' : 'pomodoro')
+                }
+                className={`h-7 px-2 font-mono-tech text-[0.7rem] border rounded-[2px] cursor-pointer transition-colors ${
+                  isPomodoro
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)]'
+                    : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--ink)]'
+                }`}
+              >
+                Pomodoro
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <TaperedRule />
+
+        {/* 4. Quiet Controls Strip — Soundscape, Intensity, Atmosphere (with per-item sliders + smudge dividers), Volume */}
+        <section
+          aria-label="Soundscape Controls"
+          className="flex flex-col gap-6"
+        >
+          {/* Row 1: Soundscape & Intensity */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-5">
+            <div className="flex flex-col gap-2">
+              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
+                Soundscape
+              </span>
+              <SegmentedControl<SoundSourceMode>
+                value={config.music.source}
+                onValueChange={(next) => {
+                  if (next) onSoundSourceChange(next);
+                }}
+                aria-label="Soundscape"
+                className="w-full grid grid-cols-3"
+              >
+                <SegmentedControlIndicator />
+                <SegmentedControlItem value="ambient">
+                  Ambient
+                </SegmentedControlItem>
+                <SegmentedControlItem value="hybrid">Hybrid</SegmentedControlItem>
+                <SegmentedControlItem value="lofi">Lo-Fi</SegmentedControlItem>
+              </SegmentedControl>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
+                Intensity
+              </span>
+              <SegmentedControl<IntensityLevel>
+                value={intensity}
+                onValueChange={(next) => {
+                  if (next) onIntensityChange(next);
+                }}
+                aria-label="Focus Intensity"
+                className="w-full grid grid-cols-3"
+              >
+                <SegmentedControlIndicator />
+                <SegmentedControlItem value="subtle">Subtle</SegmentedControlItem>
+                <SegmentedControlItem value="balanced">
+                  Balanced
+                </SegmentedControlItem>
+                <SegmentedControlItem value="strong">Strong</SegmentedControlItem>
+              </SegmentedControl>
+            </div>
+          </div>
+
+          {/* Row 2: Atmosphere (8 cols) + Volume (4 cols) */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-x-8 gap-y-5 items-start">
+            {/* Atmosphere 3-column toggles + per-column sliders + conditional ink smudge dividers */}
+            <div className="sm:col-span-8 flex flex-col gap-2.5">
+              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
+                Atmosphere
+              </span>
+
+              <div className="grid grid-cols-3 border border-[var(--rule)] rounded-[2px] overflow-hidden">
+                {ATMOSPHERE_ITEMS.map((item, idx) => {
+                  const active = config.noise[item.key] > 0.005;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        toggleAtmosphere(item.key, item.defaultLevel)
+                      }
+                      className={`h-[1.875rem] font-mono-tech text-xs cursor-pointer transition-colors border-0 ${
+                        idx > 0 ? 'border-l border-[var(--rule)]' : ''
+                      } ${
+                        active
+                          ? 'bg-[var(--accent)] text-[var(--paper)]'
+                          : 'bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-[var(--paper-deep)]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Per-Atmosphere Sliders Row (reserved height when any layer is active) */}
+              {anyAtmoOn ? (
+                <div
+                  className="grid grid-cols-[1fr_14px_1fr_14px_1fr] items-center pt-0.5"
+                  aria-label="Atmosphere Layer Levels"
+                >
+                  {renderAtmoSliderCell('brown', 'Brown', brownOn)}
+
+                  {showDividerBrownRain ? (
+                    <VerticalInkSmudgeDivider seedVariant={0} />
+                  ) : (
+                    <div aria-hidden="true" />
+                  )}
+
+                  {renderAtmoSliderCell('rain', 'Rain', rainOn)}
+
+                  {showDividerRainVinyl ? (
+                    <VerticalInkSmudgeDivider seedVariant={1} />
+                  ) : (
+                    <div aria-hidden="true" />
+                  )}
+
+                  {renderAtmoSliderCell('vinyl', 'Vinyl', vinylOn)}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Master Volume */}
+            <div className="sm:col-span-4 flex flex-col gap-2">
+              <div className="flex items-baseline justify-between">
+                <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
+                  Volume
+                </span>
+                <span className="font-mono-tech text-xs text-[var(--ink)]">
+                  {Math.round(config.masterVolume * 100)}%
+                </span>
+              </div>
+              <div className="pt-0.5">
+                <Slider
+                  value={config.masterVolume}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  onValueChange={(val) => {
+                    if (typeof val === 'number' && Number.isFinite(val)) {
+                      onMasterVolumeChange(val);
+                    }
+                  }}
+                >
+                  <SliderControl>
+                    <SliderTrack>
+                      <SliderIndicator />
+                      <SliderThumb aria-label="Master Volume" />
+                    </SliderTrack>
+                  </SliderControl>
+                </Slider>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* 5. Subtle Editorial Footer */}
+      <footer className="flex flex-col gap-4 pt-2">
+        <TaperedRule />
+        <div
+          className={`flex flex-wrap items-center gap-3 font-mono-tech text-xs ${
+            showLabLink ? 'justify-between' : 'justify-center'
+          }`}
+        >
+          <span className="text-[var(--ink-faint)]">
+            Headphones recommended for binaural audio
+          </span>
+          {showLabLink ? (
+            <button
+              type="button"
+              onClick={onOpenLab}
+              className="text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border-0 p-0 cursor-pointer underline-offset-4 hover:underline"
+            >
+              Open Audio Lab [L]
+            </button>
+          ) : null}
+        </div>
+      </footer>
+    </main>
+  );
+}

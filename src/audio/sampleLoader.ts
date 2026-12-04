@@ -1,0 +1,316 @@
+export type SampleInstrument = 'rhodes' | 'bass' | 'shimmer';
+export type SampleDrum = 'kick' | 'snare' | 'rim' | 'hatClosed' | 'hatOpen';
+
+interface ManifestInstrumentEntry {
+  midi: number;
+  note: string;
+  url: string;
+}
+
+interface SampleManifest {
+  version: number;
+  instruments?: Partial<Record<SampleInstrument, ManifestInstrumentEntry[]>>;
+  drums?: Partial<Record<SampleDrum, string>>;
+}
+
+interface DecodedInstrumentSample {
+  midi: number;
+  note: string;
+  buffer: AudioBuffer;
+}
+
+const MANIFEST_URL = '/samples/manifest.json';
+
+function resolveAssetUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const meta = import.meta as ImportMeta & { env?: { BASE_URL?: string } };
+  const base = meta.env?.BASE_URL ?? '/';
+  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${normalizedBase}${normalizedPath}`;
+}
+
+/**
+ * Lazy in-memory micro-sample kit loader and polyphonic pitch-shifted playback engine.
+ *
+ * Fetches `/samples/manifest.json` on demand, decodes AudioBuffers into RAM, and falls back
+ * gracefully (returning `false` from playNote / playDrum) whenever samples are still loading
+ * or unavailable so synths never produce silence or errors.
+ */
+export class SampleLoader {
+  private readonly ctx: AudioContext;
+  private readonly instruments: Record<SampleInstrument, DecodedInstrumentSample[]> = {
+    rhodes: [],
+    bass: [],
+    shimmer: [],
+  };
+  private readonly drums: Partial<Record<SampleDrum, AudioBuffer>> = {};
+
+  private loadPromise: Promise<boolean> | null = null;
+  private abortController: AbortController | null = null;
+  private loaded = false;
+  private disposed = false;
+
+  constructor(ctx: AudioContext) {
+    this.ctx = ctx;
+  }
+
+  isLoaded(): boolean {
+    return this.loaded;
+  }
+
+  hasInstrument(instrument: SampleInstrument): boolean {
+    return this.instruments[instrument].length > 0;
+  }
+
+  hasDrum(kind: SampleDrum): boolean {
+    return this.drums[kind] !== undefined;
+  }
+
+  load(onLoaded?: () => void): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    if (this.loaded) {
+      onLoaded?.();
+      return Promise.resolve(true);
+    }
+    if (this.loadPromise) {
+      if (onLoaded) {
+        void this.loadPromise.then((ok) => {
+          if (ok && !this.disposed) onLoaded();
+        });
+      }
+      return this.loadPromise;
+    }
+
+    this.loadPromise = this.fetchAndDecodeAll(onLoaded);
+    return this.loadPromise;
+  }
+
+  private async fetchAndDecodeAll(onLoaded?: () => void): Promise<boolean> {
+    if (typeof fetch !== 'function') return false;
+
+    const controller = new AbortController();
+    this.abortController = controller;
+
+    try {
+      const res = await fetch(resolveAssetUrl(MANIFEST_URL), {
+        signal: controller.signal,
+      });
+      if (!res.ok) return false;
+
+      const manifest = (await res.json()) as SampleManifest;
+      if (!manifest || typeof manifest !== 'object') return false;
+
+      const tasks: Promise<void>[] = [];
+
+      const instrumentNames: readonly SampleInstrument[] = ['rhodes', 'bass', 'shimmer'];
+      for (const inst of instrumentNames) {
+        const entries = manifest.instruments?.[inst];
+        if (!Array.isArray(entries)) continue;
+        for (const entry of entries) {
+          if (
+            !entry ||
+            typeof entry.midi !== 'number' ||
+            typeof entry.url !== 'string'
+          ) {
+            continue;
+          }
+          tasks.push(
+            this.decodeUrl(entry.url, controller.signal).then((buffer) => {
+              if (!buffer || this.disposed) return;
+              this.instruments[inst].push({
+                midi: entry.midi,
+                note: entry.note,
+                buffer,
+              });
+            })
+          );
+        }
+      }
+
+      const drumNames: readonly SampleDrum[] = [
+        'kick',
+        'snare',
+        'rim',
+        'hatClosed',
+        'hatOpen',
+      ];
+      for (const drum of drumNames) {
+        const url = manifest.drums?.[drum];
+        if (typeof url !== 'string' || !url) continue;
+        tasks.push(
+          this.decodeUrl(url, controller.signal).then((buffer) => {
+            if (!buffer || this.disposed) return;
+            this.drums[drum] = buffer;
+          })
+        );
+      }
+
+      await Promise.allSettled(tasks);
+      if (this.disposed) return false;
+
+      // Sort instrument pools by MIDI ascending for deterministic nearest-note lookup
+      for (const inst of instrumentNames) {
+        this.instruments[inst].sort((a, b) => a.midi - b.midi);
+      }
+
+      const decodedCount =
+        this.instruments.rhodes.length +
+        this.instruments.bass.length +
+        this.instruments.shimmer.length +
+        Object.keys(this.drums).length;
+
+      this.loaded = decodedCount > 0;
+      if (this.loaded) {
+        onLoaded?.();
+      }
+      return this.loaded;
+    } catch {
+      return false;
+    } finally {
+      if (this.abortController === controller) {
+        this.abortController = null;
+      }
+    }
+  }
+
+  private async decodeUrl(
+    url: string,
+    signal: AbortSignal
+  ): Promise<AudioBuffer | null> {
+    try {
+      const response = await fetch(resolveAssetUrl(url), { signal });
+      if (!response.ok) return null;
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('text/html')) return null;
+
+      const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength < 256 || this.disposed) return null;
+
+      return await this.ctx.decodeAudioData(arrayBuffer);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Plays a pitch-shifted melodic sample from the nearest stored MIDI sample.
+   * Returns `true` if scheduled from decoded sample, or `false` to trigger synth fallback.
+   */
+  playNote(
+    instrument: SampleInstrument,
+    midi: number,
+    time: number,
+    gain: number,
+    duration: number,
+    dest: AudioNode,
+    detuneCents = 0
+  ): boolean {
+    if (this.disposed) return false;
+    const pool = this.instruments[instrument];
+    if (pool.length === 0) return false;
+
+    let nearest = pool[0];
+    let minDiff = Math.abs(midi - nearest.midi);
+    for (let i = 1; i < pool.length; i++) {
+      const diff = Math.abs(midi - pool[i].midi);
+      if (diff < minDiff) {
+        minDiff = diff;
+        nearest = pool[i];
+      }
+    }
+
+    const startTime = Math.max(this.ctx.currentTime, time);
+    const playbackRate = Math.pow(2, (midi - nearest.midi) / 12);
+    const safeGain = Math.max(0.0001, gain);
+    const safeDuration = Math.max(0.08, duration);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = nearest.buffer;
+    src.playbackRate.setValueAtTime(playbackRate, startTime);
+    if (detuneCents !== 0 && Number.isFinite(detuneCents)) {
+      src.detune.setValueAtTime(detuneCents, startTime);
+    }
+
+    const env = this.ctx.createGain();
+    const attack = instrument === 'shimmer' ? 0.022 : 0.008;
+    const release = instrument === 'shimmer' ? 0.65 : instrument === 'bass' ? 0.14 : 0.34;
+    const effectiveBufferSec = nearest.buffer.duration / Math.max(0.25, playbackRate);
+    const noteEnd = Math.min(startTime + safeDuration + release, startTime + effectiveBufferSec);
+    const releaseStart = Math.max(startTime + attack + 0.02, noteEnd - release);
+
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(safeGain, startTime + attack);
+    env.gain.setValueAtTime(safeGain, releaseStart);
+    env.gain.exponentialRampToValueAtTime(0.0001, Math.max(releaseStart + 0.03, noteEnd));
+
+    src.connect(env);
+    env.connect(dest);
+
+    src.start(startTime);
+    src.stop(Math.max(releaseStart + 0.05, noteEnd + 0.04));
+    src.onended = () => {
+      src.disconnect();
+      env.disconnect();
+    };
+
+    return true;
+  }
+
+  /**
+   * Plays a decoded acoustic drum one-shot sample.
+   * Returns `true` if scheduled, or `false` to trigger synthesized drum fallback.
+   */
+  playDrum(
+    kind: SampleDrum,
+    time: number,
+    gain: number,
+    dest: AudioNode,
+    playbackRate = 1
+  ): boolean {
+    if (this.disposed) return false;
+    const buffer = this.drums[kind];
+    if (!buffer) return false;
+
+    const startTime = Math.max(this.ctx.currentTime, time);
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    if (playbackRate !== 1 && Number.isFinite(playbackRate) && playbackRate > 0.25) {
+      src.playbackRate.setValueAtTime(playbackRate, startTime);
+    }
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(Math.max(0.0001, gain), startTime);
+
+    src.connect(env);
+    env.connect(dest);
+
+    src.start(startTime);
+    src.onended = () => {
+      src.disconnect();
+      env.disconnect();
+    };
+
+    return true;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.loaded = false;
+
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+
+    this.instruments.rhodes.length = 0;
+    this.instruments.bass.length = 0;
+    this.instruments.shimmer.length = 0;
+    delete this.drums.kick;
+    delete this.drums.snare;
+    delete this.drums.rim;
+    delete this.drums.hatClosed;
+    delete this.drums.hatOpen;
+  }
+}

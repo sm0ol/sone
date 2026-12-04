@@ -1,0 +1,439 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BinauralPanel } from './components/BinauralPanel';
+import { BinauralVisualizer } from './components/BinauralVisualizer';
+import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
+import { NeuralDspPanel } from './components/NeuralDspPanel';
+import {
+  SanctuaryView,
+  type IntensityLevel,
+} from './components/SanctuaryView';
+import { SoneHeader, TimerBar } from './components/TimerBar';
+import { VaultDialog } from './components/VaultDialog';
+import { useAudioEngine } from './hooks/useAudioEngine';
+import { usePersistence } from './hooks/usePersistence';
+import {
+  useTimer,
+  type TimerCompletionInfo,
+  type TimerPhase,
+} from './hooks/useTimer';
+import { encodeMixToHash } from './storage/durability';
+import {
+  MODE_PRESETS,
+  type AudioMixConfig,
+  type BinauralConfig,
+  type MusicConfig,
+  type NeuralDspConfig,
+  type NoiseMixerConfig,
+  type SoundSourceMode,
+} from './types/audio';
+
+function cloneConfig(config: AudioMixConfig): AudioMixConfig {
+  return {
+    ...config,
+    music: { ...config.music },
+    binaural: { ...config.binaural },
+    neural: { ...config.neural },
+    noise: { ...config.noise },
+  };
+}
+
+const INTENSITY_MAP: Record<
+  IntensityLevel,
+  { binauralVolume: number; neuralDepth: number }
+> = {
+  subtle: { binauralVolume: 0.22, neuralDepth: 0.24 },
+  balanced: { binauralVolume: 0.36, neuralDepth: 0.48 },
+  strong: { binauralVolume: 0.48, neuralDepth: 0.78 },
+};
+
+/** Flip to `true` to re-enable the Audio Lab view, Library modal, and Share controls. */
+const SHOW_EXTENDED_UI: boolean = false;
+
+export function App() {
+  const persistence = usePersistence();
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
+
+  const audio = useAudioEngine(
+    persistence.lastConfig,
+    persistence.saveLastConfig,
+  );
+
+  // Refs for timer callbacks so they always read fresh config & handlers
+  const configRef = useRef<AudioMixConfig>(audio.config);
+  const autoRelaxRef = useRef<boolean>(autoRelaxOnBreak);
+  const savedWorkMixRef = useRef<AudioMixConfig | null>(null);
+  const triggerChimeRef = useRef(audio.triggerChime);
+  const setConfigRef = useRef(audio.setConfig);
+  const logSessionRef = useRef(persistence.logSession);
+
+  configRef.current = audio.config;
+  autoRelaxRef.current = autoRelaxOnBreak;
+  triggerChimeRef.current = audio.triggerChime;
+  setConfigRef.current = audio.setConfig;
+  logSessionRef.current = persistence.logSession;
+
+  const showToast = useCallback((message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleTimerComplete = useCallback((info: TimerCompletionInfo) => {
+    if (info.mode !== 'pomodoro') {
+      triggerChimeRef.current(
+        info.phase === 'work' ? 'focus-end' : 'break-end',
+      );
+    }
+
+    if (info.phase === 'work' && info.durationSec >= 60) {
+      const now = Date.now();
+      const cfg = configRef.current;
+      void logSessionRef.current({
+        mode: cfg.mode,
+        source: cfg.music.source,
+        binauralHz: cfg.binaural.enabled ? cfg.binaural.beatHz : 0,
+        startedAt: now - info.durationSec * 1000,
+        endedAt: now,
+        durationSec: info.durationSec,
+        completed: true,
+      });
+    }
+  }, []);
+
+  const handlePomodoroPhaseChange = useCallback((nextPhase: TimerPhase) => {
+    triggerChimeRef.current(nextPhase === 'break' ? 'focus-end' : 'break-end');
+
+    if (!autoRelaxRef.current) {
+      return;
+    }
+
+    const currentMasterVolume = configRef.current.masterVolume;
+
+    if (nextPhase === 'break') {
+      if (configRef.current.mode !== 'relax') {
+        savedWorkMixRef.current = cloneConfig(configRef.current);
+      }
+      const relaxMix = cloneConfig(MODE_PRESETS.relax);
+      relaxMix.masterVolume = currentMasterVolume;
+      setConfigRef.current(relaxMix);
+    } else if (savedWorkMixRef.current) {
+      const restoredMix = cloneConfig(savedWorkMixRef.current);
+      restoredMix.masterVolume = currentMasterVolume;
+      setConfigRef.current(restoredMix);
+      savedWorkMixRef.current = null;
+    }
+  }, []);
+
+  const timer = useTimer({
+    onComplete: handleTimerComplete,
+    onPomodoroPhaseChange: handlePomodoroPhaseChange,
+  });
+
+  // Global keyboard shortcuts: Space (play/pause) & L (toggle Sanctuary / Lab)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (vaultOpen) return;
+
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target !== null &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (isEditable) return;
+
+      if (SHOW_EXTENDED_UI && (event.key === 'l' || event.key === 'L')) {
+        event.preventDefault();
+        persistence.setViewMode(
+          persistence.viewMode === 'sanctuary' ? 'lab' : 'sanctuary',
+        );
+        return;
+      }
+
+      if (event.code !== 'Space') return;
+
+      if (
+        target &&
+        (target.tagName === 'BUTTON' ||
+          target.getAttribute('role') === 'slider' ||
+          target.getAttribute('role') === 'switch' ||
+          target.getAttribute('role') === 'radio')
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      void audio.togglePlay();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [audio.togglePlay, persistence.setViewMode, persistence.viewMode, vaultOpen]);
+
+  const handleBinauralChange = useCallback(
+    (patch: Partial<BinauralConfig>) => {
+      audio.setConfig((prev) => ({
+        ...prev,
+        binaural: { ...prev.binaural, ...patch },
+      }));
+    },
+    [audio.setConfig],
+  );
+
+  const handleMusicChange = useCallback(
+    (patch: Partial<MusicConfig>) => {
+      audio.setConfig((prev) => ({
+        ...prev,
+        music: { ...prev.music, ...patch },
+      }));
+    },
+    [audio.setConfig],
+  );
+
+  const handleNeuralChange = useCallback(
+    (patch: Partial<NeuralDspConfig>) => {
+      audio.setConfig((prev) => ({
+        ...prev,
+        neural: { ...prev.neural, ...patch },
+      }));
+    },
+    [audio.setConfig],
+  );
+
+  const handleNoiseChange = useCallback(
+    (patch: Partial<NoiseMixerConfig>) => {
+      audio.setConfig((prev) => ({
+        ...prev,
+        noise: { ...prev.noise, ...patch },
+      }));
+    },
+    [audio.setConfig],
+  );
+
+  const handleMasterVolumeChange = useCallback(
+    (masterVolume: number) => {
+      audio.setConfig((prev) => ({
+        ...prev,
+        masterVolume,
+      }));
+    },
+    [audio.setConfig],
+  );
+
+  const handleSoundSourceChange = useCallback(
+    (source: SoundSourceMode) => {
+      audio.setConfig((prev) => ({
+        ...prev,
+        music: { ...prev.music, source },
+      }));
+    },
+    [audio.setConfig],
+  );
+
+  const handleIntensityChange = useCallback(
+    (level: IntensityLevel) => {
+      const target = INTENSITY_MAP[level];
+      audio.setConfig((prev) => ({
+        ...prev,
+        binaural: {
+          ...prev.binaural,
+          enabled: true,
+          volume: target.binauralVolume,
+        },
+        neural: {
+          ...prev.neural,
+          enabled: true,
+          depth: target.neuralDepth,
+        },
+      }));
+    },
+    [audio.setConfig],
+  );
+
+  const handleShareUrl = useCallback(async () => {
+    const hash = encodeMixToHash(audio.config);
+    const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
+    try {
+      window.history.replaceState(null, '', hash);
+      await navigator.clipboard.writeText(shareUrl);
+    } catch {
+      window.location.hash = hash;
+    }
+    setShareCopied(true);
+    showToast('Shareable mix URL copied to clipboard');
+    window.setTimeout(() => setShareCopied(false), 2000);
+  }, [audio.config, showToast]);
+
+  return (
+    <div className="min-h-dvh flex flex-col text-[var(--ink)]">
+      <CottonPaperCanvas />
+
+      <SoneHeader
+        viewMode={activeView}
+        onViewModeChange={persistence.setViewMode}
+        presetCount={persistence.presets.length}
+        onOpenVault={() => setVaultOpen(true)}
+        onShareUrl={() => {
+          void handleShareUrl();
+        }}
+        shareCopied={shareCopied}
+        showExtendedControls={SHOW_EXTENDED_UI}
+      />
+
+      {activeView === 'sanctuary' ? (
+        <SanctuaryView
+          config={audio.config}
+          telemetry={audio.telemetry}
+          isPlaying={audio.isPlaying}
+          onTogglePlay={() => {
+            void audio.togglePlay();
+          }}
+          onSelectMode={audio.applyMode}
+          onNextVariation={audio.nextVariation}
+          onSoundSourceChange={handleSoundSourceChange}
+          onIntensityChange={handleIntensityChange}
+          onNoiseChange={handleNoiseChange}
+          onMasterVolumeChange={handleMasterVolumeChange}
+          timerState={timer.state}
+          onTimerModeChange={timer.setTimerMode}
+          onDurationChange={timer.setDurationMinutes}
+          onTimerToggle={timer.toggle}
+          onTimerReset={timer.reset}
+          onSkipPhase={timer.skipPhase}
+          onOpenLab={() => persistence.setViewMode('lab')}
+          showLabLink={SHOW_EXTENDED_UI}
+        />
+      ) : (
+        <>
+          <TimerBar
+            isPlaying={audio.isPlaying}
+            onTogglePlay={() => {
+              void audio.togglePlay();
+            }}
+            masterVolume={audio.config.masterVolume}
+            onMasterVolumeChange={handleMasterVolumeChange}
+            timerState={timer.state}
+            onTimerModeChange={timer.setTimerMode}
+            onDurationChange={timer.setDurationMinutes}
+            onTimerToggle={timer.toggle}
+            onTimerReset={timer.reset}
+            onSkipPhase={timer.skipPhase}
+            autoRelaxOnBreak={autoRelaxOnBreak}
+            onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
+          />
+
+          <main className="mx-auto w-full max-w-[1320px] flex-1 px-5 sm:px-8 py-5">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Left Column: Lab Ink Oscilloscope + Binaural Beat Lab */}
+              <div className="lg:col-span-5 flex flex-col gap-5">
+                <BinauralVisualizer
+                  config={audio.config}
+                  telemetry={audio.telemetry}
+                  isPlaying={audio.isPlaying}
+                  neuralBypass={audio.neuralBypass}
+                  variant="lab"
+                />
+                <BinauralPanel
+                  binaural={audio.config.binaural}
+                  telemetry={audio.telemetry}
+                  onChange={handleBinauralChange}
+                />
+              </div>
+
+              {/* Right Column: Cognitive Mode + Neural Phase-Locking AM + Music Engine & Noise Floor */}
+              <div className="lg:col-span-7">
+                <NeuralDspPanel
+                  config={audio.config}
+                  neuralBypass={audio.neuralBypass}
+                  onNeuralBypassChange={audio.setNeuralBypass}
+                  onSelectMode={audio.applyMode}
+                  onMusicChange={handleMusicChange}
+                  onNeuralChange={handleNeuralChange}
+                  onNoiseChange={handleNoiseChange}
+                  onNextVariation={audio.nextVariation}
+                />
+              </div>
+            </div>
+          </main>
+
+          <footer className="mx-auto w-full max-w-[1320px] px-5 sm:px-8 pb-6 pt-2 flex flex-col gap-3">
+            <TaperedRule />
+            <div className="flex flex-wrap items-center justify-between gap-3 font-mono-tech text-xs text-[var(--ink-faint)]">
+              <span>
+                Offline Web Audio and local IndexedDB storage (
+                {persistence.storageStatus.persisted ? 'Persisted' : 'Local'})
+              </span>
+              <div className="flex items-center gap-4">
+                <span>[Space] Play / Pause</span>
+                <button
+                  type="button"
+                  onClick={() => persistence.setViewMode('sanctuary')}
+                  className="text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border-0 p-0 cursor-pointer underline-offset-4 hover:underline"
+                >
+                  Return to Sanctuary [L]
+                </button>
+              </div>
+            </div>
+          </footer>
+        </>
+      )}
+
+      {/* Paper-Slip Toast */}
+      {toastMessage ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-40 paper-toast"
+        >
+          {toastMessage}
+        </div>
+      ) : null}
+
+      <VaultDialog
+        open={SHOW_EXTENDED_UI && vaultOpen}
+        onOpenChange={setVaultOpen}
+        currentConfig={audio.config}
+        presets={persistence.presets}
+        onLoadPreset={(cfg) => {
+          audio.setConfig(cfg);
+          showToast('Loaded mix from Library');
+        }}
+        onSavePreset={persistence.savePreset}
+        onToggleFavorite={persistence.toggleFavorite}
+        onDeletePreset={persistence.deletePreset}
+        stats={persistence.stats}
+        storageStatus={persistence.storageStatus}
+        onRequestPersistence={persistence.requestPersistence}
+        onExportJson={persistence.exportJson}
+        onImportJson={persistence.importJson}
+        onNotify={showToast}
+      />
+    </div>
+  );
+}
+
+export default App;

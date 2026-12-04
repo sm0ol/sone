@@ -1,0 +1,412 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TimerMode } from '../types/audio';
+
+export type TimerPhase = 'work' | 'break';
+
+export interface TimerCompletionInfo {
+  mode: TimerMode;
+  phase: TimerPhase;
+  durationSec: number;
+}
+
+export interface UseTimerOptions {
+  onComplete?: (info: TimerCompletionInfo) => void;
+  onPomodoroPhaseChange?: (nextPhase: TimerPhase) => void;
+}
+
+export interface TimerState {
+  mode: TimerMode;
+  phase: TimerPhase;
+  isRunning: boolean;
+  durationMinutes: number;
+  breakMinutes: number;
+  totalSec: number;
+  remainingSec: number;
+  elapsedSec: number;
+  progress: number;
+  completedCycles: number;
+  formattedTime: string;
+}
+
+export interface UseTimerResult {
+  state: TimerState;
+  setTimerMode: (mode: TimerMode) => void;
+  setDurationMinutes: (minutes: number) => void;
+  setBreakMinutes: (minutes: number) => void;
+  start: () => void;
+  pause: () => void;
+  toggle: () => void;
+  reset: () => void;
+  skipPhase: () => void;
+}
+
+interface InternalTimerEngine {
+  mode: TimerMode;
+  phase: TimerPhase;
+  isRunning: boolean;
+  durationMinutes: number;
+  breakMinutes: number;
+  completedCycles: number;
+  anchorWallMs: number | null;
+  accumulatedMs: number;
+}
+
+const DEFAULT_DURATION_MINUTES = 25;
+const DEFAULT_BREAK_MINUTES = 5;
+const TICK_INTERVAL_MS = 250;
+const DEFAULT_TITLE = 'Sone — Focus & Binaural Audio';
+
+export function formatTimerSeconds(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function getPhaseTargetSec(
+  mode: TimerMode,
+  phase: TimerPhase,
+  durationMinutes: number,
+  breakMinutes: number,
+): number {
+  if (mode === 'infinite') {
+    return 0;
+  }
+  const mins =
+    mode === 'pomodoro' && phase === 'break' ? breakMinutes : durationMinutes;
+  return Math.max(1, Math.round(mins)) * 60;
+}
+
+function buildTimerState(
+  engine: InternalTimerEngine,
+  nowMs: number,
+): TimerState {
+  const totalSec = getPhaseTargetSec(
+    engine.mode,
+    engine.phase,
+    engine.durationMinutes,
+    engine.breakMinutes,
+  );
+  const liveElapsedMs =
+    engine.isRunning && engine.anchorWallMs !== null
+      ? engine.accumulatedMs + Math.max(0, nowMs - engine.anchorWallMs)
+      : engine.accumulatedMs;
+
+  if (engine.mode === 'infinite') {
+    const elapsedSec = Math.floor(liveElapsedMs / 1000);
+    return {
+      mode: engine.mode,
+      phase: engine.phase,
+      isRunning: engine.isRunning,
+      durationMinutes: engine.durationMinutes,
+      breakMinutes: engine.breakMinutes,
+      totalSec: 0,
+      remainingSec: 0,
+      elapsedSec,
+      progress: 0,
+      completedCycles: engine.completedCycles,
+      formattedTime: formatTimerSeconds(elapsedSec),
+    };
+  }
+
+  const targetMs = totalSec * 1000;
+  const clampedElapsedMs = Math.min(targetMs, liveElapsedMs);
+  const remainingMs = Math.max(0, targetMs - clampedElapsedMs);
+  const remainingSec = Math.ceil(remainingMs / 1000);
+  const elapsedSec = Math.min(totalSec, Math.floor(clampedElapsedMs / 1000));
+  const progress =
+    targetMs > 0 ? Math.min(1, Math.max(0, clampedElapsedMs / targetMs)) : 0;
+
+  return {
+    mode: engine.mode,
+    phase: engine.phase,
+    isRunning: engine.isRunning,
+    durationMinutes: engine.durationMinutes,
+    breakMinutes: engine.breakMinutes,
+    totalSec,
+    remainingSec,
+    elapsedSec,
+    progress,
+    completedCycles: engine.completedCycles,
+    formattedTime: formatTimerSeconds(remainingSec),
+  };
+}
+
+function isSameTimerState(a: TimerState, b: TimerState): boolean {
+  return (
+    a.mode === b.mode &&
+    a.phase === b.phase &&
+    a.isRunning === b.isRunning &&
+    a.durationMinutes === b.durationMinutes &&
+    a.breakMinutes === b.breakMinutes &&
+    a.totalSec === b.totalSec &&
+    a.remainingSec === b.remainingSec &&
+    a.elapsedSec === b.elapsedSec &&
+    a.completedCycles === b.completedCycles &&
+    a.formattedTime === b.formattedTime
+  );
+}
+
+export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
+  const onCompleteRef = useRef(opts.onComplete);
+  const onPomodoroPhaseChangeRef = useRef(opts.onPomodoroPhaseChange);
+
+  useEffect(() => {
+    onCompleteRef.current = opts.onComplete;
+    onPomodoroPhaseChangeRef.current = opts.onPomodoroPhaseChange;
+  }, [opts.onComplete, opts.onPomodoroPhaseChange]);
+
+  const engineRef = useRef<InternalTimerEngine>({
+    mode: 'countdown',
+    phase: 'work',
+    isRunning: false,
+    durationMinutes: DEFAULT_DURATION_MINUTES,
+    breakMinutes: DEFAULT_BREAK_MINUTES,
+    completedCycles: 0,
+    anchorWallMs: null,
+    accumulatedMs: 0,
+  });
+
+  const [state, setState] = useState<TimerState>(() =>
+    buildTimerState(engineRef.current, Date.now()),
+  );
+
+  const commitState = useCallback((nowMs: number) => {
+    const next = buildTimerState(engineRef.current, nowMs);
+    setState((prev) => (isSameTimerState(prev, next) ? prev : next));
+  }, []);
+
+  const tick = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine.isRunning || engine.anchorWallMs === null) {
+      return;
+    }
+
+    const now = Date.now();
+    const elapsedMs = engine.accumulatedMs + Math.max(0, now - engine.anchorWallMs);
+
+    if (engine.mode === 'infinite') {
+      commitState(now);
+      return;
+    }
+
+    const targetSec = getPhaseTargetSec(
+      engine.mode,
+      engine.phase,
+      engine.durationMinutes,
+      engine.breakMinutes,
+    );
+    const targetMs = targetSec * 1000;
+
+    if (elapsedMs >= targetMs) {
+      const finishedMode = engine.mode;
+      const finishedPhase = engine.phase;
+
+      if (engine.mode === 'pomodoro') {
+        if (finishedPhase === 'work') {
+          engine.completedCycles += 1;
+        }
+        const nextPhase: TimerPhase =
+          finishedPhase === 'work' ? 'break' : 'work';
+        engine.phase = nextPhase;
+        engine.accumulatedMs = 0;
+        engine.anchorWallMs = now;
+        engine.isRunning = true;
+
+        commitState(now);
+        onCompleteRef.current?.({
+          mode: finishedMode,
+          phase: finishedPhase,
+          durationSec: targetSec,
+        });
+        onPomodoroPhaseChangeRef.current?.(nextPhase);
+      } else {
+        engine.accumulatedMs = targetMs;
+        engine.anchorWallMs = null;
+        engine.isRunning = false;
+
+        commitState(now);
+        onCompleteRef.current?.({
+          mode: finishedMode,
+          phase: finishedPhase,
+          durationSec: targetSec,
+        });
+      }
+      return;
+    }
+
+    commitState(now);
+  }, [commitState]);
+
+  useEffect(() => {
+    if (!state.isRunning) {
+      return;
+    }
+
+    const id = window.setInterval(tick, TICK_INTERVAL_MS);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [state.isRunning, tick]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    if (state.isRunning) {
+      document.title = `${state.formattedTime}  Sone`;
+    } else {
+      document.title = DEFAULT_TITLE;
+    }
+  }, [state.isRunning, state.formattedTime]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.title = DEFAULT_TITLE;
+      }
+    };
+  }, []);
+
+  const start = useCallback(() => {
+    const engine = engineRef.current;
+    if (engine.isRunning) {
+      return;
+    }
+    const now = Date.now();
+    // If a countdown already completed, restart cleanly from full duration
+    if (engine.mode === 'countdown') {
+      const targetMs =
+        getPhaseTargetSec(
+          engine.mode,
+          engine.phase,
+          engine.durationMinutes,
+          engine.breakMinutes,
+        ) * 1000;
+      if (engine.accumulatedMs >= targetMs) {
+        engine.accumulatedMs = 0;
+      }
+    }
+    engine.isRunning = true;
+    engine.anchorWallMs = now;
+    commitState(now);
+  }, [commitState]);
+
+  const pause = useCallback(() => {
+    const engine = engineRef.current;
+    if (!engine.isRunning) {
+      return;
+    }
+    const now = Date.now();
+    if (engine.anchorWallMs !== null) {
+      engine.accumulatedMs += Math.max(0, now - engine.anchorWallMs);
+    }
+    engine.anchorWallMs = null;
+    engine.isRunning = false;
+    commitState(now);
+  }, [commitState]);
+
+  const toggle = useCallback(() => {
+    if (engineRef.current.isRunning) {
+      pause();
+    } else {
+      start();
+    }
+  }, [pause, start]);
+
+  const reset = useCallback(() => {
+    const engine = engineRef.current;
+    engine.isRunning = false;
+    engine.phase = 'work';
+    engine.anchorWallMs = null;
+    engine.accumulatedMs = 0;
+    commitState(Date.now());
+  }, [commitState]);
+
+  const setTimerMode = useCallback(
+    (mode: TimerMode) => {
+      const engine = engineRef.current;
+      engine.mode = mode;
+      engine.phase = 'work';
+      engine.isRunning = false;
+      engine.anchorWallMs = null;
+      engine.accumulatedMs = 0;
+      commitState(Date.now());
+    },
+    [commitState],
+  );
+
+  const setDurationMinutes = useCallback(
+    (minutes: number) => {
+      const clamped = Math.min(180, Math.max(1, Math.round(minutes)));
+      const engine = engineRef.current;
+      const now = Date.now();
+      engine.durationMinutes = clamped;
+      if (!engine.isRunning && engine.phase === 'work') {
+        engine.accumulatedMs = 0;
+      } else if (engine.isRunning && engine.anchorWallMs !== null) {
+        const targetMs = clamped * 60 * 1000;
+        const currentElapsed =
+          engine.accumulatedMs + Math.max(0, now - engine.anchorWallMs);
+        if (engine.phase === 'work' && currentElapsed >= targetMs) {
+          engine.accumulatedMs = Math.max(0, targetMs - 1000);
+          engine.anchorWallMs = now;
+        }
+      }
+      commitState(now);
+    },
+    [commitState],
+  );
+
+  const setBreakMinutes = useCallback(
+    (minutes: number) => {
+      const clamped = Math.min(60, Math.max(1, Math.round(minutes)));
+      const engine = engineRef.current;
+      const now = Date.now();
+      engine.breakMinutes = clamped;
+      if (!engine.isRunning && engine.phase === 'break') {
+        engine.accumulatedMs = 0;
+      }
+      commitState(now);
+    },
+    [commitState],
+  );
+
+  const skipPhase = useCallback(() => {
+    const engine = engineRef.current;
+    const now = Date.now();
+    if (engine.mode === 'pomodoro') {
+      const nextPhase: TimerPhase = engine.phase === 'work' ? 'break' : 'work';
+      engine.phase = nextPhase;
+      engine.accumulatedMs = 0;
+      engine.anchorWallMs = engine.isRunning ? now : null;
+      commitState(now);
+      onPomodoroPhaseChangeRef.current?.(nextPhase);
+      return;
+    }
+
+    engine.accumulatedMs = 0;
+    engine.anchorWallMs = engine.isRunning ? now : null;
+    commitState(now);
+  }, [commitState]);
+
+  return {
+    state,
+    setTimerMode,
+    setDurationMinutes,
+    setBreakMinutes,
+    start,
+    pause,
+    toggle,
+    reset,
+    skipPhase,
+  };
+}

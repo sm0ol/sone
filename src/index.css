@@ -1,0 +1,522 @@
+@layer ui-sdk;
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+
+:root {
+  color-scheme: light;
+
+  /* Sone — Acoustic Print v2 Palette */
+  --paper: #f1ede4;
+  --paper-deep: #e7e2d6;
+  --paper-elevated: #f7f4ec;
+  --ink: #262420;
+  --ink-muted: #5e5a52;
+  --ink-faint: #8c877c;
+  --rule: rgba(38, 36, 32, 0.22);
+  --rule-strong: rgba(38, 36, 32, 0.44);
+  --accent: #2a4b3a;
+  --accent-wash: rgba(42, 75, 58, 0.08);
+  --rust: #9e4428;
+  --rust-wash: rgba(158, 68, 40, 0.08);
+
+  /* Typography */
+  --font-display: 'EB Garamond', Georgia, 'Times New Roman', serif;
+  --font-mono: 'Courier Prime', ui-monospace, 'Courier New', monospace;
+  --font-sans: var(--font-mono);
+
+  /* @ui-sdk/core Design Token Overrides (Zero shadows, zero pure black/white) */
+  --ui-background: var(--paper-elevated);
+  --ui-foreground: var(--ink);
+  --ui-muted: var(--paper-deep);
+  --ui-muted-foreground: var(--ink-muted);
+  --ui-border: var(--rule);
+  --ui-input: var(--ink-muted);
+  --ui-primary: var(--accent);
+  --ui-primary-foreground: var(--paper);
+  --ui-destructive: var(--rust);
+  --ui-ring: var(--ink);
+  --ui-ring-border: var(--ink);
+  --ui-overlay: rgba(38, 36, 32, 0.26);
+  --ui-shadow: none;
+  --ui-radius: 2px;
+  --ui-font-sans: var(--font-mono);
+  --ui-font-mono: var(--font-mono);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 1px solid var(--ink);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tech {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ink Physics */
+.ink-multiply {
+  mix-blend-mode: multiply;
+}
+
+.ink-display {
+  font-family: var(--font-display);
+  mix-blend-mode: multiply;
+  text-shadow: 0 0 0.75px rgba(38, 36, 32, 0.25);
+  filter: url(#ink-bleed);
+}
+
+.tapered-rule {
+  height: 1px;
+  width: 100%;
+  background-color: var(--rule);
+  mix-blend-mode: multiply;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #262420 3%,
+    #262420 97%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #262420 3%,
+    #262420 97%,
+    transparent
+  );
+}
+
+.svg-chapter-rule {
+  display: block;
+  width: 100%;
+  height: 6px;
+  mix-blend-mode: multiply;
+  overflow: visible;
+}
+
+.sanctuary-wave-mask {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #262420 11%,
+    #262420 89%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #262420 11%,
+    #262420 89%,
+    transparent 100%
+  );
+}
+
+@layer components {
+  /* Paper Sheet Panel Surface (Flat, hairline framed, zero drop shadow) */
+  .paper-module {
+    background-color: var(--paper-elevated);
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+  }
+
+  .paper-well {
+    background-color: var(--paper-deep);
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+  }
+
+  /* Pure Iconic 60px Circular Hero Play / Pause Button (Solid Carbon -> Solid Forest) */
+  .btn-hero-play {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.75rem;
+    height: 3.75rem;
+    padding: 0;
+    border-radius: 9999px;
+    border: 0;
+    background-color: var(--ink);
+    color: var(--paper);
+    cursor: pointer;
+    transition: background-color 180ms ease, transform 130ms ease;
+  }
+
+  .btn-hero-play:hover:not(:disabled) {
+    background-color: var(--accent);
+  }
+
+  .btn-hero-play:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .btn-hero-play[data-playing="true"] {
+    background-color: var(--accent);
+    color: var(--paper);
+  }
+
+  /* Hand-Inked Organic >> Skip Button (No rigid box border) */
+  .btn-ink-skip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background-color: transparent;
+    color: var(--ink-muted);
+    cursor: pointer;
+    mix-blend-mode: multiply;
+    transition: opacity 220ms ease, color 140ms ease, transform 130ms ease;
+  }
+
+  .btn-ink-skip:hover:not(:disabled) {
+    color: var(--accent);
+    transform: translateX(1.5px);
+  }
+
+  .btn-ink-skip:active:not(:disabled) {
+    transform: translateX(2.5px) scale(0.96);
+  }
+
+  /* 48px Circular Transport Button (Lab Bar) */
+  .btn-circle-transport {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 9999px;
+    border: 1px solid var(--ink);
+    background-color: transparent;
+    color: var(--ink);
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  }
+
+  .btn-circle-transport:hover:not(:disabled) {
+    background-color: var(--accent-wash);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .btn-circle-transport[data-playing="true"] {
+    background-color: var(--accent);
+    border-color: var(--accent);
+    color: var(--paper);
+  }
+
+  .btn-circle-transport[data-playing="true"]:hover:not(:disabled) {
+    background-color: var(--accent);
+    color: var(--paper);
+  }
+
+  /* Paper-Slip Toast */
+  .paper-toast {
+    background-color: var(--paper-elevated);
+    border: 1px solid var(--ink);
+    border-radius: 2px;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    padding: 0.5rem 0.875rem;
+  }
+
+  /* Status Ink Pip */
+  .ink-pip {
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-radius: 9999px;
+    border: 1px solid var(--ink-muted);
+    background-color: transparent;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  .ink-pip[data-active="true"] {
+    border-color: var(--accent);
+    background-color: var(--accent);
+  }
+
+  .ink-pip[data-alert="true"] {
+    border-color: var(--rust);
+    background-color: var(--rust);
+  }
+
+  /* ==========================================================================
+     Acoustic Print v2 Styling for @ui-sdk/react Primitives
+     ========================================================================== */
+
+  :where([data-slot]):focus-visible {
+    outline: 1px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  /* Hairline Sliders */
+  [data-slot="slider"] {
+    min-width: 0;
+    gap: 0.25rem;
+  }
+
+  [data-slot="slider-control"] {
+    height: 1.375rem;
+    cursor: pointer;
+  }
+
+  [data-slot="slider-track"] {
+    height: 1px;
+    border-radius: 0;
+    background-color: var(--rule);
+    border: 0;
+    box-shadow: none;
+  }
+
+  [data-slot="slider-indicator"] {
+    height: 1px;
+    border-radius: 0;
+    background-color: var(--ink);
+    box-shadow: none;
+  }
+
+  [data-slot="slider"]:hover:not([data-disabled]) [data-slot="slider-indicator"],
+  [data-slot="slider"][data-dragging] [data-slot="slider-indicator"] {
+    background-color: var(--accent);
+  }
+
+  [data-slot="slider-thumb"] {
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 9999px;
+    border: 1px solid var(--ink);
+    background-color: var(--ink);
+    box-shadow: none;
+    transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+  }
+
+  [data-slot="slider-thumb"]:hover,
+  [data-slot="slider"][data-dragging] [data-slot="slider-thumb"] {
+    border-color: var(--accent);
+    background-color: var(--accent);
+    box-shadow: none;
+    transform: scale(1.18);
+  }
+
+  [data-slot="slider-thumb"]:has(:focus-visible) {
+    outline: 1px solid var(--ink);
+    outline-offset: 2px;
+    border-color: var(--accent);
+    background-color: var(--accent);
+  }
+
+  [data-slot="slider"][data-disabled] [data-slot="slider-indicator"] {
+    background-color: var(--ink-faint);
+  }
+
+  [data-slot="slider"][data-disabled] [data-slot="slider-thumb"] {
+    border-color: var(--ink-faint);
+    background-color: var(--ink-faint);
+    opacity: 0.55;
+  }
+
+  /* Mechanical Switches (38px x 20px, 2px radius, 14x14px square thumb) */
+  [data-slot="switch"] {
+    width: 2.375rem;
+    height: 1.25rem;
+    padding: 2px;
+    border-radius: 2px;
+    border: 1px solid var(--ink-muted);
+    background-color: var(--paper-deep);
+    box-shadow: none;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+
+  [data-slot="switch"][data-checked] {
+    border-color: var(--accent);
+    background-color: var(--accent);
+    box-shadow: none;
+  }
+
+  [data-slot="switch-thumb"] {
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: 1px;
+    border: 0;
+    background-color: var(--ink);
+    box-shadow: none;
+    transition: background-color 140ms ease;
+  }
+
+  [data-slot="switch-thumb"][data-checked] {
+    background-color: var(--paper);
+    box-shadow: none;
+  }
+
+  /* Hairline Segmented Controls */
+  [data-slot="segmented-control"] {
+    padding: 0;
+    gap: 0;
+    border-radius: 2px;
+    border: 1px solid var(--rule);
+    background-color: transparent;
+    box-shadow: none;
+    overflow: hidden;
+  }
+
+  [data-slot="segmented-control-item"] {
+    height: 1.875rem;
+    padding-inline: 0.6875rem;
+    border-radius: 0;
+    border-inline-start: 1px solid var(--rule);
+    color: var(--ink-muted);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 400;
+    letter-spacing: 0.01em;
+    transition: color 130ms ease, background-color 130ms ease;
+  }
+
+  [data-slot="segmented-control-item"]:first-of-type {
+    border-inline-start: 0;
+  }
+
+  [data-slot="segmented-control-item"]:hover:not([data-disabled]):not([data-checked]) {
+    color: var(--ink);
+    background-color: var(--paper-deep);
+  }
+
+  [data-slot="segmented-control-item"][data-checked] {
+    color: var(--paper);
+  }
+
+  [data-slot="segmented-control-indicator"] {
+    border-radius: 0;
+    border: 0;
+    background-color: var(--accent);
+    box-shadow: none;
+    transition: left 160ms ease, width 160ms ease, top 160ms ease, height 160ms ease;
+  }
+
+  /* Print Buttons */
+  [data-slot="button"] {
+    border-radius: 2px;
+    border: 1px solid var(--rule);
+    background-color: transparent;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    box-shadow: none;
+    transition: border-color 130ms ease, background-color 130ms ease, color 130ms ease;
+  }
+
+  [data-slot="button"]:hover:not([data-disabled]) {
+    border-color: var(--ink);
+    background-color: var(--paper-deep);
+  }
+
+  /* Paper-Sheet Dialog Overlay */
+  [data-slot="dialog-backdrop"] {
+    background-color: rgba(38, 36, 32, 0.26);
+    backdrop-filter: none;
+  }
+
+  [data-slot="dialog-content"] {
+    width: min(44rem, calc(100% - 1.5rem));
+    max-height: calc(100dvh - 2.5rem);
+    padding: 0;
+    border: 1px solid var(--ink);
+    border-radius: 2px;
+    background-color: var(--paper-elevated);
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  /* Hairline Tabs */
+  [data-slot="tabs-list"] {
+    gap: 0.25rem;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  [data-slot="tabs-tab"] {
+    height: 2.375rem;
+    padding-inline: 0.875rem;
+    color: var(--ink-muted);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 400;
+    border-bottom: 1px solid transparent;
+    transition: color 130ms ease, border-color 130ms ease;
+  }
+
+  [data-slot="tabs-tab"]:hover:not([data-disabled]) {
+    color: var(--ink);
+  }
+
+  [data-slot="tabs-tab"][data-selected] {
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  /* Hairline Meter */
+  [data-slot="meter"] {
+    min-width: 0;
+    gap: 0.35rem;
+  }
+
+  [data-slot="meter-track"] {
+    height: 4px;
+    border-radius: 0;
+    background-color: var(--paper-deep);
+    border: 1px solid var(--rule);
+  }
+
+  [data-slot="meter-indicator"] {
+    border-radius: 0;
+    background-color: var(--accent);
+  }
+
+  /* Tooltip */
+  [data-slot="tooltip-content"] {
+    border-radius: 2px;
+    border: 1px solid var(--ink);
+    background-color: var(--paper-elevated);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    padding: 0.35rem 0.6rem;
+    box-shadow: none;
+  }
+}
+
+/* Subtle cotton-toned scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: rgba(38, 36, 32, 0.22);
+  border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(38, 36, 32, 0.4);
+}
