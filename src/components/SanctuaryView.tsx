@@ -62,33 +62,34 @@ const MODE_MICRO_WAVES: Record<
   MentalMode,
   { primary: string; secondary: string }
 > = {
+  // Padded cleanly inside viewBox="0 0 56 26" (x: 7..49, y: 6.8..19.2) for zero WebKit clipping
   // Calm, balanced even sine wave (1.5 poised cycles) + gentle harmonic echo
   focus: {
     primary:
-      'M 2 8 C 6.2 2.4, 11.4 2.4, 15.8 8 C 20.2 13.6, 25.4 13.6, 29.8 8 C 34.0 3.0, 39.2 3.4, 44 8',
+      'M 7 13 C 11.2 7.4, 16.4 7.4, 20.8 13 C 25.2 18.6, 30.4 18.6, 34.8 13 C 39.0 8.0, 44.2 8.4, 49 13',
     secondary:
-      'M 4.5 8 C 12 4.8, 18.5 11.2, 26 8 C 33 5.3, 38 10.3, 41.5 8',
+      'M 9.5 13 C 17 9.8, 23.5 16.2, 31 13 C 38 10.3, 43 15.3, 46.5 13',
   },
   // Kinetic rhythmic double-crest cadence (2 taut energetic peaks with brisk valley)
   'adhd-beta': {
     primary:
-      'M 2 8.2 C 5.5 8.2, 8.2 1.8, 12.2 1.8 C 16.0 1.8, 18.6 13.8, 22.8 13.8 C 27.0 13.8, 29.6 1.8, 33.4 1.8 C 37.4 1.8, 40.2 8.2, 44 8.2',
+      'M 7 13.2 C 10.5 13.2, 13.2 6.8, 17.2 6.8 C 21.0 6.8, 23.6 18.8, 27.8 18.8 C 32.0 18.8, 34.6 6.8, 38.4 6.8 C 42.4 6.8, 45.2 13.2, 49 13.2',
     secondary:
-      'M 4.5 8 C 9.5 4.4, 14.5 11.5, 23 8 C 31.5 4.5, 36.5 11.4, 41.5 8',
+      'M 9.5 13 C 14.5 9.4, 19.5 16.5, 28 13 C 36.5 9.5, 41.5 16.4, 46.5 13',
   },
   // Fine, crisp high-frequency harmonic ripple (3.5 delicate tight oscillations tapering at ends)
   'adhd-gamma': {
     primary:
-      'M 2 8 C 3.5 5.6, 6.5 5.6, 8 8 C 9.5 12.6, 12.5 12.6, 14 8 C 15.5 2.4, 18.5 2.4, 20 8 C 21.5 13.8, 24.5 13.8, 26 8 C 27.5 2.6, 30.5 2.6, 32 8 C 33.5 12.2, 36.5 12.2, 38 8 C 39.5 5.8, 42.5 5.8, 44 8',
+      'M 7 13 C 8.5 10.6, 11.5 10.6, 13 13 C 14.5 17.6, 17.5 17.6, 19 13 C 20.5 7.4, 23.5 7.4, 25 13 C 26.5 18.8, 29.5 18.8, 31 13 C 32.5 7.6, 35.5 7.6, 37 13 C 38.5 17.2, 41.5 17.2, 43 13 C 44.5 10.8, 47.5 10.8, 49 13',
     secondary:
-      'M 4.5 8 C 10.5 4.7, 17 11.3, 23 8 C 29 4.7, 35.5 11.3, 41.5 8',
+      'M 9.5 13 C 15.5 9.7, 22 16.3, 28 13 C 34 9.7, 40.5 16.3, 46.5 13',
   },
   // Wide, unhurried low-amplitude horizon swell (single gentle breath arc)
   relax: {
     primary:
-      'M 2 9.5 C 11 9.5, 15.5 3.6, 23 3.6 C 30.5 3.6, 35 9.5, 44 9.5',
+      'M 7 14.5 C 16 14.5, 20.5 8.6, 28 8.6 C 35.5 8.6, 40 14.5, 49 14.5',
     secondary:
-      'M 5 9.4 C 14 11.8, 32 11.8, 41 9.4',
+      'M 10 14.4 C 19 16.8, 37 16.8, 46 14.4',
   },
 };
 
@@ -313,30 +314,42 @@ export function SanctuaryView({
                   }`}
                 >
                   <svg
-                    width="46"
-                    height="16"
-                    viewBox="0 0 46 16"
+                    width="56"
+                    height="26"
+                    viewBox="0 0 56 26"
                     fill="none"
                     aria-hidden="true"
-                    className="mode-microwave ink-multiply w-[40px] sm:w-[48px] h-[14px] sm:h-[16px] overflow-visible shrink-0"
+                    className="mode-microwave ink-multiply w-[46px] sm:w-[54px] h-[20px] sm:h-[24px] overflow-hidden shrink-0"
                   >
-                    <g filter={active && isPlaying ? undefined : 'url(#ink-bleed)'}>
-                      <path
-                        d={wave.secondary}
-                        stroke="currentColor"
-                        strokeWidth="0.85"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        opacity="0.34"
-                      />
-                      <path
-                        d={wave.primary}
-                        stroke="currentColor"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="mode-microwave-primary"
-                      />
-                    </g>
+                    {/* Pure-SVG 3-layer capillary ink soak (zero CSS blur -> zero iOS Safari seam) */}
+                    <path
+                      d={wave.primary}
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="mode-microwave-bleed-outer"
+                    />
+                    <path
+                      d={wave.primary}
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="mode-microwave-bleed-mid"
+                    />
+                    <path
+                      d={wave.secondary}
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="mode-microwave-secondary"
+                    />
+                    <path
+                      d={wave.primary}
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="mode-microwave-primary"
+                    />
                   </svg>
                   <span className="ink-multiply font-display text-[21px] sm:text-[25px] leading-none">
                     {meta.name}

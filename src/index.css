@@ -312,41 +312,98 @@ body {
     transition: background-color 140ms ease, border-color 140ms ease;
   }
 
-  /* Sanctuary Mode Micro-Wave Signatures — Capillary Ink Physics */
+  /* Sanctuary Mode Micro-Wave Signatures — Pure-SVG Capillary Ink Physics (100% WebKit-safe, zero CSS blur) */
   .mode-microwave {
     color: var(--ink-muted);
-    opacity: 0.34;
-    filter: blur(0.8px);
-    transition: opacity 240ms ease, filter 240ms ease, color 240ms ease;
-  }
-
-  .mode-sig-btn:hover .mode-microwave,
-  .mode-sig-btn:focus-visible .mode-microwave {
-    opacity: 0.72;
-    filter: blur(0.2px);
+    transition: color 240ms ease;
   }
 
   .mode-sig-btn[data-active="true"] .mode-microwave {
     color: var(--accent);
-    opacity: 0.74;
-    filter: blur(0.55px);
-    transition: opacity 720ms ease, filter 720ms ease, color 320ms ease;
+    transition: color 320ms ease;
   }
 
-  .mode-sig-btn[data-active="true"][data-playing="true"] .mode-microwave {
-    color: var(--accent);
-    opacity: 1;
-    filter: blur(0px);
-    transition: opacity 440ms ease, filter 440ms ease, color 320ms ease;
+  .mode-microwave-bleed-outer {
+    stroke-width: 4.2;
+    stroke-opacity: 0.13;
+    transition: stroke-opacity 240ms ease;
+  }
+
+  .mode-microwave-bleed-mid {
+    stroke-width: 2.2;
+    stroke-opacity: 0.22;
+    transition: stroke-opacity 240ms ease;
+  }
+
+  .mode-microwave-secondary {
+    stroke-width: 0.75;
+    stroke-opacity: 0.16;
+    transition: stroke-opacity 240ms ease;
   }
 
   .mode-microwave-primary {
+    stroke-width: 0.95;
+    stroke-opacity: 0.42;
+    transition: stroke-opacity 240ms ease, stroke-width 240ms ease;
+  }
+
+  .mode-sig-btn:hover .mode-microwave-bleed-outer,
+  .mode-sig-btn:focus-visible .mode-microwave-bleed-outer {
+    stroke-opacity: 0.08;
+  }
+
+  .mode-sig-btn:hover .mode-microwave-bleed-mid,
+  .mode-sig-btn:focus-visible .mode-microwave-bleed-mid {
+    stroke-opacity: 0.14;
+  }
+
+  .mode-sig-btn:hover .mode-microwave-secondary,
+  .mode-sig-btn:focus-visible .mode-microwave-secondary {
+    stroke-opacity: 0.26;
+  }
+
+  .mode-sig-btn:hover .mode-microwave-primary,
+  .mode-sig-btn:focus-visible .mode-microwave-primary {
     stroke-width: 1.05;
-    transition: stroke-width 440ms ease;
+    stroke-opacity: 0.78;
+  }
+
+  .mode-sig-btn[data-active="true"] .mode-microwave-bleed-outer {
+    stroke-opacity: 0.15;
+    transition: stroke-opacity 720ms ease;
+  }
+
+  .mode-sig-btn[data-active="true"] .mode-microwave-bleed-mid {
+    stroke-opacity: 0.24;
+    transition: stroke-opacity 720ms ease;
+  }
+
+  .mode-sig-btn[data-active="true"] .mode-microwave-secondary {
+    stroke-opacity: 0.28;
+    transition: stroke-opacity 720ms ease;
+  }
+
+  .mode-sig-btn[data-active="true"] .mode-microwave-primary {
+    stroke-width: 1.05;
+    stroke-opacity: 0.78;
+    transition: stroke-opacity 720ms ease, stroke-width 440ms ease;
+  }
+
+  .mode-sig-btn[data-active="true"][data-playing="true"] .mode-microwave-bleed-outer,
+  .mode-sig-btn[data-active="true"][data-playing="true"] .mode-microwave-bleed-mid {
+    stroke-opacity: 0;
+    transition: stroke-opacity 440ms ease;
+  }
+
+  .mode-sig-btn[data-active="true"][data-playing="true"] .mode-microwave-secondary {
+    stroke-opacity: 0.36;
+    transition: stroke-opacity 440ms ease;
   }
 
   .mode-sig-btn[data-active="true"][data-playing="true"] .mode-microwave-primary {
     stroke-width: 1.2;
+    stroke-opacity: 1;
+    transition: stroke-opacity 440ms ease, stroke-width 440ms ease;
   }
 
   .ink-pip[data-active="true"] {
