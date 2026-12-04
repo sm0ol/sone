@@ -1,12 +1,5 @@
 import { useRef, useState, type MutableRefObject } from 'react';
 import { Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
-import {
-  Slider,
-  SliderControl,
-  SliderIndicator,
-  SliderThumb,
-  SliderTrack,
-} from '@ui-sdk/react/slider';
 import type { TimerState } from '../hooks/useTimer';
 import {
   MODE_META,
@@ -18,9 +11,10 @@ import {
   type TimerMode,
 } from '../types/audio';
 import { BinauralVisualizer } from './BinauralVisualizer';
-import { TaperedRule, VerticalInkSmudgeDivider } from './CottonPaperCanvas';
+import { TaperedRule } from './CottonPaperCanvas';
 import { InkStamp } from './InkStamp';
 import { RotaryInkDial } from './RotaryInkDial';
+import { VerticalInkFader } from './VerticalInkFader';
 
 interface SanctuaryViewProps {
   config: AudioMixConfig;
@@ -231,12 +225,15 @@ export function SanctuaryView({
   const captionMode = hoveredMode ?? config.mode;
   const isHoverPreview = hoveredMode !== null && hoveredMode !== config.mode;
 
-  // Remember each atmosphere layer's last non-zero level across off/on toggles
+  // Remember each atmosphere layer's and master volume's last non-zero level across off/on toggles
   const lastAtmoLevelsRef = useRef<Record<AtmosphereKey, number>>({
     brown: config.noise.brown > 0.005 ? config.noise.brown : 0.24,
     rain: config.noise.rain > 0.005 ? config.noise.rain : 0.22,
     vinyl: config.noise.vinyl > 0.005 ? config.noise.vinyl : 0.2,
   });
+  const lastVolumeRef = useRef<number>(
+    config.masterVolume > 0.005 ? config.masterVolume : 0.78,
+  );
 
   for (const item of ATMOSPHERE_ITEMS) {
     const level = config.noise[item.key];
@@ -244,14 +241,9 @@ export function SanctuaryView({
       lastAtmoLevelsRef.current[item.key] = level;
     }
   }
-
-  const brownOn = config.noise.brown > 0.005;
-  const rainOn = config.noise.rain > 0.005;
-  const vinylOn = config.noise.vinyl > 0.005;
-
-  // Exact Adjacency Rule: Divider A only if Brown && Rain; Divider B only if Rain && Vinyl
-  const showDividerBrownRain = brownOn && rainOn;
-  const showDividerRainVinyl = rainOn && vinylOn;
+  if (config.masterVolume > 0.005) {
+    lastVolumeRef.current = config.masterVolume;
+  }
 
   const handleTimerChip = (val: TimerChipId) => {
     if (val === 'infinite') {
@@ -273,7 +265,7 @@ export function SanctuaryView({
       onNoiseChange({ [key]: 0 });
     } else {
       const restore = Math.max(
-        0.02,
+        0.04,
         lastAtmoLevelsRef.current[key] || fallbackLevel,
       );
       onNoiseChange({ [key]: restore });
@@ -281,75 +273,20 @@ export function SanctuaryView({
   };
 
   const handleAtmosphereLevel = (key: AtmosphereKey, nextLevel: number) => {
-    const clamped = Math.max(0.02, Math.min(1, nextLevel));
-    lastAtmoLevelsRef.current[key] = clamped;
+    const clamped = Math.max(0, Math.min(1, nextLevel));
+    if (clamped > 0.005) {
+      lastAtmoLevelsRef.current[key] = clamped;
+    }
     onNoiseChange({ [key]: clamped });
   };
 
-  const renderOpenAtmosphereColumn = (
-    item: (typeof ATMOSPHERE_ITEMS)[number],
-    on: boolean,
-  ) => {
-    const level = config.noise[item.key];
-    return (
-      <div className="flex flex-col justify-start gap-1.5 px-1 sm:px-1.5 min-w-0">
-        <button
-          type="button"
-          aria-pressed={on}
-          onClick={() => toggleAtmosphere(item.key, item.defaultLevel)}
-          className="appearance-none group w-full flex items-center justify-between gap-1.5 bg-transparent border-0 py-0.5 px-0 cursor-pointer text-left"
-        >
-          <span className="inline-flex items-center gap-1.5 min-w-0">
-            <span
-              aria-hidden="true"
-              className={`w-[6px] h-[6px] rounded-full shrink-0 border transition-colors ${
-                on
-                  ? 'border-[var(--accent)] bg-[var(--accent)]'
-                  : 'border-[var(--ink-faint)] bg-transparent group-hover:border-[var(--ink)]'
-              }`}
-            />
-            <span
-              className={`font-mono-tech text-xs truncate transition-colors ${
-                on
-                  ? 'text-[var(--ink)]'
-                  : 'text-[var(--ink-faint)] group-hover:text-[var(--ink)]'
-              }`}
-            >
-              {item.label}
-            </span>
-          </span>
-          {on ? (
-            <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)] shrink-0">
-              {Math.round(level * 100)}%
-            </span>
-          ) : null}
-        </button>
-
-        <div className="min-h-[1.5rem] flex items-center">
-          {on ? (
-            <Slider
-              value={Math.max(0.02, level)}
-              min={0.02}
-              max={1}
-              step={0.01}
-              onValueChange={(val) => {
-                if (typeof val === 'number' && Number.isFinite(val)) {
-                  handleAtmosphereLevel(item.key, val);
-                }
-              }}
-              className="w-full"
-            >
-              <SliderControl>
-                <SliderTrack>
-                  <SliderIndicator />
-                  <SliderThumb aria-label={`${item.label} Atmosphere Level`} />
-                </SliderTrack>
-              </SliderControl>
-            </Slider>
-          ) : null}
-        </div>
-      </div>
-    );
+  const toggleMasterVolume = () => {
+    if (config.masterVolume > 0.005) {
+      lastVolumeRef.current = config.masterVolume;
+      onMasterVolumeChange(0);
+    } else {
+      onMasterVolumeChange(Math.max(0.15, lastVolumeRef.current || 0.78));
+    }
   };
 
   return (
@@ -696,13 +633,13 @@ export function SanctuaryView({
 
         <TaperedRule />
 
-        {/* 4. De-Boxed Acoustic-Print Controls (Rotary Ink Dials, Open Atmosphere, Volume) */}
+        {/* 4. Unified Analog Studio Strip (Rotary Ink Dials + Vertical Ink Faders) */}
         <section
           aria-label="Soundscape Controls"
-          className="flex flex-col gap-7"
+          className="flex flex-col md:flex-row md:items-center md:justify-center gap-7 md:gap-5 lg:gap-7 py-1"
         >
-          {/* Row 1: Side-by-Side Rotary Ink Dials (Soundscape & Depth) */}
-          <div className="grid grid-cols-2 gap-2 sm:gap-12 items-start justify-items-center max-w-[560px] w-full mx-auto">
+          {/* Rotary Ink Dials (Soundscape & Depth) */}
+          <div className="grid grid-cols-2 gap-2 sm:gap-10 md:gap-3 lg:gap-5 items-start justify-items-center max-w-[560px] md:max-w-none w-full md:w-auto mx-auto md:mx-0">
             <RotaryInkDial
               label="Soundscape"
               leftLabel="Ambient"
@@ -710,7 +647,7 @@ export function SanctuaryView({
               value={soundscapeBalance}
               onChange={onSoundscapeBalanceChange}
               ariaLabel="Soundscape balance from Ambient to Lo-Fi"
-              className="w-full"
+              className="w-full md:w-[154px] lg:w-[168px]"
             />
             <RotaryInkDial
               label="Depth"
@@ -719,73 +656,56 @@ export function SanctuaryView({
               value={depthValue}
               onChange={onDepthChange}
               ariaLabel="Focus depth from Subtle to Strong"
-              className="w-full"
+              className="w-full md:w-[154px] lg:w-[168px]"
             />
           </div>
 
-          {/* Row 2: Open Atmosphere Strip (8 cols) + Master Volume (4 cols) */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-x-10 gap-y-6 items-start">
-            {/* Open Atmosphere Strip with inline ink pips, hairline sliders & conditional smudge dividers */}
-            <div className="sm:col-span-8 flex flex-col gap-2">
-              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
-                Atmosphere
-              </span>
+          {/* Fading Vertical Hairline Divider: [Dials] | [Faders] (Desktop md+) */}
+          <div
+            aria-hidden="true"
+            className="hidden md:block w-px h-[126px] shrink-0 ink-multiply"
+            style={{
+              backgroundImage:
+                'linear-gradient(180deg, transparent, var(--rule) 14%, var(--rule) 86%, transparent)',
+            }}
+          />
 
-              <div
-                className="grid grid-cols-[1fr_10px_1fr_10px_1fr] sm:grid-cols-[1fr_14px_1fr_14px_1fr] items-stretch"
-                aria-label="Atmosphere Layers"
-              >
-                {renderOpenAtmosphereColumn(ATMOSPHERE_ITEMS[0], brownOn)}
+          {/* 4-Channel Vertical Ink Fader Bank: Brown, Rain, Vinyl | Volume */}
+          <div
+            aria-label="Atmosphere and Volume Faders"
+            className="grid grid-cols-[1fr_1fr_1fr_1px_1fr] items-center justify-items-center w-full max-w-[360px] mx-auto md:flex md:items-center md:gap-3.5 lg:gap-5 md:w-auto md:max-w-none md:mx-0"
+          >
+            {ATMOSPHERE_ITEMS.map((item) => (
+              <VerticalInkFader
+                key={item.key}
+                label={item.label}
+                value={config.noise[item.key]}
+                onChange={(next) => handleAtmosphereLevel(item.key, next)}
+                onToggle={() => toggleAtmosphere(item.key, item.defaultLevel)}
+                tone="accent"
+                ariaLabel={`${item.label} atmosphere level`}
+              />
+            ))}
 
-                {showDividerBrownRain ? (
-                  <VerticalInkSmudgeDivider seedVariant={0} />
-                ) : (
-                  <div aria-hidden="true" />
-                )}
+            {/* Fading Vertical Hairline Divider: [Atmosphere] | [Volume] */}
+            <div
+              aria-hidden="true"
+              className="w-px h-[112px] md:h-[126px] shrink-0 ink-multiply"
+              style={{
+                backgroundImage:
+                  'linear-gradient(180deg, transparent, var(--rule) 14%, var(--rule) 86%, transparent)',
+              }}
+            />
 
-                {renderOpenAtmosphereColumn(ATMOSPHERE_ITEMS[1], rainOn)}
-
-                {showDividerRainVinyl ? (
-                  <VerticalInkSmudgeDivider seedVariant={1} />
-                ) : (
-                  <div aria-hidden="true" />
-                )}
-
-                {renderOpenAtmosphereColumn(ATMOSPHERE_ITEMS[2], vinylOn)}
-              </div>
-            </div>
-
-            {/* Master Volume */}
-            <div className="sm:col-span-4 flex flex-col gap-2">
-              <div className="flex items-baseline justify-between">
-                <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
-                  Volume
-                </span>
-                <span className="font-mono-tech text-xs text-[var(--ink)]">
-                  {Math.round(config.masterVolume * 100)}%
-                </span>
-              </div>
-              <div className="pt-1.5">
-                <Slider
-                  value={config.masterVolume}
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  onValueChange={(val) => {
-                    if (typeof val === 'number' && Number.isFinite(val)) {
-                      onMasterVolumeChange(val);
-                    }
-                  }}
-                >
-                  <SliderControl>
-                    <SliderTrack>
-                      <SliderIndicator />
-                      <SliderThumb aria-label="Master Volume" />
-                    </SliderTrack>
-                  </SliderControl>
-                </Slider>
-              </div>
-            </div>
+            <VerticalInkFader
+              label="Volume"
+              value={config.masterVolume}
+              onChange={onMasterVolumeChange}
+              onToggle={toggleMasterVolume}
+              tone="ink"
+              showPip={false}
+              ariaLabel="Master volume"
+            />
           </div>
         </section>
       </div>
