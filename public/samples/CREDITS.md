@@ -31,3 +31,12 @@ All audio samples bundled in `public/samples/` are 100% open-licensed (MIT, CC-B
   - Source: **LinnDrum LM-2** (`stick-m.wav`) from Hyperreal Drum Machines Archive, curated via [`oramics/sampled`](https://github.com/oramics/sampled/tree/master/DM/LM-2)
   - License: **Public Domain**
   - Processing: Transcoded from 16-bit 44.1 kHz WAV to 192 kbps stereo MP3 via FFmpeg (`libmp3lame`).
+
+---
+
+## Atmosphere Field Recordings (`atmosphere/`)
+
+- **Fireplace Hearth** (`atmosphere/fire.mp3`):
+  - Source: [**Fireplace**](https://soundbible.com/1543-Fireplace.html) by **ezwa** (SoundBible #1543), curated via [`rafaelmardojai/blanket`](https://github.com/rafaelmardojai/blanket)
+  - License: **Public Domain**
+  - Processing: 48 Hz high-pass, loudness normalized (`-18 LUFS` target), transcoded to 112 kbps 44.1 kHz stereo MP3 via FFmpeg (`libmp3lame`) for universal iOS/desktop Web Audio playback and offline PWA precaching; trimmed and equal-power crossfaded at runtime in `NoiseMixer` for a zero-click seamless loop.

@@ -21,6 +21,66 @@ interface BowlOscVoice {
   panner: StereoPannerNode;
 }
 
+type FireSampleState = 'idle' | 'loading' | 'loaded' | 'failed';
+
+const FIRE_SAMPLE_PATH = '/samples/atmosphere/fire.mp3';
+
+function resolveAtmosphereUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const meta = import.meta as ImportMeta & { env?: { BASE_URL?: string } };
+  const base = meta.env?.BASE_URL ?? '/';
+  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${normalizedBase}${normalizedPath}`;
+}
+
+/**
+ * Trims MP3 encoder priming/padding silence from both ends and wraps the final `xfadeSec`
+ * into the opening `xfadeSec` using an equal-power cosine/sine crossfade for zero-click looping.
+ */
+function createSeamlessLoopFromDecoded(
+  ctx: AudioContext,
+  decoded: AudioBuffer,
+  trimSec = 0.08,
+  xfadeSec = 1.2
+): AudioBuffer {
+  const sampleRate = decoded.sampleRate;
+  const srcLen = decoded.length;
+  const trimSamples = Math.min(
+    Math.floor(sampleRate * trimSec),
+    Math.floor(srcLen * 0.1)
+  );
+  const trimmedLen = Math.max(256, srcLen - trimSamples * 2);
+  const xfadeSamples = Math.min(
+    Math.floor(sampleRate * xfadeSec),
+    Math.floor(trimmedLen * 0.25)
+  );
+  const loopLen = Math.max(128, trimmedLen - xfadeSamples);
+
+  const out = ctx.createBuffer(2, loopLen, sampleRate);
+  const srcChannels = decoded.numberOfChannels;
+
+  for (let ch = 0; ch < 2; ch++) {
+    const src = decoded.getChannelData(Math.min(ch, srcChannels - 1));
+    const dst = out.getChannelData(ch);
+
+    for (let i = 0; i < loopLen; i++) {
+      if (i < xfadeSamples) {
+        const u = i / xfadeSamples;
+        const fadeIn = Math.sin(u * Math.PI * 0.5);
+        const fadeOut = Math.cos(u * Math.PI * 0.5);
+        dst[i] =
+          src[trimSamples + i] * fadeIn +
+          src[trimSamples + loopLen + i] * fadeOut;
+      } else {
+        dst[i] = src[trimSamples + i];
+      }
+    }
+  }
+
+  return out;
+}
+
 const DEFAULT_NOISE_CONFIG: NoiseMixerConfig = {
   brown: 0,
   pink: 0,
@@ -73,10 +133,12 @@ export class NoiseMixer {
   private readonly extraNodes: AudioNode[] = [];
   private readonly lfos: OscillatorNode[] = [];
 
-  // Lazy start flags for channel-specific LFOs
+  // Lazy start flags for channel-specific LFOs & real Fire recording state
   private rainLfosStarted = false;
   private windLfosStarted = false;
   private wavesLfosStarted = false;
+  private fireSampleState: FireSampleState = 'idle';
+  private fireAbortController: AbortController | null = null;
 
   // Singing bowl real-time bronze synthesizer (lazy-started on first bowl > 0.005)
   private readonly bowlGain: GainNode;
@@ -185,27 +247,21 @@ export class NoiseMixer {
     vinylLp.connect(this.outputNode);
     this.extraNodes.push(vinylLp);
 
-    // 6. Fire: clean 55 Hz HP (no sub mud) -> +2.2 dB @ 3.8 kHz crackle presence -> 9.8 kHz LP
+    // 6. Fire: clean transparent 52 Hz HP -> 12 kHz gentle LP for authentic real fireplace warmth
     const fireGain = ctx.createGain();
     fireGain.gain.value = 0;
     const fireHp = ctx.createBiquadFilter();
     fireHp.type = 'highpass';
-    fireHp.frequency.value = 55;
+    fireHp.frequency.value = 52;
     fireHp.Q.value = 0.7;
-    const firePresence = ctx.createBiquadFilter();
-    firePresence.type = 'peaking';
-    firePresence.frequency.value = 3800;
-    firePresence.Q.value = 0.7;
-    firePresence.gain.value = 2.2;
     const fireLp = ctx.createBiquadFilter();
     fireLp.type = 'lowpass';
-    fireLp.frequency.value = 9800;
-    fireLp.Q.value = 0.55;
+    fireLp.frequency.value = 12000;
+    fireLp.Q.value = 0.5;
     fireGain.connect(fireHp);
-    fireHp.connect(firePresence);
-    firePresence.connect(fireLp);
+    fireHp.connect(fireLp);
     fireLp.connect(this.outputNode);
-    this.extraNodes.push(fireHp, firePresence, fireLp);
+    this.extraNodes.push(fireHp, fireLp);
 
     // 7. Wind: sweeping pine-forest stereo gusts (0.055 Hz L / 0.082 Hz R sweeping 240–1150 Hz + pan drift)
     const windGain = ctx.createGain();
@@ -388,7 +444,7 @@ export class NoiseMixer {
         gain: fireGain,
         buffer: null,
         buildBuffer: () => this.buildFireBuffer(),
-        trim: 0.56,
+        trim: 0.85,
       },
       wind: {
         key: 'wind',
@@ -477,8 +533,95 @@ export class NoiseMixer {
       if (this.config[key] <= 0.005) continue;
       if (key === 'bowl') {
         this.ensureBowlStarted(now);
+      } else if (key === 'fire') {
+        if (this.fireSampleState === 'idle') {
+          void this.loadFireSample();
+        } else if (
+          this.fireSampleState === 'loaded' ||
+          this.fireSampleState === 'failed'
+        ) {
+          this.ensureBufferChannelStarted(this.channels.fire, now);
+        }
       } else {
         this.ensureBufferChannelStarted(this.channels[key], now);
+      }
+    }
+  }
+
+  private async loadFireSample(): Promise<void> {
+    if (this.disposed || this.fireSampleState !== 'idle') return;
+    if (typeof fetch !== 'function') {
+      this.fireSampleState = 'failed';
+      if (this.running && this.config.fire > 0.005) {
+        this.ensureBufferChannelStarted(this.channels.fire, this.ctx.currentTime);
+        this.applyGains(0.08);
+      }
+      return;
+    }
+
+    this.fireSampleState = 'loading';
+    const controller = new AbortController();
+    this.fireAbortController = controller;
+
+    try {
+      const response = await fetch(resolveAtmosphereUrl(FIRE_SAMPLE_PATH), {
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const contentType = response.headers.get('content-type') ?? '';
+      if (contentType.includes('text/html')) {
+        throw new Error('Unexpected HTML response for fire sample');
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      if (arrayBuffer.byteLength < 1024 || this.disposed) {
+        throw new Error('Empty fire sample buffer');
+      }
+
+      const decoded = await this.ctx.decodeAudioData(arrayBuffer);
+      if (this.disposed) return;
+
+      const wrapped = createSeamlessLoopFromDecoded(this.ctx, decoded, 0.08, 1.2);
+      if (this.disposed) return;
+
+      const fireCh = this.channels.fire;
+      fireCh.buffer = wrapped;
+      this.fireSampleState = 'loaded';
+
+      if (this.running && this.config.fire > 0.005) {
+        const now = this.ctx.currentTime;
+        // Start cleanly at gain 0 and smoothly ramp over 0.08s so there is zero pop
+        fireCh.gain.gain.cancelScheduledValues(now);
+        fireCh.gain.gain.setValueAtTime(0, now);
+        if (fireCh.source) {
+          try {
+            fireCh.source.stop();
+          } catch {
+            // ignore
+          }
+          fireCh.source.disconnect();
+          fireCh.source = null;
+        }
+        this.ensureBufferChannelStarted(fireCh, now);
+        const level = this.config.fire;
+        const target = Math.pow(clamp(level, 0, 1), 1.45) * fireCh.trim;
+        smoothParam(fireCh.gain.gain, target, now, 0.08);
+      }
+    } catch {
+      if (this.disposed) return;
+      this.fireSampleState = 'failed';
+      // Offline / uncached fallback: use procedural cedar fireplace buffer cleanly
+      if (this.running && this.config.fire > 0.005) {
+        const now = this.ctx.currentTime;
+        this.channels.fire.gain.gain.setValueAtTime(0, now);
+        this.ensureBufferChannelStarted(this.channels.fire, now);
+        this.applyGains(0.08);
+      }
+    } finally {
+      if (this.fireAbortController === controller) {
+        this.fireAbortController = null;
       }
     }
   }
@@ -557,7 +700,11 @@ export class NoiseMixer {
         smoothParam(this.bowlGain.gain, target, now, tau);
       } else {
         const ch = this.channels[key];
-        const target = this.running && level > 0.005 ? curve(level) * ch.trim : 0;
+        const firePending =
+          key === 'fire' &&
+          (this.fireSampleState === 'idle' || this.fireSampleState === 'loading');
+        const target =
+          this.running && level > 0.005 && !firePending ? curve(level) * ch.trim : 0;
         smoothParam(ch.gain.gain, target, now, tau);
       }
     }
@@ -1164,6 +1311,11 @@ export class NoiseMixer {
     if (this.disposed) return;
     this.disposed = true;
     this.running = false;
+
+    if (this.fireAbortController) {
+      this.fireAbortController.abort();
+      this.fireAbortController = null;
+    }
 
     for (const key of ATMOSPHERE_KEYS) {
       if (key === 'bowl') continue;
