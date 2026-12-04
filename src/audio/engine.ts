@@ -617,7 +617,8 @@ export class OpenBrainAudioEngine {
       music.keyIndex,
       music.brightness,
       ambientGain,
-      music.ambientChapter
+      music.ambientChapter,
+      music.melodyEnabled
     );
     this.lofiSynth?.start(music.keyIndex, music.bpm, music.brightness, lofiGain, {
       drumsEnabled: music.drumsEnabled,
@@ -754,7 +755,8 @@ export class OpenBrainAudioEngine {
         music.keyIndex,
         music.brightness,
         ambientGain,
-        music.ambientChapter
+        music.ambientChapter,
+        music.melodyEnabled
       );
       this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
         drumsEnabled: music.drumsEnabled,
@@ -1004,7 +1006,8 @@ export class OpenBrainAudioEngine {
       music.keyIndex,
       music.brightness,
       ambientGain,
-      music.ambientChapter
+      music.ambientChapter,
+      music.melodyEnabled
     );
     this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
       drumsEnabled: music.drumsEnabled,

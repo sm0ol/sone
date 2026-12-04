@@ -40,11 +40,7 @@ import {
 } from '../types/audio';
 import { LabFlaskGlyph } from './LabTriggerIcon';
 
-export type PinnedAtmosphereSlots = [
-  AtmosphereKey,
-  AtmosphereKey,
-  AtmosphereKey,
-];
+export type PinnedAtmosphereSlots = AtmosphereKey[];
 
 type LabTabId = 'atmosphere' | 'music' | 'neural';
 
@@ -57,11 +53,12 @@ interface LabModalProps {
   onTogglePlay: () => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
   onMusicChange: (patch: Partial<MusicConfig>) => void;
+  onSoundscapeBalanceChange: (balance: number) => void;
   onBinauralChange: (patch: Partial<BinauralConfig>) => void;
   onNeuralChange: (patch: Partial<NeuralDspConfig>) => void;
   autoRelaxOnBreak: boolean;
   onToggleAutoRelax: () => void;
-  pinnedAtmospheres: readonly [AtmosphereKey, AtmosphereKey, AtmosphereKey];
+  pinnedAtmospheres: readonly AtmosphereKey[];
   onPinnedAtmospheresChange: (slots: PinnedAtmosphereSlots) => void;
   presets: SavedPreset[];
   onLoadPreset: (config: AudioMixConfig, name: string) => void;
@@ -465,6 +462,7 @@ export function LabModal({
   onTogglePlay,
   onNoiseChange,
   onMusicChange,
+  onSoundscapeBalanceChange,
   onBinauralChange,
   onNeuralChange,
   autoRelaxOnBreak,
@@ -531,9 +529,23 @@ export function LabModal({
     (k) => config.noise[k] > 0.005,
   ).length;
   const isDefaultPins =
-    pinnedAtmospheres[0] === DEFAULT_PINNED_ATMOSPHERES[0] &&
-    pinnedAtmospheres[1] === DEFAULT_PINNED_ATMOSPHERES[1] &&
-    pinnedAtmospheres[2] === DEFAULT_PINNED_ATMOSPHERES[2];
+    pinnedAtmospheres.length === DEFAULT_PINNED_ATMOSPHERES.length &&
+    DEFAULT_PINNED_ATMOSPHERES.every((k, idx) => pinnedAtmospheres[idx] === k);
+
+  const soundscapeBalance =
+    config.music.source === 'ambient'
+      ? 0
+      : config.music.source === 'lofi'
+        ? 1
+        : Math.max(0, Math.min(1, config.music.hybridBalance));
+  const soundscapeLabel =
+    config.music.source === 'ambient'
+      ? 'Ambient'
+      : config.music.source === 'lofi'
+        ? 'Lo-Fi'
+        : 'Hybrid';
+  const isLofiMuted = config.music.source === 'ambient';
+  const isAmbientMuted = config.music.source === 'lofi';
 
   const bandInfo = getBinauralBand(config.binaural.beatHz);
   const displayCarrier =
@@ -563,47 +575,32 @@ export function LabModal({
     }
   };
 
-  const handlePinClick = (key: AtmosphereKey) => {
-    const existingIdx = pinnedAtmospheres.indexOf(key);
-    const meta = ATMOSPHERE_CATALOG[key];
-    if (existingIdx !== -1) {
-      if (existingIdx === 0) {
-        onNotify(
-          `${meta.label} is pinned in Slot 1 — pin any other texture to swap`,
-        );
-        return;
-      }
-      // Move pinned slot to Slot 1 for intuitive ordering
-      const reordered = [
-        key,
-        ...pinnedAtmospheres.filter((k) => k !== key),
-      ] as PinnedAtmosphereSlots;
-      onTriggerFoley?.('toggle');
-      onPinnedAtmospheresChange(reordered);
-      onNotify(`Moved ${meta.label} to Sanctuary Slot 1`);
+  const handleUnpin = (key: AtmosphereKey) => {
+    if (!pinnedAtmospheres.includes(key)) return;
+    onTriggerFoley?.('toggle');
+    onPinnedAtmospheresChange(pinnedAtmospheres.filter((k) => k !== key));
+  };
+
+  const handlePinToggle = (key: AtmosphereKey) => {
+    if (pinnedAtmospheres.includes(key)) {
+      handleUnpin(key);
       return;
     }
 
-    // FIFO pin: shifts oldest slot 1 out, places newly pinned texture in slot 3
-    const nextSlots: PinnedAtmosphereSlots = [
-      pinnedAtmospheres[1],
-      pinnedAtmospheres[2],
-      key,
-    ];
+    if (pinnedAtmospheres.length >= 3) {
+      onNotify('Unpin one sound first (max 3)');
+      return;
+    }
+
     onTriggerFoley?.('toggle');
-    onPinnedAtmospheresChange(nextSlots);
-    onNotify(`Pinned ${meta.label} to Sanctuary`);
+    onPinnedAtmospheresChange([...pinnedAtmospheres, key]);
   };
 
   const handleResetPins = () => {
     if (isDefaultPins) return;
     onTriggerFoley?.('toggle');
-    onPinnedAtmospheresChange([
-      DEFAULT_PINNED_ATMOSPHERES[0],
-      DEFAULT_PINNED_ATMOSPHERES[1],
-      DEFAULT_PINNED_ATMOSPHERES[2],
-    ]);
-    onNotify('Sanctuary faders reset to Brown, Rain, Vinyl');
+    onPinnedAtmospheresChange([...DEFAULT_PINNED_ATMOSPHERES]);
+    onNotify('Pinned sounds reset to Brown, Rain, Vinyl');
   };
 
   const handleSaveMixSubmit = async (event: FormEvent) => {
@@ -718,7 +715,7 @@ export function LabModal({
               {
                 id: 'music' as const,
                 label: 'Music',
-                badge: !config.music.drumsEnabled ? 'Drumless' : null,
+                badge: null,
               },
               {
                 id: 'neural' as const,
@@ -769,26 +766,42 @@ export function LabModal({
           aria-labelledby={`lab-tab-${activeTab}`}
           className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5"
         >
-          {/* TAB 1: ATMOSPHERE (10 Procedural Stereo Textures + 3-Slot Sanctuary Pinning) */}
+          {/* TAB 1: ATMOSPHERE (10 Procedural Stereo Textures + Unnumbered Max-3 Pinning) */}
           {activeTab === 'atmosphere' ? (
             <div className="flex flex-col gap-4">
               {/* Top Sanctuary Pin Summary Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[var(--rule)]/80 bg-[var(--paper-elevated)]">
                 <div className="flex flex-wrap items-center gap-2 font-mono-tech text-[11px]">
                   <span className="text-[var(--ink-muted)]">
-                    Pinned to Sanctuary (3 slots):
+                    Pinned (max 3 slots):
                   </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {pinnedAtmospheres.map((key, idx) => (
-                      <span
-                        key={key}
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)] text-[10.5px]"
-                      >
-                        <span className="font-bold">{idx + 1}</span>
-                        <span>{ATMOSPHERE_CATALOG[key].shortLabel}</span>
-                      </span>
-                    ))}
-                  </div>
+                  {pinnedAtmospheres.length === 0 ? (
+                    <span className="font-display italic text-[13px] text-[var(--ink-faint)]">
+                      None pinned — tap any pin below
+                    </span>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {pinnedAtmospheres.map((key) => {
+                        const meta = ATMOSPHERE_CATALOG[key];
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => handleUnpin(key)}
+                            aria-label={`Unpin ${meta.label} from main strip`}
+                            title={`Unpin ${meta.label}`}
+                            className="appearance-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)] hover:border-[var(--accent)] text-[10.5px] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+                          >
+                            <span>{meta.shortLabel}</span>
+                            <X
+                              className="h-2.5 w-2.5 opacity-75"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -807,8 +820,8 @@ export function LabModal({
                   const meta = ATMOSPHERE_CATALOG[key];
                   const level = config.noise[key] ?? 0;
                   const active = level > 0.005;
-                  const pinIndex = pinnedAtmospheres.indexOf(key);
-                  const isPinned = pinIndex !== -1;
+                  const isPinned = pinnedAtmospheres.includes(key);
+                  const atPinLimit = !isPinned && pinnedAtmospheres.length >= 3;
 
                   return (
                     <div
@@ -821,32 +834,34 @@ export function LabModal({
                           : 'border-[var(--rule)]/70 bg-[var(--paper-elevated)]/65 hover:border-[var(--rule-strong)]'
                       }`}
                     >
-                      {/* Top-right Pin-to-Sanctuary Toggle */}
+                      {/* Top-right Unnumbered Pin / Unpin Toggle */}
                       <button
                         type="button"
-                        onClick={() => handlePinClick(key)}
+                        onClick={() => handlePinToggle(key)}
                         aria-pressed={isPinned}
                         aria-label={
                           isPinned
-                            ? `${meta.label} pinned to Sanctuary slot ${pinIndex + 1}`
-                            : `Pin ${meta.label} to Sanctuary`
+                            ? `Unpin ${meta.label} from main strip`
+                            : `Pin ${meta.label} to main strip`
                         }
                         title={
                           isPinned
-                            ? `Pinned in Sanctuary slot ${pinIndex + 1}`
-                            : `Pin ${meta.label} to Sanctuary`
+                            ? 'Unpin from main strip'
+                            : atPinLimit
+                              ? 'Max 3 pinned — unpin one first'
+                              : 'Pin to main strip'
                         }
-                        className={`appearance-none absolute top-1.5 right-1.5 inline-flex items-center justify-center min-w-[20px] h-[20px] px-1 rounded-[2px] border font-mono-tech text-[10px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                        className={`appearance-none absolute top-1.5 right-1.5 inline-flex items-center justify-center w-[20px] h-[20px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                           isPinned
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)]'
                             : 'border-transparent bg-transparent text-[var(--ink-faint)] hover:border-[var(--rule)] hover:text-[var(--ink)]'
                         }`}
                       >
-                        {isPinned ? (
-                          <span>{pinIndex + 1}</span>
-                        ) : (
-                          <Pin className="h-3 w-3" strokeWidth={1.4} aria-hidden="true" />
-                        )}
+                        <Pin
+                          className="h-3 w-3"
+                          strokeWidth={isPinned ? 1.65 : 1.35}
+                          aria-hidden="true"
+                        />
                       </button>
 
                       {/* Clickable Icon + Label Toggle */}
@@ -897,129 +912,207 @@ export function LabModal({
             </div>
           ) : null}
 
-          {/* TAB 2: MUSIC (Full Synth & Groove Instrument Bench) */}
+          {/* TAB 2: MUSIC (Soundscape Blend + Lo-Fi + Ambient + Shared Instrument Bench) */}
           {activeTab === 'music' ? (
-            <div className="flex flex-col gap-5">
-              {/* Hero Lo-Fi Drum Engine Toggle */}
-              <div
-                className={`flex items-center justify-between gap-4 px-3.5 py-3 rounded-[2px] border transition-colors ${
-                  !config.music.drumsEnabled
-                    ? 'border-[var(--accent)] bg-[var(--accent-wash)]'
-                    : 'border-[var(--rule)] bg-[var(--paper-elevated)]'
-                }`}
-              >
-                <div className="flex flex-col gap-0.5">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
-                      Drums
-                    </span>
-                    <span
-                      className={`font-mono-tech text-[10px] uppercase tracking-[0.08em] px-1.5 py-px rounded-[2px] border ${
-                        config.music.drumsEnabled
-                          ? 'border-[var(--rule)] text-[var(--ink-muted)]'
-                          : 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
-                      }`}
-                    >
-                      {config.music.drumsEnabled ? 'On' : 'Drumless'}
-                    </span>
-                  </div>
-                  <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
-                    Turn off for pure drumless Lo-Fi chords, bass &amp; kalimba
+            <div className="flex flex-col gap-4">
+              {/* Slim Soundscape Blend Bar (Ambient <-> Lo-Fi) */}
+              <div className="flex flex-col gap-1.5 px-3.5 py-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]">
+                <div className="flex items-baseline justify-between gap-2 font-mono-tech text-[11px]">
+                  <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                    Soundscape Blend
+                  </span>
+                  <span className="font-bold text-[var(--accent)]">
+                    {soundscapeLabel}
                   </span>
                 </div>
-
-                <InkSwitch
-                  checked={config.music.drumsEnabled}
-                  onChange={(next) => onMusicChange({ drumsEnabled: next })}
-                  ariaLabel="Toggle Lo-Fi Drums"
+                <InkRange
+                  value={soundscapeBalance}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  onChange={onSoundscapeBalanceChange}
+                  ariaLabel="Soundscape blend from Ambient to Lo-Fi"
                 />
+                <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                  <span>Ambient</span>
+                  <span>Lo-Fi</span>
+                </div>
               </div>
 
-              {/* Groove Pocket & Keys Timbre */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Group 1: Lo-Fi Instrument Bench */}
+              <section
+                aria-label="Lo-Fi Controls"
+                className="flex flex-col gap-3.5 p-3.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
+                    Lo-Fi
+                  </span>
+                  {isLofiMuted ? (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tech text-[10.5px] text-[var(--ink-faint)]">
+                        Muted at 100% Ambient
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onSoundscapeBalanceChange(0.55)}
+                        className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--accent)] bg-[var(--accent-wash)] font-mono-tech text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+                      >
+                        Blend in Lo-Fi
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+
                 <div
-                  className={`flex flex-col gap-2 transition-opacity ${
-                    config.music.drumsEnabled ? 'opacity-100' : 'opacity-45'
+                  className={`flex flex-col gap-3.5 transition-opacity ${
+                    isLofiMuted ? 'opacity-65' : 'opacity-100'
                   }`}
                 >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                      Groove Pocket
-                    </span>
-                    {!config.music.drumsEnabled ? (
-                      <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
-                        Drums off
+                  {/* Clean Drums Toggle (no redundant ON/DRUMLESS pill badge) */}
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink)]">
+                        Drums
                       </span>
-                    ) : null}
+                      <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
+                        Turn off for pure drumless Lo-Fi chords, bass &amp; kalimba
+                      </span>
+                    </div>
+
+                    <InkSwitch
+                      checked={config.music.drumsEnabled}
+                      onChange={(next) => onMusicChange({ drumsEnabled: next })}
+                      ariaLabel="Toggle Lo-Fi Drums"
+                    />
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {GROOVE_OPTIONS.map((opt) => {
-                      const active = config.music.lofiGroove === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => onMusicChange({ lofiGroove: opt.value })}
-                          className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
-                              : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+
+                  {/* Groove Pocket & Keys Timbre */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div
+                      className={`flex flex-col gap-2 transition-opacity ${
+                        config.music.drumsEnabled ? 'opacity-100' : 'opacity-45'
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                          Groove Pocket
+                        </span>
+                        {!config.music.drumsEnabled ? (
+                          <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                            Drums off
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {GROOVE_OPTIONS.map((opt) => {
+                          const active = config.music.lofiGroove === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                onMusicChange({ lofiGroove: opt.value })
+                              }
+                              className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                                active
+                                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
+                                  : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        Keys Timbre
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TIMBRE_OPTIONS.map((opt) => {
+                          const active = config.music.lofiTimbre === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                onMusicChange({ lofiTimbre: opt.value })
+                              }
+                              className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                                active
+                                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
+                                  : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Tempo (BPM 60 - 96) */}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                      <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        Tempo
+                      </span>
+                      <span className="font-bold text-[var(--ink)]">
+                        {Math.round(config.music.bpm)} BPM
+                      </span>
+                    </div>
+                    <InkRange
+                      value={config.music.bpm}
+                      min={60}
+                      max={96}
+                      step={1}
+                      onChange={(bpm) => onMusicChange({ bpm })}
+                      ariaLabel="Tempo BPM"
+                    />
+                    <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                      <span>60</span>
+                      <span>96</span>
+                    </div>
                   </div>
                 </div>
+              </section>
 
-                <div className="flex flex-col gap-2">
-                  <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                    Keys Timbre
+              {/* Group 2: Ambient Soundscape Bench */}
+              <section
+                aria-label="Ambient Controls"
+                className="flex flex-col gap-2.5 p-3.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
+                    Ambient
                   </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {TIMBRE_OPTIONS.map((opt) => {
-                      const active = config.music.lofiTimbre === opt.value;
-                      return (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => onMusicChange({ lofiTimbre: opt.value })}
-                          className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
-                              : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Lead Melody Toggle + Ambient Texture Chapter */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-                <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-[2px] border border-[var(--rule)]/80 bg-[var(--paper-elevated)]/65">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink)]">
-                      Lead Melody
-                    </span>
-                    <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
-                      Generative piano &amp; kalimba phrases
-                    </span>
-                  </div>
-                  <InkSwitch
-                    checked={config.music.melodyEnabled}
-                    onChange={(next) => onMusicChange({ melodyEnabled: next })}
-                    ariaLabel="Toggle Generative Lead Melody"
-                  />
+                  {isAmbientMuted ? (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tech text-[10.5px] text-[var(--ink-faint)]">
+                        Muted at 100% Lo-Fi
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onSoundscapeBalanceChange(0.45)}
+                        className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--accent)] bg-[var(--accent-wash)] font-mono-tech text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+                      >
+                        Blend in Ambient
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
 
-                <div className="flex flex-col gap-2">
+                <div
+                  className={`flex flex-col gap-2 transition-opacity ${
+                    isAmbientMuted ? 'opacity-65' : 'opacity-100'
+                  }`}
+                >
                   <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                     Ambient Texture
                   </span>
@@ -1046,104 +1139,107 @@ export function LabModal({
                     })}
                   </div>
                 </div>
-              </div>
+              </section>
 
-              {/* Hairline Divider */}
-              <div className="h-px bg-[var(--rule)]/70" />
+              {/* Group 3: Shared Musical Controls */}
+              <section
+                aria-label="Shared Musical Controls"
+                className="flex flex-col gap-3.5 p-3.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
+              >
+                <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
+                  Shared
+                </span>
 
-              {/* Tempo, Warmth/Brightness, Musical Key & Music Volume */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
-                    <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                      Tempo
+                {/* Melody Toggle */}
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink)]">
+                      Melody
                     </span>
-                    <span className="font-bold text-[var(--ink)]">
-                      {Math.round(config.music.bpm)} BPM
-                    </span>
-                  </div>
-                  <InkRange
-                    value={config.music.bpm}
-                    min={60}
-                    max={96}
-                    step={1}
-                    onChange={(bpm) => onMusicChange({ bpm })}
-                    ariaLabel="Tempo BPM"
-                  />
-                  <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
-                    <span>60</span>
-                    <span>96</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
-                    <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                      Warmth / Brightness
-                    </span>
-                    <span className="font-bold text-[var(--ink)]">
-                      {Math.round(config.music.brightness * 100)}%
+                    <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
+                      Piano phrases, arpeggios &amp; melodic motifs
                     </span>
                   </div>
-                  <InkRange
-                    value={config.music.brightness}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(brightness) => onMusicChange({ brightness })}
-                    ariaLabel="Warmth and Brightness"
-                  />
-                  <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
-                    <span>Dark Warm</span>
-                    <span>Open Air</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                    Musical Key
-                  </span>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {KEY_OPTIONS.map((opt) => {
-                      const active = config.music.keyIndex === opt.index;
-                      return (
-                        <button
-                          key={opt.index}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => onMusicChange({ keyIndex: opt.index })}
-                          className={`appearance-none py-1.5 px-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
-                              : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
-                    <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                      Music Volume
-                    </span>
-                    <span className="font-bold text-[var(--ink)]">
-                      {Math.round(config.music.volume * 100)}%
-                    </span>
-                  </div>
-                  <InkRange
-                    value={config.music.volume}
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    onChange={(volume) => onMusicChange({ volume })}
-                    ariaLabel="Music Volume"
+                  <InkSwitch
+                    checked={config.music.melodyEnabled}
+                    onChange={(next) => onMusicChange({ melodyEnabled: next })}
+                    ariaLabel="Toggle Melody"
                   />
                 </div>
-              </div>
+
+                {/* Warmth/Brightness, Musical Key & Music Volume */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                      <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        Warmth / Brightness
+                      </span>
+                      <span className="font-bold text-[var(--ink)]">
+                        {Math.round(config.music.brightness * 100)}%
+                      </span>
+                    </div>
+                    <InkRange
+                      value={config.music.brightness}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(brightness) => onMusicChange({ brightness })}
+                      ariaLabel="Warmth and Brightness"
+                    />
+                    <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                      <span>Dark Warm</span>
+                      <span>Open Air</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                      <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        Music Volume
+                      </span>
+                      <span className="font-bold text-[var(--ink)]">
+                        {Math.round(config.music.volume * 100)}%
+                      </span>
+                    </div>
+                    <InkRange
+                      value={config.music.volume}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      onChange={(volume) => onMusicChange({ volume })}
+                      ariaLabel="Music Volume"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 flex flex-col gap-2">
+                    <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      Musical Key
+                    </span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {KEY_OPTIONS.map((opt) => {
+                        const active = config.music.keyIndex === opt.index;
+                        return (
+                          <button
+                            key={opt.index}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              onMusicChange({ keyIndex: opt.index })
+                            }
+                            className={`appearance-none py-1.5 px-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
+                                : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </section>
             </div>
           ) : null}
 

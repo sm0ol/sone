@@ -1023,6 +1023,23 @@ export class LofiSynth {
     sixteenthSec: number,
     dynBreath: number
   ): void {
+    // When Melody is disabled, strictly hold calm sustained chord comping on beat 1 only
+    // (no arpeggiated single-note runs, no upper-voice fills, no kalimba sparkles)
+    if (!this.melodyEnabled) {
+      if (stepInBar === 0) {
+        this.triggerKeyChord(
+          timbre,
+          voicing,
+          stepTime,
+          sixteenthSec * 16.0,
+          0.66 * dynBreath,
+          0.022,
+          false
+        );
+      }
+      return;
+    }
+
     switch (style) {
       case 'rolled-strum': {
         if (stepInBar === 0) {

@@ -32,7 +32,7 @@ interface SanctuaryViewProps {
   onDepthChange: (depth: number) => void;
   onIntensityChange?: (level: IntensityLevel) => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
-  pinnedAtmospheres?: readonly [AtmosphereKey, AtmosphereKey, AtmosphereKey];
+  pinnedAtmospheres?: readonly AtmosphereKey[];
   onMasterVolumeChange: (volume: number) => void;
   timerState: TimerState;
   timerHeld?: boolean;
@@ -283,9 +283,18 @@ export function SanctuaryView({
     lastVolumeRef.current = config.masterVolume;
   }
 
-  const pinnedAtmosphereItems = pinnedAtmospheres.map(
-    (key) => ATMOSPHERE_CATALOG[key],
-  );
+  const pinnedAtmosphereItems = pinnedAtmospheres
+    .slice(0, 3)
+    .map((key) => ATMOSPHERE_CATALOG[key]);
+
+  const faderBankMobileLayoutClass =
+    pinnedAtmosphereItems.length === 3
+      ? 'grid grid-cols-[1fr_1fr_1fr_1px_1fr] max-w-[360px]'
+      : pinnedAtmosphereItems.length === 2
+        ? 'grid grid-cols-[1fr_1fr_1px_1fr] max-w-[290px]'
+        : pinnedAtmosphereItems.length === 1
+          ? 'grid grid-cols-[1fr_1px_1fr] max-w-[210px]'
+          : 'flex items-center justify-center gap-5 max-w-[280px]';
 
   const handleTimerChip = (val: TimerChipId) => {
     if (val === 'infinite') {
@@ -758,22 +767,32 @@ export function SanctuaryView({
             }}
           />
 
-          {/* 4-Channel Vertical Ink Fader Bank: 3 Pinned Atmospheres | Volume */}
+          {/* Vertical Ink Fader Bank: 0..3 Pinned Atmospheres | Volume */}
           <div
             aria-label="Atmosphere and Volume Faders"
-            className="grid grid-cols-[1fr_1fr_1fr_1px_1fr] items-center justify-items-center w-full max-w-[360px] mx-auto md:flex md:items-center md:gap-3.5 lg:gap-5 md:w-auto md:max-w-none md:mx-0"
+            className={`${faderBankMobileLayoutClass} items-center justify-items-center w-full mx-auto md:flex md:items-center md:gap-3.5 lg:gap-5 md:w-auto md:max-w-none md:mx-0`}
           >
-            {pinnedAtmosphereItems.map((item) => (
-              <VerticalInkFader
-                key={item.key}
-                label={item.shortLabel}
-                value={config.noise[item.key] ?? 0}
-                onChange={(next) => handleAtmosphereLevel(item.key, next)}
-                onToggle={() => toggleAtmosphere(item.key, item.defaultLevel)}
-                tone="accent"
-                ariaLabel={`${item.label} atmosphere level`}
-              />
-            ))}
+            {pinnedAtmosphereItems.length === 0 ? (
+              <button
+                type="button"
+                onClick={onOpenLab}
+                className="appearance-none bg-transparent border-0 px-1 py-2 font-mono-tech text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline transition-colors text-center max-w-[110px] leading-snug"
+              >
+                Pin sounds in The Lab
+              </button>
+            ) : (
+              pinnedAtmosphereItems.map((item) => (
+                <VerticalInkFader
+                  key={item.key}
+                  label={item.shortLabel}
+                  value={config.noise[item.key] ?? 0}
+                  onChange={(next) => handleAtmosphereLevel(item.key, next)}
+                  onToggle={() => toggleAtmosphere(item.key, item.defaultLevel)}
+                  tone="accent"
+                  ariaLabel={`${item.label} atmosphere level`}
+                />
+              ))
+            )}
 
             {/* Fading Vertical Hairline Divider: [Atmosphere] | [Volume] */}
             <div

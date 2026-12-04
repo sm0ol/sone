@@ -223,9 +223,7 @@ export function usePersistence(): UsePersistenceResult {
   );
   const [viewMode, setViewModeState] = useState<ViewMode>('sanctuary');
   const [pinnedAtmospheres, setPinnedAtmospheresState] =
-    useState<PinnedAtmospheres>(
-      () => [...DEFAULT_PINNED_ATMOSPHERES] as PinnedAtmospheres,
-    );
+    useState<PinnedAtmospheres>(() => [...DEFAULT_PINNED_ATMOSPHERES]);
   const [presets, setPresets] = useState<SavedPreset[]>([]);
   const [sessions, setSessions] = useState<FocusSessionRecord[]>([]);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(

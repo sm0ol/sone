@@ -283,6 +283,7 @@ export class AmbientSynth {
   private variationIndex = 0;
   private chapterIndex = 0;
   private chapterSetting: AmbientChapterSetting = 'auto';
+  private melodyEnabled = true;
   private chordIndex = 0;
   private arpStep = 0;
   private contourIndex = 0;
@@ -486,13 +487,15 @@ export class AmbientSynth {
     keyIndex: number,
     brightness: number,
     mixGain: number,
-    ambientChapter: AmbientChapterSetting = 'auto'
+    ambientChapter: AmbientChapterSetting = 'auto',
+    melodyEnabled = true
   ): void {
     if (this.disposed) return;
 
     this.keyIndex = normalizeKeyIndex(keyIndex);
     this.brightness = clamp(brightness, 0, 1);
     this.chapterSetting = ambientChapter;
+    this.melodyEnabled = melodyEnabled;
     this.active = true;
 
     const now = this.ctx.currentTime;
@@ -535,7 +538,8 @@ export class AmbientSynth {
     keyIndex: number,
     brightness: number,
     mixGain: number,
-    ambientChapter?: AmbientChapterSetting
+    ambientChapter?: AmbientChapterSetting,
+    melodyEnabled?: boolean
   ): void {
     if (this.disposed) return;
     const now = this.ctx.currentTime;
@@ -546,6 +550,9 @@ export class AmbientSynth {
       ambientChapter !== undefined && ambientChapter !== this.chapterSetting;
     if (ambientChapter !== undefined) {
       this.chapterSetting = ambientChapter;
+    }
+    if (melodyEnabled !== undefined) {
+      this.melodyEnabled = melodyEnabled;
     }
 
     if (nextKey !== this.keyIndex) {
@@ -568,6 +575,11 @@ export class AmbientSynth {
     if (this.active) {
       smoothParam(this.outputNode.gain, clamp(mixGain, 0, 1), now, 0.07);
     }
+  }
+
+  setMelodyEnabled(enabled: boolean): void {
+    if (this.disposed) return;
+    this.melodyEnabled = Boolean(enabled);
   }
 
   /**
@@ -658,8 +670,8 @@ export class AmbientSynth {
       env.linearRampToValueAtTime(peak * 0.86, now + bloomSec + holdSec);
       env.exponentialRampToValueAtTime(0.0008, now + bloomSec + holdSec + decaySec);
 
-      // Float a soft rolled Rhodes chord cloud during bloom or open air for genuine musical warmth
-      if (isAudible && Math.random() < chapter.rhodesCloudProb) {
+      // Float a soft rolled Rhodes chord cloud during bloom when melody is enabled
+      if (isAudible && this.melodyEnabled && Math.random() < chapter.rhodesCloudProb) {
         const rhodesDelay = 0.65 + Math.random() * 1.4;
         this.triggerRhodesCloud(chord, now + rhodesDelay, chapter);
       }
@@ -690,8 +702,8 @@ export class AmbientSynth {
       this.nextDroneBreathTime = now + inhaleSec + sustainSec + exhaleSec + restSec;
     }
 
-    // 3. Organic Pentatonic Melodic Contours / Crystalline Droplet Phrases
-    if (isAudible && now >= this.nextPhraseTime) {
+    // 3. Organic Pentatonic Melodic Contours / Crystalline Droplet Phrases (muted when melodyEnabled is false)
+    if (isAudible && this.melodyEnabled && now >= this.nextPhraseTime) {
       if (chapter.crystallineArp) {
         const phraseDur = this.scheduleCrystallineArpPhrase(now + 0.05, chapter);
         this.nextPhraseTime =

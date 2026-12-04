@@ -15,7 +15,7 @@ export interface KvEntry {
 }
 
 export type ViewMode = 'sanctuary' | 'lab';
-export type PinnedAtmospheres = [AtmosphereKey, AtmosphereKey, AtmosphereKey];
+export type PinnedAtmospheres = AtmosphereKey[];
 
 export class OpenBrainDB extends Dexie {
   presets!: EntityTable<SavedPreset, 'id'>;
@@ -78,32 +78,22 @@ function isAtmosphereKey(value: unknown): value is AtmosphereKey {
 }
 
 /**
- * Validates and normalizes 3 unique pinned Sanctuary atmosphere slots,
- * filling any missing or invalid entries from DEFAULT_PINNED_ATMOSPHERES.
+ * Validates and normalizes 0–3 unique pinned Sanctuary atmosphere slots.
+ * Falls back to DEFAULT_PINNED_ATMOSPHERES only when unset or non-array;
+ * preserves intentionally empty or partial arrays (0, 1, or 2 slots).
  */
 export function sanitizePinnedAtmospheres(raw: unknown): PinnedAtmospheres {
+  if (raw === undefined || raw === null || !Array.isArray(raw)) {
+    return [...DEFAULT_PINNED_ATMOSPHERES];
+  }
   const unique: AtmosphereKey[] = [];
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      if (isAtmosphereKey(item) && !unique.includes(item)) {
-        unique.push(item);
-        if (unique.length === 3) break;
-      }
+  for (const item of raw) {
+    if (isAtmosphereKey(item) && !unique.includes(item)) {
+      unique.push(item);
+      if (unique.length === 3) break;
     }
   }
-  for (const fallback of DEFAULT_PINNED_ATMOSPHERES) {
-    if (unique.length === 3) break;
-    if (!unique.includes(fallback)) {
-      unique.push(fallback);
-    }
-  }
-  for (const fallback of ATMOSPHERE_KEYS) {
-    if (unique.length === 3) break;
-    if (!unique.includes(fallback)) {
-      unique.push(fallback);
-    }
-  }
-  return [unique[0], unique[1], unique[2]];
+  return unique;
 }
 
 function createStarterPresets(now: number): SavedPreset[] {

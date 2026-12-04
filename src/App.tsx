@@ -866,9 +866,8 @@ export function App() {
     }
     const pins = persistence.pinnedAtmospheres;
     if (
-      pins[0] !== DEFAULT_PINNED_ATMOSPHERES[0] ||
-      pins[1] !== DEFAULT_PINNED_ATMOSPHERES[1] ||
-      pins[2] !== DEFAULT_PINNED_ATMOSPHERES[2]
+      pins.length !== DEFAULT_PINNED_ATMOSPHERES.length ||
+      DEFAULT_PINNED_ATMOSPHERES.some((k, idx) => pins[idx] !== k)
     ) {
       count += 1;
     }
@@ -1015,26 +1014,32 @@ export function App() {
           </footer>
         </>
       )}
-
-      {/* Paper-Slip Update Prompt or Status Toast */}
-      {updateReady ? (
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-          className="fixed bottom-5 right-5 z-40 paper-toast cursor-pointer hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
-        >
-          New version ready — Tap to reload
-        </button>
-      ) : toastMessage ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 right-5 z-40 paper-toast"
-        >
-          {toastMessage}
-        </div>
-      ) : null}
       </div>
+
+      {/* Paper-Slip Update Prompt or Status Toast (portaled to document.body at z-[60] above modal backdrops) */}
+      {updateReady
+        ? createPortal(
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="fixed bottom-5 right-5 z-[60] paper-toast cursor-pointer hover:border-[var(--accent)] hover:text-[var(--accent)] transition-colors"
+            >
+              New version ready — Tap to reload
+            </button>,
+            document.body,
+          )
+        : toastMessage
+          ? createPortal(
+              <div
+                role="status"
+                aria-live="polite"
+                className="fixed bottom-5 right-5 z-[60] paper-toast"
+              >
+                {toastMessage}
+              </div>,
+              document.body,
+            )
+          : null}
 
       <LabModal
         open={labOpen}
@@ -1045,6 +1050,7 @@ export function App() {
         onTogglePlay={handleTogglePlay}
         onNoiseChange={handleNoiseChange}
         onMusicChange={handleMusicChange}
+        onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
         onBinauralChange={handleBinauralChange}
         onNeuralChange={handleNeuralChange}
         autoRelaxOnBreak={autoRelaxOnBreak}

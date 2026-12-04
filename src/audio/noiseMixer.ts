@@ -75,7 +75,6 @@ export class NoiseMixer {
 
   // Lazy start flags for channel-specific LFOs
   private rainLfosStarted = false;
-  private fireLfosStarted = false;
   private windLfosStarted = false;
   private wavesLfosStarted = false;
 
@@ -186,32 +185,27 @@ export class NoiseMixer {
     vinylLp.connect(this.outputNode);
     this.extraNodes.push(vinylLp);
 
-    // 6. Fire: warm fireplace hearth LP + gentle convective draft swell
+    // 6. Fire: clean 55 Hz HP (no sub mud) -> +2.2 dB @ 3.8 kHz crackle presence -> 9.8 kHz LP
     const fireGain = ctx.createGain();
     fireGain.gain.value = 0;
+    const fireHp = ctx.createBiquadFilter();
+    fireHp.type = 'highpass';
+    fireHp.frequency.value = 55;
+    fireHp.Q.value = 0.7;
+    const firePresence = ctx.createBiquadFilter();
+    firePresence.type = 'peaking';
+    firePresence.frequency.value = 3800;
+    firePresence.Q.value = 0.7;
+    firePresence.gain.value = 2.2;
     const fireLp = ctx.createBiquadFilter();
     fireLp.type = 'lowpass';
-    fireLp.frequency.value = 6400;
+    fireLp.frequency.value = 9800;
     fireLp.Q.value = 0.55;
-    const fireWarmPeak = ctx.createBiquadFilter();
-    fireWarmPeak.type = 'lowshelf';
-    fireWarmPeak.frequency.value = 240;
-    fireWarmPeak.gain.value = 2.8;
-    const fireDraftGain = ctx.createGain();
-    fireDraftGain.gain.value = 0.9;
-    const fireDraftLfo = ctx.createOscillator();
-    fireDraftLfo.type = 'sine';
-    fireDraftLfo.frequency.value = 0.18;
-    const fireDraftDepth = ctx.createGain();
-    fireDraftDepth.gain.value = 0.14;
-    fireDraftLfo.connect(fireDraftDepth);
-    fireDraftDepth.connect(fireDraftGain.gain);
-    fireGain.connect(fireWarmPeak);
-    fireWarmPeak.connect(fireLp);
-    fireLp.connect(fireDraftGain);
-    fireDraftGain.connect(this.outputNode);
-    this.extraNodes.push(fireLp, fireWarmPeak, fireDraftGain, fireDraftDepth);
-    this.lfos.push(fireDraftLfo);
+    fireGain.connect(fireHp);
+    fireHp.connect(firePresence);
+    firePresence.connect(fireLp);
+    fireLp.connect(this.outputNode);
+    this.extraNodes.push(fireHp, firePresence, fireLp);
 
     // 7. Wind: sweeping pine-forest stereo gusts (0.055 Hz L / 0.082 Hz R sweeping 240–1150 Hz + pan drift)
     const windGain = ctx.createGain();
@@ -394,13 +388,7 @@ export class NoiseMixer {
         gain: fireGain,
         buffer: null,
         buildBuffer: () => this.buildFireBuffer(),
-        trim: 0.48,
-        onStartExtra: (now) => {
-          if (!this.fireLfosStarted) {
-            fireDraftLfo.start(now);
-            this.fireLfosStarted = true;
-          }
-        },
+        trim: 0.56,
       },
       wind: {
         key: 'wind',
@@ -804,103 +792,220 @@ export class NoiseMixer {
   }
 
   /**
-   * 6. Warm Fireplace Hearth (9s seamless stereo):
-   * - Layer 1: Low-frequency undulating flame roar (70–320 Hz convective turbulence)
-   * - Layer 2: Soft papery mid-band licking flames (400–1400 Hz flickering envelopes)
-   * - Layer 3: Stochastic cedar/pine ember crackles & snapping wood pops across L/R
+   * 6. Studio-Grade Crackling Cedar Fireplace (14s joint stereo seamless buffer):
+   * - Quiet, grounded ~85% mono-correlated warm hearth bed (60–220 Hz, slow random-walk draft — ZERO L/R sine tremolo!)
+   * - Subtle stochastic soft flame whoosh puffs (~0.8/sec, 150–520 Hz)
+   * - Foreground dry ember crackles (~30/sec), rapid same-spot cedar bark clusters (~6/sec, 3–7 snaps),
+   *   and warm hardwood sap pops (~2.5/sec with woody cavity ring + brief ember sizzle), all placed at
+   *   physical equal-power stereo positions across the hearth.
    */
   private buildFireBuffer(): AudioBuffer {
-    return createSeamlessStereoBuffer(this.ctx, 9.0, (ch, totalSamples, sampleRate) => {
-      const out = new Float32Array(totalSamples);
-      const durationSec = totalSamples / sampleRate;
+    const sampleRate = this.ctx.sampleRate;
+    const durationSec = 14.0;
+    const loopLength = Math.floor(sampleRate * durationSec);
+    const fadeSamples = Math.floor(sampleRate * 0.35);
+    const totalSamples = loopLength + fadeSamples;
 
-      let lpRoar = 0;
-      let hpSub = 0;
-      let lpFlame = 0;
-      let hpFlame = 0;
-      let flickerEnv = 0.5;
+    const left = new Float32Array(totalSamples);
+    const right = new Float32Array(totalSamples);
 
-      const phaseOffset = ch * 1.7;
+    const equalPowerPan = (pan: number): [number, number] => {
+      const p = clamp((pan + 1) * 0.5, 0, 1);
+      return [Math.cos(p * Math.PI * 0.5), Math.sin(p * Math.PI * 0.5)];
+    };
 
-      for (let i = 0; i < totalSamples; i++) {
-        const white = Math.random() * 2 - 1;
-        const tSec = i / sampleRate;
+    // 1. Quiet, grounded centered warm hearth bed (~85% mono correlated, slow random-walk draft, NO sine LFO!)
+    let monoLp = 0;
+    let monoHp = 0;
+    let sideLpL = 0;
+    let sideLpR = 0;
+    let draftWalk = 0.96;
+    let draftTarget = 0.96;
+    let nextDraftUpdate = Math.floor(sampleRate * 1.4);
 
-        // Layer 1: Rich low roaring flame bed (~70–320 Hz) with slow organic draft swells
-        lpRoar += 0.042 * (white - lpRoar);
-        hpSub += 0.009 * (lpRoar - hpSub);
-        const roarCore = lpRoar - hpSub;
-        const draftSwell =
-          0.68 +
-          0.22 * Math.sin(tSec * 2.1 + phaseOffset) +
-          0.14 * Math.sin(tSec * 4.7 + ch * 0.8);
-
-        // Layer 2: Soft papery licking flames (~400–1400 Hz) with fast stochastic flicker
-        lpFlame += 0.19 * (white - lpFlame);
-        hpFlame += 0.065 * (lpFlame - hpFlame);
-        const flameCore = lpFlame - hpFlame;
-        const targetFlicker = 0.35 + 0.65 * Math.abs(Math.sin(tSec * 9.5 + phaseOffset));
-        flickerEnv += 0.0025 * (targetFlicker - flickerEnv);
-
-        out[i] = roarCore * 1.35 * draftSwell + flameCore * 0.42 * flickerEnv;
+    for (let i = 0; i < totalSamples; i++) {
+      if (i >= nextDraftUpdate) {
+        draftTarget = 0.8 + Math.random() * 0.35;
+        nextDraftUpdate = i + Math.floor(sampleRate * (1.2 + Math.random() * 2.2));
       }
+      draftWalk += 0.00008 * (draftTarget - draftWalk);
 
-      // Layer 3: Realistic cedar/pine ember crackles & snapping wood pops (~11 events/sec/ch)
-      const crackleEvents = Math.floor(durationSec * 11);
-      for (let e = 0; e < crackleEvents; e++) {
-        const isWoodPop = Math.random() < 0.28;
-        const clusterCount = !isWoodPop && Math.random() < 0.42 ? 2 + Math.floor(Math.random() * 3) : 1;
-        let cursor = Math.floor(Math.random() * (totalSamples - 4800));
+      const wMono = Math.random() * 2 - 1;
+      monoLp += 0.028 * (wMono - monoLp);
+      monoHp += 0.0075 * (monoLp - monoHp);
+      const warmMono = (monoLp - monoHp) * 0.14 * draftWalk;
 
-        for (let k = 0; k < clusterCount; k++) {
-          if (cursor >= totalSamples - 400) break;
+      // Tiny ~15% stereo width whisper so the bed feels alive without any ear-to-ear motion
+      const wL = Math.random() * 2 - 1;
+      const wR = Math.random() * 2 - 1;
+      sideLpL += 0.032 * (wL - sideLpL);
+      sideLpR += 0.032 * (wR - sideLpR);
 
-          if (isWoodPop) {
-            // Warm resonant cedar wood snap (crisp spike + 2.5–5 ms woody body ring)
-            const len = Math.floor(sampleRate * (0.0028 + Math.random() * 0.0032));
-            const amp = 0.36 + Math.random() * 0.42;
-            const bodyFreq = 1100 + Math.random() * 1900;
-            const sign = Math.random() < 0.5 ? 1 : -1;
+      left[i] = warmMono + sideLpL * 0.022;
+      right[i] = warmMono + sideLpR * 0.022;
+    }
 
-            for (let j = 0; j < len && cursor + j < totalSamples; j++) {
-              const t = j / len;
-              const env = Math.exp(-t * 6.5);
-              const snap = j < 10 ? sign * (1 - j / 10) * 0.85 : 0;
-              const body = Math.sin((2 * Math.PI * bodyFreq * j) / sampleRate) * 0.65;
-              out[cursor + j] += (snap + body) * env * amp;
-            }
-          } else {
-            // Crisp fine ember crackle tick (0.4–1.4 ms)
-            const len = Math.max(12, Math.floor(sampleRate * (0.0004 + Math.random() * 0.001)));
-            const amp = (0.18 + Math.random() * 0.3) * (k === 0 ? 1 : 0.72);
-            const freq = 2200 + Math.random() * 2800;
-            const sign = Math.random() < 0.5 ? 1 : -1;
+    // 2. Subtle stochastic soft flame whoosh puffs (~0.8/sec, 0.35–0.85s smooth bell, 150–520 Hz)
+    const puffCount = Math.floor(durationSec * 0.8);
+    for (let p = 0; p < puffCount; p++) {
+      const len = Math.floor(sampleRate * (0.35 + Math.random() * 0.5));
+      const start = Math.floor(Math.random() * Math.max(1, totalSamples - len - 200));
+      const [panL, panR] = equalPowerPan((Math.random() * 2 - 1) * 0.25);
+      const amp = 0.14 + Math.random() * 0.12;
+      let lp = 0;
+      let hp = 0;
 
-            for (let j = 0; j < len && cursor + j < totalSamples; j++) {
-              const t = j / len;
-              const env = Math.pow(1 - t, 1.8) * Math.exp(-t * 4.0);
-              const wave = Math.sin((2 * Math.PI * freq * j) / sampleRate);
-              out[cursor + j] += sign * wave * env * amp;
-            }
-          }
+      for (let j = 0; j < len && start + j < totalSamples; j++) {
+        const u = j / len;
+        const env = Math.sin(u * Math.PI);
+        const bell = env * env;
+        const n = Math.random() * 2 - 1;
+        lp += 0.072 * (n - lp);
+        hp += 0.021 * (lp - hp);
+        const sample = (lp - hp) * bell * amp;
+        left[start + j] += sample * panL;
+        right[start + j] += sample * panR;
+      }
+    }
 
-          cursor += Math.floor(sampleRate * (0.015 + Math.random() * 0.055));
+    // Helper: stamp a single crisp dry ember crackle tick at an exact physical stereo pan
+    const addEmberTick = (
+      start: number,
+      panL: number,
+      panR: number,
+      amp: number,
+      durMs: number
+    ): void => {
+      const len = Math.max(6, Math.floor((sampleRate * durMs) / 1000));
+      if (start < 0 || start + len >= totalSamples) return;
+      const freq = 2600 + Math.random() * 4600;
+      const sign = Math.random() < 0.5 ? 1 : -1;
+      let prevNoise = 0;
+
+      for (let j = 0; j < len; j++) {
+        const u = j / len;
+        const env = Math.pow(1 - u, 2.0) * Math.exp(-u * 4.2);
+        const rawN = Math.random() * 2 - 1;
+        // High-pass diff for crisp broadband snap + damped 2.6–7.2 kHz micro-impulse
+        const hpSnap = (rawN - prevNoise) * 0.55;
+        prevNoise = rawN;
+        const ring = Math.sin((2 * Math.PI * freq * j) / sampleRate) * 0.55;
+        const s = sign * (hpSnap + ring) * env * amp;
+        left[start + j] += s * panL;
+        right[start + j] += s * panR;
+      }
+    };
+
+    // 3A. Fine dry ember crackles (~30/sec total across the hearth, wide dynamic range)
+    const fineCount = Math.floor(durationSec * 30);
+    for (let i = 0; i < fineCount; i++) {
+      const start = Math.floor(Math.random() * (totalSamples - 400));
+      const [panL, panR] = equalPowerPan((Math.random() * 2 - 1) * 0.55);
+      // Skewed natural distribution: mostly delicate quiet ticks, occasional crisp snaps
+      const r = Math.random();
+      const amp = r < 0.8 ? 0.08 + r * 0.28 : 0.42 + Math.random() * 0.42;
+      const durMs = 0.15 + Math.random() * 0.5;
+      addEmberTick(start, panL, panR, amp, durMs);
+    }
+
+    // 3B. Rapid cedar bark crackle clusters (~6/sec, 3–7 micro-snaps over 35–110 ms at SAME pan!)
+    const clusterCount = Math.floor(durationSec * 6);
+    for (let c = 0; c < clusterCount; c++) {
+      const clusterSpanSamples = Math.floor(sampleRate * (0.035 + Math.random() * 0.075));
+      const baseStart = Math.floor(
+        Math.random() * Math.max(1, totalSamples - clusterSpanSamples - 600)
+      );
+      const [panL, panR] = equalPowerPan((Math.random() * 2 - 1) * 0.52);
+      const snaps = 3 + Math.floor(Math.random() * 5); // 3..7 micro-snaps
+
+      for (let k = 0; k < snaps; k++) {
+        const offset = Math.floor(
+          ((k + Math.random() * 0.65) / snaps) * clusterSpanSamples
+        );
+        const amp = (0.24 + Math.random() * 0.48) * (k === 0 ? 1.0 : 0.72 + Math.random() * 0.35);
+        const durMs = 0.2 + Math.random() * 0.48;
+        addEmberTick(baseStart + offset, panL, panR, amp, durMs);
+      }
+    }
+
+    // 3C. Warm hardwood sap pops (~2.5/sec, pan [-0.45, +0.45]): snap + hollow woody cavity ring + 20ms sizzle
+    const popCount = Math.floor(durationSec * 2.5);
+    for (let p = 0; p < popCount; p++) {
+      const sizzleLen = Math.floor(sampleRate * 0.024);
+      const start = Math.floor(Math.random() * Math.max(1, totalSamples - sizzleLen - 400));
+      const [panL, panR] = equalPowerPan((Math.random() * 2 - 1) * 0.45);
+      const amp = 0.55 + Math.random() * 0.42;
+      const cavityFreq = 580 + Math.random() * 770; // 580–1350 Hz warm hollow wood body
+      const cavityLen = Math.floor(sampleRate * (0.006 + Math.random() * 0.008));
+      const snapSamples = Math.max(8, Math.floor(sampleRate * 0.00035));
+      const sign = Math.random() < 0.5 ? 1 : -1;
+      let prevN = 0;
+
+      for (let j = 0; j < sizzleLen && start + j < totalSamples; j++) {
+        let s = 0;
+
+        // Instant 0.35 ms broadband snap
+        if (j < snapSamples) {
+          const uSnap = j / snapSamples;
+          s += sign * (1 - uSnap) * 1.15;
         }
-      }
 
-      // Warm analog soft-clip normalization
-      let maxAbs = 0.001;
-      for (let i = 0; i < totalSamples; i++) {
-        out[i] = Math.tanh(out[i] * 1.18);
-        const a = Math.abs(out[i]);
-        if (a > maxAbs) maxAbs = a;
+        // Warm hollow woody cavity ring (6–14 ms exponential decay)
+        if (j < cavityLen) {
+          const uCav = j / cavityLen;
+          const envCav = Math.exp(-uCav * 4.8);
+          s += Math.sin((2 * Math.PI * cavityFreq * j) / sampleRate) * envCav * 0.62;
+        }
+
+        // Brief 20 ms crisp ember sizzle tail
+        const uSiz = j / sizzleLen;
+        const n = Math.random() * 2 - 1;
+        const hpN = n - prevN;
+        prevN = n;
+        s += hpN * Math.exp(-uSiz * 5.2) * 0.22;
+
+        const outSample = s * amp;
+        left[start + j] += outSample * panL;
+        right[start + j] += outSample * panR;
       }
-      const norm = 0.86 / maxAbs;
-      for (let i = 0; i < totalSamples; i++) {
-        out[i] *= norm;
+    }
+
+    // Equal-power seamless loop wrap + conservative normalization (zero clipping, crisp transients)
+    const buffer = this.ctx.createBuffer(2, loopLength, sampleRate);
+    const outL = buffer.getChannelData(0);
+    const outR = buffer.getChannelData(1);
+
+    let maxAbs = 0.001;
+    for (let i = 0; i < loopLength; i++) {
+      let sL: number;
+      let sR: number;
+      if (i < fadeSamples) {
+        const t = i / fadeSamples;
+        const fadeIn = Math.sin(t * Math.PI * 0.5);
+        const fadeOut = Math.cos(t * Math.PI * 0.5);
+        sL = left[i] * fadeIn + left[loopLength + i] * fadeOut;
+        sR = right[i] * fadeIn + right[loopLength + i] * fadeOut;
+      } else {
+        sL = left[i];
+        sR = right[i];
       }
-      return out;
-    });
+      sL = Math.tanh(sL * 1.08);
+      sR = Math.tanh(sR * 1.08);
+      outL[i] = sL;
+      outR[i] = sR;
+      const aL = Math.abs(sL);
+      const aR = Math.abs(sR);
+      if (aL > maxAbs) maxAbs = aL;
+      if (aR > maxAbs) maxAbs = aR;
+    }
+
+    const norm = 0.88 / maxAbs;
+    for (let i = 0; i < loopLength; i++) {
+      outL[i] *= norm;
+      outR[i] *= norm;
+    }
+
+    return buffer;
   }
 
   /**

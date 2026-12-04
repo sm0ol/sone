@@ -67,10 +67,10 @@ const UNDOCK_SCROLL_Y = 8;
 const DOCK_SCROLL_Y = 3;
 const LOGO_UNDOCK_MS = 360;
 const LOGO_DOCK_MS = 320;
-const LAB_UNDOCK_MS = 480;
-const LAB_DOCK_MS = 420;
 const CEL_UNDOCK_MS = 580;
 const CEL_DOCK_MS = 500;
+const LAB_UNDOCK_MS = CEL_UNDOCK_MS;
+const LAB_DOCK_MS = CEL_DOCK_MS;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -156,7 +156,7 @@ export function SoneHeader({
     const PINNED_LOGO_Y = 14;
     const PINNED_LAB_Y = 15.5; // 15.5+8.5 === 24px optical center matching Logo (14+10) and Celestial (17+7)
     const PINNED_CEL_Y = 17;
-    const LAB_CEL_OFFSET_X = 30; // ~28.5px center-to-center left of floating Sun/Moon (zero overlap)
+    const LAB_CEL_OFFSET_X = 34; // crisp breathing room left of floating Sun/Moon on mobile & desktop
     let launchLogoY = PINNED_LOGO_Y;
     let launchLabX = 0;
     let launchLabY = PINNED_LAB_Y;
@@ -286,46 +286,13 @@ export function SoneHeader({
         floatingLogo.style.transform = `translate3d(${logoX.toFixed(2)}px, ${logoY.toFixed(2)}px, 0) scale(${popScale.toFixed(4)})`;
       }
 
-      // 2. Right-Adjacent Lab Flask Anchor (glides in graceful harmony just left of Sun/Moon)
-      if (labSlot && floatingLab) {
-        const pinnedLabX = rightEdgeX - LAB_CEL_OFFSET_X;
-        if (labT <= 0 && target === 0) {
-          setLabOverlayVisibility(false);
-        } else {
-          setLabOverlayVisibility(true);
-          const labPosEase = easeInOutCubic(labT);
-          const labArcLift = reducedMotion ? 0 : -2.5 * Math.sin(labT * Math.PI);
-          const labScale = reducedMotion
-            ? 1
-            : 1 + 0.05 * Math.sin(labT * Math.PI);
-
-          let labX: number;
-          let labY: number;
-          if (target === 1) {
-            labX = lerp(launchLabX, pinnedLabX, labPosEase);
-            labY =
-              lerp(launchLabY, PINNED_LAB_Y, easeOutCubic(labT)) + labArcLift;
-          } else {
-            const homeLabRect = labSlot.getBoundingClientRect();
-            labX = lerp(homeLabRect.left, pinnedLabX, labPosEase);
-            const homeRelY = homeLabRect.top - safeTop;
-            labY =
-              lerp(
-                Math.max(PINNED_LAB_Y, homeRelY),
-                PINNED_LAB_Y,
-                easeOutCubic(labT),
-              ) + labArcLift;
-          }
-
-          floatingLab.style.transform = `translate3d(${labX.toFixed(2)}px, ${labY.toFixed(2)}px, 0) scale(${labScale.toFixed(4)})`;
-        }
-      }
-
-      // 3. Right Circadian Sun/Moon Glyph (zero querySelector per frame!)
+      // 2. Right Circadian Sun/Moon Glyph (computed BEFORE Lab Flask so non-intersection clamp has live celX!)
       const targets = cachedFlightTargetsRef.current;
       const glyphEl = targets?.glyphEl ?? null;
+      let liveCelX = rightEdgeX;
 
       if (celT <= 0 && target === 0) {
+        liveCelX = celSlot.getBoundingClientRect().left;
         setCelOverlayVisibility(false);
         if (glyphEl) {
           glyphEl.style.transform = 'scale(1)';
@@ -357,11 +324,50 @@ export function SoneHeader({
             ) + arcLift;
         }
 
+        liveCelX = celX;
         floatingCel.style.transform = `translate3d(${celX.toFixed(2)}px, ${celY.toFixed(2)}px, 0)`;
         if (glyphEl) {
           glyphEl.style.transform = `scale(${glyphScale.toFixed(4)})`;
         }
         applyCelestialFlightFrame(targets, body, celPosEase, reducedMotion, alt);
+      }
+
+      // 3. Right-Adjacent Lab Flask Anchor (synchronized duration + hard non-intersection clamp >= 11px edge clearance)
+      if (labSlot && floatingLab) {
+        const pinnedLabX = rightEdgeX - LAB_CEL_OFFSET_X;
+        if (labT <= 0 && target === 0) {
+          setLabOverlayVisibility(false);
+        } else {
+          setLabOverlayVisibility(true);
+          const labPosEase = easeInOutCubic(labT);
+          const labArcLift = reducedMotion ? 0 : -4 * Math.sin(labT * Math.PI);
+          const labScale = reducedMotion
+            ? 1
+            : 1 + 0.05 * Math.sin(labT * Math.PI);
+
+          let labX: number;
+          let labY: number;
+          if (target === 1) {
+            labX = lerp(launchLabX, pinnedLabX, labPosEase);
+            labY =
+              lerp(launchLabY, PINNED_LAB_Y, easeOutCubic(labT)) + labArcLift;
+          } else {
+            const homeLabRect = labSlot.getBoundingClientRect();
+            labX = lerp(homeLabRect.left, pinnedLabX, labPosEase);
+            const homeRelY = homeLabRect.top - safeTop;
+            labY =
+              lerp(
+                Math.max(PINNED_LAB_Y, homeRelY),
+                PINNED_LAB_Y,
+                easeOutCubic(labT),
+              ) + labArcLift;
+          }
+
+          // Hard mathematical non-intersection clamp (Flask width 17px -> >= 11px edge-to-edge clearance)
+          labX = Math.min(labX, liveCelX - 28);
+
+          floatingLab.style.transform = `translate3d(${labX.toFixed(2)}px, ${labY.toFixed(2)}px, 0) scale(${labScale.toFixed(4)})`;
+        }
       }
     };
 
