@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import {
   type AudioMixConfig,
   type AudioTelemetry,
@@ -12,6 +12,7 @@ interface BinauralVisualizerProps {
   neuralBypass?: boolean;
   variant?: 'sanctuary' | 'lab';
   onTogglePlay?: () => void;
+  waveSnapshotRef?: MutableRefObject<(() => number[]) | null>;
 }
 
 interface FrozenWaveSnapshot {
@@ -190,6 +191,7 @@ export function BinauralVisualizer({
   neuralBypass = false,
   variant = 'lab',
   onTogglePlay,
+  waveSnapshotRef,
 }: BinauralVisualizerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const configRef = useRef(config);
@@ -198,6 +200,7 @@ export function BinauralVisualizer({
   const bypassRef = useRef(neuralBypass);
   const variantRef = useRef(variant);
   const frozenRef = useRef<FrozenWaveSnapshot | null>(null);
+  const latestWaveNormRef = useRef<Float32Array>(new Float32Array(24));
 
   if (frozenRef.current === null) {
     // Pre-seed a graceful unique ghost wave already soaked into cotton paper on initial load
@@ -215,6 +218,11 @@ export function BinauralVisualizer({
       },
       initSeed,
     );
+    const frozenInit = frozenRef.current.primaryYNorm;
+    for (let i = 0; i < 24; i++) {
+      const idx = Math.round((i / 23) * (WAVE_SAMPLES - 1));
+      latestWaveNormRef.current[i] = clamp(frozenInit[idx] / 0.27, -1, 1);
+    }
   }
 
   configRef.current = config;
@@ -222,6 +230,21 @@ export function BinauralVisualizer({
   playingRef.current = isPlaying;
   bypassRef.current = neuralBypass;
   variantRef.current = variant;
+
+  useEffect(() => {
+    if (!waveSnapshotRef) return;
+    waveSnapshotRef.current = () => {
+      const src = latestWaveNormRef.current;
+      const out: number[] = new Array(24);
+      for (let i = 0; i < 24; i++) {
+        out[i] = Math.round(clamp(src[i], -1, 1) * 1000) / 1000;
+      }
+      return out;
+    };
+    return () => {
+      waveSnapshotRef.current = null;
+    };
+  }, [waveSnapshotRef]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -377,6 +400,21 @@ export function BinauralVisualizer({
           );
           canvas.dataset.spillSeed = String(freshSeed);
           soakDirection = 'bleed';
+        }
+      }
+
+      // Keep a live 24-point normalized wave snapshot for completion Ink Stamps
+      const snapshotBuf = latestWaveNormRef.current;
+      if (active) {
+        for (let i = 0; i < 24; i++) {
+          const u = i / 23;
+          snapshotBuf[i] = clamp(evalPrimaryYNorm(u) / 0.27, -1, 1);
+        }
+      } else if (frozenRef.current) {
+        const frozenPrimary = frozenRef.current.primaryYNorm;
+        for (let i = 0; i < 24; i++) {
+          const idx = Math.round((i / 23) * (WAVE_SAMPLES - 1));
+          snapshotBuf[i] = clamp(frozenPrimary[idx] / 0.27, -1, 1);
         }
       }
 

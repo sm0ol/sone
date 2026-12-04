@@ -74,3 +74,29 @@ Timed sessions (`25m`, `50m`, `90m`, and Pomodoro work blocks) now automatically
 - Visually represented **only while a timed session is running** as a single `1px` capillary hairline thread directly under the timer with Entry/Landing inflection ticks and whisper-quiet `10px` cadence (`Settling in` / `10.0 → 14.0 Hz`).
 
 *Verification:* `npm run build` clean (0 errors, 40 PWA precache entries), 1440×1040 headless Chrome verified paused + active arc states, 0.00px Play button shift.
+
+
+---
+
+## Chapters 3 & 4 — Wave-Etched Hanko Ink Stamps, Quiet Ledger, Floating Mini-Slip (PiP) & Live Artwork
+
+### Designing Completion Stamps That Actually Belong on Cotton Paper (`src/components/InkStamp.tsx`)
+I researched traditional Japanese *hanko* / *moku-hanga* woodblock colophons — where makers stamp a small vermilion-rust (*shu*) or sumi-ink seal into the margin of cotton stationery to mark completion.
+
+To honor your exact brief (*"modeled off the lines — dynamic, unique, no two stamps the same, but conveying the same goal"*):
+- **Every stamp is a fossil of that session's live sine wave:** At the exact instant a timed session completes, `BinauralVisualizer` snapshots 24 normalized samples of the live wave (`waveSignature`) and persists them alongside a fresh 32-bit `stampSeed`, `timerMode`, and ordinal `cycleNumber` in IndexedDB (`OpenBrainDB.sessions`, backward-compatible with existing data & JSON backups).
+- **Anatomy of a Sone Seal:**
+  - **Pigment encodes session type:** Traditional vermilion-rust (`--rust` `#9E4428`) for **Pomodoro** seals; deep pine (`--accent` `#2A4B3A`) for **Countdown** focus blocks.
+  - **Broken Hand-Carved Rim:** A 36-point radial ring perturbed by seeded Fourier harmonics (`a2, a3, a5`) with 1–2 organic dry-ink woodblock breaks so no two perimeters ever match.
+  - **Etched Wave Center:** That session's exact frozen wave silhouette + ghost harmonic drawn across the center in `mix-blend-mode: multiply` + `#ink-bleed`.
+  - **Goal Encoding:** 1, 2, or 3 tiny upper-arc pips for duration tier (`<=30m`, `<=60m`, `>60m`) + subtle lower-arc ordinal (`01`, `02`, `03`...) so your progress is legible at a glance without gamified badges or confetti.
+- **Zero-Clutter Placement (`SanctuaryView.tsx` + `LedgerSheet.tsx`):**
+  - The quiet **Colophon Stamp Margin** only appears once you've completed at least one session — up to 7 recent `28px` seals pressed lightly above the footer rule. Clicking it opens the flat paper-sheet **Session Ledger** modal with your Today / 7-Day / Streak strip, a `54px` **Collected Acoustic Seals** gallery, and a vintage hairline ledger table.
+
+### Presence Outside the Tab (`useDocumentPiP.ts`, `MiniSlipPiP.tsx`, `liveArtwork.ts`)
+To break Sone out of "forgotten browser tab #37" without shipping Electron:
+- **Floating Mini-Slip (Document Picture-in-Picture API):** On Chromium browsers supporting `window.documentPictureInPicture`, a whisper-quiet 1px pop-out glyph appears next to the celestial clock in the header. Clicking it opens an always-on-top `364×116px` cotton-paper strip via React `createPortal` — inheriting live circadian sun/moon CSS variables + cotton paper texture, a live mini 1px sine wave, 38px circular Play/Pause, ink-blot `>>` skip, mode name, and live countdown timer. Hidden cleanly on browsers without Document PiP (Safari/Firefox).
+- **Live `512×512` Cotton-Paper MediaSession Artwork (`src/utils/liveArtwork.ts`):** Offscreen canvas generates a fine-press Sone square cover matching the current circadian lighting (`Midday` / `Golden Hour` / `Moonlit`), Sone mark, active mode (`Steady / Pulse / Lucid / Drift`), and sine curve — wired directly into `navigator.mediaSession.metadata.artwork` for macOS Control Center / Lock Screen / Windows media overlay.
+- **Dynamic Live Favicon:** Live `64×64` canvas favicon reflecting the current sunlit/golden/moonlit cotton sheet + crisp forest damped-sine mark when playing (softened when paused).
+
+*Verification:* `npm run build` clean (0 errors, 40 PWA precache entries), seeded 3 IndexedDB sessions in headless Chrome verifying 3 unique stamp geometries, flat paper-sheet Ledger modal, PiP header button detection, and live PNG data-URL favicon.

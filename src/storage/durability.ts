@@ -6,6 +6,7 @@ import {
   type MentalMode,
   type SavedPreset,
   type SoundSourceMode,
+  type TimerMode,
 } from '../types/audio';
 import { db, ensureDatabaseReady, getKv, setKv } from './db';
 
@@ -30,6 +31,11 @@ const VALID_SOUND_SOURCES: readonly SoundSourceMode[] = [
 ];
 
 const VALID_TONE_STYLES: readonly BinauralToneStyle[] = ['pure', 'velvet'];
+const VALID_TIMER_MODES: readonly TimerMode[] = [
+  'countdown',
+  'pomodoro',
+  'infinite',
+];
 
 const HASH_PREFIX = '#mix=';
 const BACKUP_SCHEMA = 'openbrain-backup';
@@ -58,6 +64,28 @@ function isBinauralToneStyle(value: unknown): value is BinauralToneStyle {
     typeof value === 'string' &&
     (VALID_TONE_STYLES as readonly string[]).includes(value)
   );
+}
+
+function isTimerMode(value: unknown): value is TimerMode {
+  return (
+    typeof value === 'string' &&
+    (VALID_TIMER_MODES as readonly string[]).includes(value)
+  );
+}
+
+export function sanitizeWaveSignature(raw: unknown): number[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return undefined;
+  }
+  const result: number[] = [];
+  const limit = Math.min(32, raw.length);
+  for (let i = 0; i < limit; i += 1) {
+    const item = raw[i];
+    if (typeof item === 'number' && Number.isFinite(item)) {
+      result.push(roundTo(clamp(item, -1, 1), 4));
+    }
+  }
+  return result.length > 0 ? result : undefined;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -348,6 +376,19 @@ function sanitizeSession(raw: unknown): Omit<FocusSessionRecord, 'id'> | null {
       ? Math.round(raw.endedAt)
       : startedAt + durationSec * 1000;
 
+  const stampSeed =
+    typeof raw.stampSeed === 'number' && Number.isFinite(raw.stampSeed)
+      ? Math.trunc(raw.stampSeed) >>> 0
+      : undefined;
+  const waveSignature = sanitizeWaveSignature(raw.waveSignature);
+  const timerMode = isTimerMode(raw.timerMode) ? raw.timerMode : undefined;
+  const cycleNumber =
+    typeof raw.cycleNumber === 'number' &&
+    Number.isFinite(raw.cycleNumber) &&
+    raw.cycleNumber >= 1
+      ? Math.round(raw.cycleNumber)
+      : undefined;
+
   return {
     mode: raw.mode,
     source: raw.source,
@@ -356,6 +397,10 @@ function sanitizeSession(raw: unknown): Omit<FocusSessionRecord, 'id'> | null {
     endedAt,
     durationSec,
     completed: readBoolean(raw.completed, true),
+    ...(stampSeed !== undefined ? { stampSeed } : {}),
+    ...(waveSignature !== undefined ? { waveSignature } : {}),
+    ...(timerMode !== undefined ? { timerMode } : {}),
+    ...(cycleNumber !== undefined ? { cycleNumber } : {}),
   };
 }
 

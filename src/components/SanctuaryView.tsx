@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type MutableRefObject } from 'react';
 import { Pause, Play, RotateCcw, SkipForward } from 'lucide-react';
 import { Button } from '@ui-sdk/react/button';
 import {
@@ -18,6 +18,7 @@ import {
   MODE_META,
   type AudioMixConfig,
   type AudioTelemetry,
+  type FocusSessionRecord,
   type MentalMode,
   type NoiseMixerConfig,
   type SoundSourceMode,
@@ -25,6 +26,7 @@ import {
 } from '../types/audio';
 import { BinauralVisualizer } from './BinauralVisualizer';
 import { TaperedRule, VerticalInkSmudgeDivider } from './CottonPaperCanvas';
+import { InkStamp } from './InkStamp';
 
 interface SanctuaryViewProps {
   config: AudioMixConfig;
@@ -45,6 +47,11 @@ interface SanctuaryViewProps {
   onSkipPhase: () => void;
   onOpenLab: () => void;
   showLabLink?: boolean;
+  completedSessions: FocusSessionRecord[];
+  completedPomodoros: number;
+  freshStampKey?: number | null;
+  onOpenLedger: () => void;
+  waveSnapshotRef?: MutableRefObject<(() => number[]) | null>;
 }
 
 export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
@@ -137,6 +144,11 @@ export function SanctuaryView({
   onSkipPhase,
   onOpenLab,
   showLabLink = true,
+  completedSessions,
+  completedPomodoros,
+  freshStampKey = null,
+  onOpenLedger,
+  waveSnapshotRef,
 }: SanctuaryViewProps) {
   const intensity = getIntensityLevel(config);
   const timerChip = getTimerChipValue(timerState);
@@ -306,6 +318,7 @@ export function SanctuaryView({
           isPlaying={isPlaying}
           variant="sanctuary"
           onTogglePlay={onTogglePlay}
+          waveSnapshotRef={waveSnapshotRef}
         />
 
         {/* 3. Centered Hero Play CTA + Symmetrical Editorial Session Timer */}
@@ -660,8 +673,66 @@ export function SanctuaryView({
         </section>
       </div>
 
-      {/* 5. Subtle Editorial Footer */}
+      {/* 5. Quiet Colophon Stamp Margin + Subtle Editorial Footer */}
       <footer className="flex flex-col gap-4 pt-2">
+        {completedSessions.length > 0 ? (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={onOpenLedger}
+              aria-label="Open Session Ledger and Collected Acoustic Seals"
+              className="appearance-none group inline-flex flex-wrap items-center justify-center gap-3.5 px-3 py-1.5 bg-transparent border-0 cursor-pointer rounded-[2px] transition-colors"
+            >
+              <span className="inline-flex items-center gap-2">
+                {completedSessions
+                  .slice(0, 7)
+                  .reverse()
+                  .map((session, idx, arr) => {
+                    const seed =
+                      typeof session.stampSeed === 'number' &&
+                      Number.isFinite(session.stampSeed)
+                        ? session.stampSeed >>> 0
+                        : ((session.endedAt || session.startedAt || 1) ^
+                            ((idx + 1) * 2654435761)) >>>
+                          0;
+                    const ordinal =
+                      session.cycleNumber ??
+                      completedSessions.length - (arr.length - 1 - idx);
+                    const isFresh =
+                      freshStampKey !== null &&
+                      session.endedAt === freshStampKey;
+                    return (
+                      <InkStamp
+                        key={session.id ?? `${session.endedAt}-${idx}`}
+                        seed={seed}
+                        waveSignature={session.waveSignature}
+                        mode={session.mode}
+                        durationSec={session.durationSec}
+                        timerMode={session.timerMode}
+                        cycleNumber={ordinal}
+                        size={28}
+                        fresh={isFresh}
+                      />
+                    );
+                  })}
+              </span>
+
+              <span className="inline-flex items-baseline gap-4 font-mono-tech text-[0.7rem] text-[var(--ink-faint)] group-hover:text-[var(--ink)] transition-colors">
+                <span>
+                  {completedSessions.length}{' '}
+                  {completedSessions.length === 1 ? 'session' : 'sessions'}
+                </span>
+                {completedPomodoros > 0 ? (
+                  <span className="text-[var(--rust)] opacity-85 group-hover:opacity-100">
+                    {completedPomodoros}{' '}
+                    {completedPomodoros === 1 ? 'pomodoro' : 'pomodoros'}
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          </div>
+        ) : null}
+
         <TaperedRule />
         <div
           className={`flex flex-wrap items-center gap-3 font-mono-tech text-xs ${

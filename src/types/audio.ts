@@ -121,6 +121,14 @@ export interface FocusSessionRecord {
   endedAt: number;
   durationSec: number;
   completed: boolean;
+  /** Unique 32-bit entropy seed for this session's organic ink stamp */
+  stampSeed?: number;
+  /** 24 normalized [-1, 1] wave samples captured at session completion */
+  waveSignature?: number[];
+  /** Timer mode active during this session */
+  timerMode?: TimerMode;
+  /** Ordinal completed session count assigned at completion */
+  cycleNumber?: number;
 }
 
 export interface AudioTelemetry {

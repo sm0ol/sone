@@ -1,6 +1,7 @@
 import {
   Check,
   Pause,
+  PictureInPicture2,
   Play,
   RotateCcw,
   Share2,
@@ -44,6 +45,9 @@ interface SoneHeaderProps {
   liveClock: boolean;
   onLiveClockChange: (live: boolean) => void;
   onMinutesChange: (minutes: number) => void;
+  pipSupported?: boolean;
+  pipOpen?: boolean;
+  onTogglePiP?: () => void;
 }
 
 export function SoneHeader({
@@ -59,6 +63,9 @@ export function SoneHeader({
   liveClock,
   onLiveClockChange,
   onMinutesChange,
+  pipSupported = false,
+  pipOpen = false,
+  onTogglePiP,
 }: SoneHeaderProps) {
   return (
     <header className="w-full relative z-20">
@@ -129,6 +136,27 @@ export function SoneHeader({
             onLiveClockChange={onLiveClockChange}
             onMinutesChange={onMinutesChange}
           />
+
+          {pipSupported && onTogglePiP ? (
+            <button
+              type="button"
+              onClick={onTogglePiP}
+              aria-label="Toggle Floating Mini-Slip"
+              aria-pressed={pipOpen}
+              title="Floating Mini-Slip"
+              className={`appearance-none inline-flex items-center justify-center h-7 w-7 rounded-[2px] border bg-transparent cursor-pointer transition-colors ${
+                pipOpen
+                  ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-wash)]'
+                  : 'border-transparent text-[var(--ink-faint)] hover:text-[var(--ink)] hover:border-[var(--rule)]'
+              }`}
+            >
+              <PictureInPicture2
+                className="h-3.5 w-3.5"
+                strokeWidth={1.35}
+                aria-hidden="true"
+              />
+            </button>
+          ) : null}
         </div>
       </div>
 

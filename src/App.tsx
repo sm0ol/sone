@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
 import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
+import { LedgerSheet } from './components/LedgerSheet';
+import { MiniSlipPiP } from './components/MiniSlipPiP';
 import { NeuralDspPanel } from './components/NeuralDspPanel';
 import {
   SanctuaryView,
@@ -10,6 +13,7 @@ import {
 import { SoneHeader, TimerBar } from './components/TimerBar';
 import { VaultDialog } from './components/VaultDialog';
 import { useAudioEngine } from './hooks/useAudioEngine';
+import { useDocumentPiP } from './hooks/useDocumentPiP';
 import { usePersistence } from './hooks/usePersistence';
 import {
   useTimer,
@@ -22,6 +26,7 @@ import {
 } from './lighting/celestial';
 import { encodeMixToHash } from './storage/durability';
 import {
+  MODE_META,
   MODE_PRESETS,
   type AudioMixConfig,
   type BinauralConfig,
@@ -30,6 +35,10 @@ import {
   type NoiseMixerConfig,
   type SoundSourceMode,
 } from './types/audio';
+import {
+  generateMediaArtworkDataUrl,
+  updateDynamicFavicon,
+} from './utils/liveArtwork';
 
 function cloneConfig(config: AudioMixConfig): AudioMixConfig {
   return {
@@ -55,7 +64,10 @@ const SHOW_EXTENDED_UI: boolean = false;
 
 export function App() {
   const persistence = usePersistence();
+  const pip = useDocumentPiP();
   const [vaultOpen, setVaultOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [freshStampKey, setFreshStampKey] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
@@ -64,6 +76,7 @@ export function App() {
     getCurrentLocalMinutes(),
   );
   const toastTimerRef = useRef<number | null>(null);
+  const waveSnapshotRef = useRef<(() => number[]) | null>(null);
 
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
 
@@ -119,27 +132,38 @@ export function App() {
     };
   }, []);
 
-  const handleTimerComplete = useCallback((info: TimerCompletionInfo) => {
-    if (info.mode !== 'pomodoro') {
-      triggerChimeRef.current(
-        info.phase === 'work' ? 'focus-end' : 'break-end',
-      );
-    }
+  const handleTimerComplete = useCallback(
+    (info: TimerCompletionInfo) => {
+      if (info.mode !== 'pomodoro') {
+        triggerChimeRef.current(
+          info.phase === 'work' ? 'focus-end' : 'break-end',
+        );
+      }
 
-    if (info.phase === 'work' && info.durationSec >= 60) {
-      const now = Date.now();
-      const cfg = configRef.current;
-      void logSessionRef.current({
-        mode: cfg.mode,
-        source: cfg.music.source,
-        binauralHz: cfg.binaural.enabled ? cfg.binaural.beatHz : 0,
-        startedAt: now - info.durationSec * 1000,
-        endedAt: now,
-        durationSec: info.durationSec,
-        completed: true,
-      });
-    }
-  }, []);
+      if (info.phase === 'work' && info.durationSec >= 60) {
+        const now = Date.now();
+        const cfg = configRef.current;
+        const waveSignature = waveSnapshotRef.current?.();
+        const mins = Math.max(1, Math.round(info.durationSec / 60));
+
+        setFreshStampKey(now);
+        showToast(`Session stamped  ${mins}m ${MODE_META[cfg.mode].name}`);
+
+        void logSessionRef.current({
+          mode: cfg.mode,
+          source: cfg.music.source,
+          binauralHz: cfg.binaural.enabled ? cfg.binaural.beatHz : 0,
+          startedAt: now - info.durationSec * 1000,
+          endedAt: now,
+          durationSec: info.durationSec,
+          completed: true,
+          timerMode: info.mode,
+          waveSignature,
+        });
+      }
+    },
+    [showToast],
+  );
 
   const handlePomodoroPhaseChange = useCallback((nextPhase: TimerPhase) => {
     triggerChimeRef.current(nextPhase === 'break' ? 'focus-end' : 'break-end');
@@ -197,13 +221,48 @@ export function App() {
     timer.state.totalSec,
   ]);
 
+  // Sync Document PiP theme with live circadian cotton paper & ink tokens
+  const pipIsOpen = pip.isOpen;
+  const pipSyncTheme = pip.syncTheme;
+  useEffect(() => {
+    if (!pipIsOpen) return;
+    const rafId = window.requestAnimationFrame(() => {
+      pipSyncTheme();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pipIsOpen, pipSyncTheme, celestial]);
+
+  // Update dynamic cotton-paper favicon & MediaSession album artwork on meaningful state changes
+  const setMediaArtwork = audio.setMediaArtwork;
+  useEffect(() => {
+    updateDynamicFavicon({
+      isPlaying: audio.isPlaying,
+      celestial,
+    });
+    const artworkDataUrl = generateMediaArtworkDataUrl({
+      mode: audio.config.mode,
+      isPlaying: audio.isPlaying,
+      celestial,
+      waveSignature: waveSnapshotRef.current?.(),
+    });
+    if (artworkDataUrl) {
+      setMediaArtwork(artworkDataUrl);
+    }
+  }, [
+    audio.config.mode,
+    audio.isPlaying,
+    celestial.phaseLabel,
+    celestial.paperBase,
+    setMediaArtwork,
+  ]);
+
   // Global keyboard shortcuts: Space (play/pause) & L (toggle Sanctuary / Lab)
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
-      if (vaultOpen) return;
+      if (vaultOpen || ledgerOpen) return;
 
       const target = event.target as HTMLElement | null;
       const isEditable =
@@ -241,7 +300,13 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [audio.togglePlay, persistence.setViewMode, persistence.viewMode, vaultOpen]);
+  }, [
+    audio.togglePlay,
+    persistence.setViewMode,
+    persistence.viewMode,
+    vaultOpen,
+    ledgerOpen,
+  ]);
 
   const handleBinauralChange = useCallback(
     (patch: Partial<BinauralConfig>) => {
@@ -357,6 +422,11 @@ export function App() {
           liveClock={liveClock}
           onLiveClockChange={setLiveClock}
           onMinutesChange={setMinutesOfDay}
+          pipSupported={pip.isSupported}
+          pipOpen={pip.isOpen}
+          onTogglePiP={() => {
+            void pip.togglePiP({ width: 364, height: 116 });
+          }}
         />
 
       {activeView === 'sanctuary' ? (
@@ -381,6 +451,11 @@ export function App() {
           onSkipPhase={timer.skipPhase}
           onOpenLab={() => persistence.setViewMode('lab')}
           showLabLink={SHOW_EXTENDED_UI}
+          completedSessions={persistence.stats.completedSessions}
+          completedPomodoros={persistence.stats.completedPomodoros}
+          freshStampKey={freshStampKey}
+          onOpenLedger={() => setLedgerOpen(true)}
+          waveSnapshotRef={waveSnapshotRef}
         />
       ) : (
         <>
@@ -468,6 +543,29 @@ export function App() {
         </div>
       ) : null}
       </div>
+
+      <LedgerSheet
+        open={ledgerOpen}
+        onOpenChange={setLedgerOpen}
+        stats={persistence.stats}
+      />
+
+      {pip.isOpen && pip.container
+        ? createPortal(
+            <MiniSlipPiP
+              config={audio.config}
+              telemetry={audio.telemetry}
+              isPlaying={audio.isPlaying}
+              onTogglePlay={() => {
+                void audio.togglePlay();
+              }}
+              onNextVariation={audio.nextVariation}
+              timerState={timer.state}
+              onTimerToggle={timer.toggle}
+            />,
+            pip.container,
+          )
+        : null}
 
       <VaultDialog
         open={SHOW_EXTENDED_UI && vaultOpen}

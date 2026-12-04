@@ -23,6 +23,7 @@ import {
   importBackupJson,
   requestPersistentStorage,
   sanitizeAudioMixConfig,
+  sanitizeWaveSignature,
   type StorageStatus,
 } from '../storage/durability';
 
@@ -35,6 +36,9 @@ export interface WeeklyStats {
   streakDays: number;
   byMode: Record<MentalMode, number>;
   recentSessions: FocusSessionRecord[];
+  completedSessions: FocusSessionRecord[];
+  completedToday: number;
+  completedPomodoros: number;
 }
 
 const LAST_CONFIG_KEY = 'lastConfig';
@@ -113,6 +117,17 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
     .sort((a, b) => b.startedAt - a.startedAt)
     .slice(0, 12);
 
+  const allCompleted = sessions.filter((s) => s.completed);
+  const completedSessions = [...allCompleted]
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .slice(0, 30);
+  const completedToday = allCompleted.filter(
+    (s) => s.startedAt >= todayStart,
+  ).length;
+  const completedPomodoros = allCompleted.filter(
+    (s) => s.timerMode === 'pomodoro',
+  ).length;
+
   return {
     todayMinutes: Math.round(todaySec / 60),
     weekMinutes: Math.round(weekSec / 60),
@@ -125,7 +140,22 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
       relax: Math.round(byModeSec.relax / 60),
     },
     recentSessions,
+    completedSessions,
+    completedToday,
+    completedPomodoros,
   };
+}
+
+function createStampSeed(): number {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.getRandomValues === 'function'
+  ) {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] || 1;
+  }
+  return ((Math.random() * 0xffffffff) >>> 0) || 1;
 }
 
 function createPresetId(): string {
@@ -353,16 +383,47 @@ export function usePersistence(): UsePersistenceResult {
   const logSession = useCallback(
     async (session: Omit<FocusSessionRecord, 'id'>): Promise<number> => {
       await ensureDatabaseReady();
-      const record: Omit<FocusSessionRecord, 'id'> = {
-        mode: session.mode,
-        source: session.source,
-        binauralHz: session.binauralHz,
-        startedAt: session.startedAt,
-        endedAt: session.endedAt,
-        durationSec: Math.max(0, Math.round(session.durationSec)),
-        completed: session.completed,
-      };
-      const id = await db.sessions.add(record);
+      const waveSignature = sanitizeWaveSignature(session.waveSignature);
+      const id = await db.transaction('rw', db.sessions, async () => {
+        let stampSeed =
+          session.stampSeed !== undefined && Number.isFinite(session.stampSeed)
+            ? Math.trunc(session.stampSeed) >>> 0
+            : undefined;
+        let cycleNumber =
+          session.cycleNumber !== undefined &&
+          Number.isFinite(session.cycleNumber) &&
+          session.cycleNumber >= 1
+            ? Math.round(session.cycleNumber)
+            : undefined;
+
+        if (session.completed) {
+          if (stampSeed === undefined) {
+            stampSeed = createStampSeed();
+          }
+          if (cycleNumber === undefined) {
+            const existing = await db.sessions.toArray();
+            const completedCount = existing.filter((s) => s.completed).length;
+            cycleNumber = completedCount + 1;
+          }
+        }
+
+        const record: Omit<FocusSessionRecord, 'id'> = {
+          mode: session.mode,
+          source: session.source,
+          binauralHz: session.binauralHz,
+          startedAt: session.startedAt,
+          endedAt: session.endedAt,
+          durationSec: Math.max(0, Math.round(session.durationSec)),
+          completed: session.completed,
+          ...(stampSeed !== undefined ? { stampSeed } : {}),
+          ...(waveSignature !== undefined ? { waveSignature } : {}),
+          ...(session.timerMode !== undefined
+            ? { timerMode: session.timerMode }
+            : {}),
+          ...(cycleNumber !== undefined ? { cycleNumber } : {}),
+        };
+        return db.sessions.add(record);
+      });
       await refreshCollections();
       void silentlyRequestPersistenceOnce();
       void refreshStorageStatus();

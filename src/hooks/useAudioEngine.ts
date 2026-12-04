@@ -33,6 +33,7 @@ export interface UseAudioEngineResult {
     progress: number | null,
     totalDurationSec: number,
   ) => void;
+  setMediaArtwork: (dataUrl: string | null) => void;
   togglePlay: () => Promise<void>;
   start: () => Promise<void>;
   stop: () => void;
@@ -45,6 +46,7 @@ export interface UseAudioEngineResult {
 export function useAudioEngine(
   initialConfig: AudioMixConfig,
   onConfigChange?: (config: AudioMixConfig) => void,
+  artworkUrl?: string | null,
 ): UseAudioEngineResult {
   const [config, setConfigState] = useState<AudioMixConfig>(() =>
     cloneMixConfig(initialConfig),
@@ -53,6 +55,7 @@ export function useAudioEngine(
     audioEngine.getTelemetry(),
   );
   const [neuralBypass, setNeuralBypassState] = useState<boolean>(false);
+  const [manualArtworkUrl, setManualArtworkUrl] = useState<string | null>(null);
 
   const configRef = useRef<AudioMixConfig>(config);
   const onConfigChangeRef = useRef(onConfigChange);
@@ -139,6 +142,10 @@ export function useAudioEngine(
     [],
   );
 
+  const setMediaArtwork = useCallback((dataUrl: string | null) => {
+    setManualArtworkUrl((prev) => (prev === dataUrl ? prev : dataUrl));
+  }, []);
+
   const start = useCallback(async () => {
     if (startingRef.current || isPlayingRef.current) {
       return;
@@ -217,6 +224,8 @@ export function useAudioEngine(
     };
   }, [start, stop, nextVariation]);
 
+  const activeArtworkUrl = artworkUrl ?? manualArtworkUrl;
+
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return;
@@ -239,6 +248,9 @@ export function useAudioEngine(
         title: `${modeLabel} — ${beatLabel}`,
         artist: 'Sone',
         album: `${sourceLabel}${chordSuffix}`,
+        artwork: activeArtworkUrl
+          ? [{ src: activeArtworkUrl, sizes: '512x512', type: 'image/png' }]
+          : [],
       });
     }
   }, [
@@ -248,6 +260,7 @@ export function useAudioEngine(
     config.binaural.beatHz,
     telemetry.isPlaying,
     telemetry.currentChordName,
+    activeArtworkUrl,
   ]);
 
   return {
@@ -257,6 +270,7 @@ export function useAudioEngine(
     neuralBypass,
     setNeuralBypass,
     setSessionArcProgress,
+    setMediaArtwork,
     togglePlay,
     start,
     stop,

@@ -85,6 +85,17 @@ body {
   }
 }
 
+@keyframes sone-stamp-press {
+  from {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
 /* Ink Physics */
 .ink-multiply {
   mix-blend-mode: multiply;
