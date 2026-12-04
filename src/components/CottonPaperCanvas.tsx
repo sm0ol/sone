@@ -243,6 +243,8 @@ function CelestialBeamLayer({ beam }: { beam: CelestialBeam }) {
       data-celestial-beam={beam.body}
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
       style={{
+        transform: 'translateZ(0)',
+        contain: 'strict',
         backgroundImage: [
           `radial-gradient(ellipse ${beamRx}% ${beamRy}% at ${lightXPct}% ${lightYPct}%, ${beam.glowRgba} 0%, ${beam.glowSecondaryRgba} 46%, transparent 80%)`,
           `linear-gradient(${angleDeg}deg, ${beam.diagonalLitRgba} 0%, transparent 45%, ${beam.penumbraRgba} 100%)`,
@@ -291,7 +293,8 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
     rootStyle.setProperty('--rust-wash', celestial.rustWash);
 
     document.documentElement.style.backgroundColor = celestial.paperBase;
-    document.body.style.backgroundColor = celestial.paperBase;
+    document.body.style.backgroundImage = 'none';
+    document.body.style.backgroundColor = 'transparent';
     document.body.style.color = celestial.ink;
 
     const themeMeta = document.querySelector<HTMLMetaElement>(
@@ -323,12 +326,14 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
       const bgImage = `url(${dataUrl})`;
       const bgSize = `${TILE_SIZE}px ${TILE_SIZE}px`;
 
-      for (const el of [document.documentElement, document.body]) {
-        el.style.backgroundImage = bgImage;
-        el.style.backgroundRepeat = 'repeat';
-        el.style.backgroundSize = bgSize;
-        el.style.backgroundColor = state.paperBase;
-      }
+      const htmlStyle = document.documentElement.style;
+      htmlStyle.backgroundImage = bgImage;
+      htmlStyle.backgroundRepeat = 'repeat';
+      htmlStyle.backgroundSize = bgSize;
+      htmlStyle.backgroundColor = state.paperBase;
+
+      document.body.style.backgroundImage = 'none';
+      document.body.style.backgroundColor = 'transparent';
       lastRenderMsRef.current = performance.now();
     };
 
@@ -444,40 +449,40 @@ export function VerticalInkSmudgeDivider({
         viewBox="0 0 14 48"
         className="ink-multiply h-12 w-3.5 overflow-visible"
       >
-        <g filter="url(#ink-smudge)">
+        <g>
           <path
-            d={`M ${7 + offset} 2 C ${9.4 + offset} 12, ${9.2 - offset} 36, ${7 - offset} 46 C ${4.8 - offset} 36, ${4.6 + offset} 12, ${7 + offset} 2 Z`}
+            d={`M ${7.1 + offset} 2.2 C ${9.6 + offset} 11.4, ${8.8 - offset} 22.5, ${9.1 - offset} 34.8 C ${8.4 - offset} 40.2, ${7.4 - offset} 44.3, ${6.9 - offset} 45.8 C ${5.1 - offset} 37.6, ${5.4 + offset} 25.2, ${4.7 + offset} 13.4 C ${5.3 + offset} 7.6, ${6.3 + offset} 4.1, ${7.1 + offset} 2.2 Z`}
             fill="currentColor"
             fillOpacity="0.11"
           />
           <path
-            d={`M ${7 - offset * 0.5} 5 C ${8.3 + offset} 16, ${8.1 - offset} 32, ${7 + offset * 0.5} 43 C ${5.9 - offset} 32, ${5.8 + offset} 16, ${7 - offset * 0.5} 5 Z`}
+            d={`M ${6.95 - offset * 0.5} 5.1 C ${8.5 + offset} 14.8, ${7.7 - offset} 25.6, ${8.15 - offset} 33.4 C ${7.7 + offset * 0.4} 38.6, ${7.35 + offset * 0.5} 41.5, ${7.05 + offset * 0.5} 43.1 C ${5.85 - offset} 34.4, ${6.2 + offset} 23.8, ${5.7 + offset} 15.2 C ${6.1 + offset * 0.3} 10.4, ${6.6 - offset * 0.2} 7.2, ${6.95 - offset * 0.5} 5.1 Z`}
             fill="currentColor"
             fillOpacity="0.21"
           />
           <path
-            d={`M ${7} 8 C ${7.5 + offset} 18, ${6.5 - offset} 30, ${7} 40 C ${6.6} 30, ${7.4} 18, ${7} 8 Z`}
+            d={`M ${7.02} 8.2 C ${7.62 + offset} 16.9, ${6.68 - offset} 24.4, ${6.58 - offset} 31.2 C ${6.72} 35.6, ${6.92} 38.4, ${7.04} 40.1 C ${6.56} 32.1, ${7.26} 23.2, ${7.38} 16.4 C ${7.28} 12.6, ${7.12} 10.1, ${7.02} 8.2 Z`}
             fill="currentColor"
             fillOpacity="0.34"
           />
           <circle
-            cx={5.4 + offset}
-            cy="15"
-            r="0.6"
+            cx={5.25 + offset}
+            cy="14.7"
+            r="0.62"
             fill="currentColor"
             fillOpacity="0.24"
           />
           <circle
-            cx={8.6 - offset}
-            cy="24"
-            r="0.55"
+            cx={8.7 - offset}
+            cy="24.4"
+            r="0.54"
             fill="currentColor"
             fillOpacity="0.22"
           />
           <circle
-            cx={5.9 - offset}
-            cy="33"
-            r="0.5"
+            cx={5.8 + offset * 0.6}
+            cy="33.3"
+            r="0.48"
             fill="currentColor"
             fillOpacity="0.18"
           />

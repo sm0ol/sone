@@ -57,24 +57,47 @@ function copyThemeVariablesAndBodyStyles(targetDoc: Document): void {
     }
   }
 
+  const sourceRootStyle = sourceRoot.style;
+  const computedRootStyle = window.getComputedStyle(sourceRoot);
   const sourceBodyStyle = document.body.style;
   const computedBodyStyle = window.getComputedStyle(document.body);
   const targetBodyStyle = targetDoc.body.style;
+  const bgImage =
+    (sourceRootStyle.backgroundImage && sourceRootStyle.backgroundImage !== 'none'
+      ? sourceRootStyle.backgroundImage
+      : '') ||
+    (sourceBodyStyle.backgroundImage && sourceBodyStyle.backgroundImage !== 'none'
+      ? sourceBodyStyle.backgroundImage
+      : '') ||
+    computedRootStyle.backgroundImage ||
+    computedBodyStyle.backgroundImage;
+  const bgColor =
+    (sourceRootStyle.backgroundColor &&
+    sourceRootStyle.backgroundColor !== 'transparent'
+      ? sourceRootStyle.backgroundColor
+      : '') ||
+    computedRootStyle.backgroundColor ||
+    sourceBodyStyle.backgroundColor ||
+    computedBodyStyle.backgroundColor;
+
   targetBodyStyle.margin = '0';
   targetBodyStyle.padding = '0';
   targetBodyStyle.overflow = 'hidden';
   targetBodyStyle.width = '100%';
   targetBodyStyle.height = '100%';
   targetBodyStyle.minHeight = '100%';
-  targetBodyStyle.backgroundImage =
-    sourceBodyStyle.backgroundImage || computedBodyStyle.backgroundImage;
+  targetBodyStyle.backgroundImage = bgImage;
   targetBodyStyle.backgroundRepeat =
-    sourceBodyStyle.backgroundRepeat || computedBodyStyle.backgroundRepeat || 'repeat';
+    sourceRootStyle.backgroundRepeat ||
+    sourceBodyStyle.backgroundRepeat ||
+    computedRootStyle.backgroundRepeat ||
+    'repeat';
   targetBodyStyle.backgroundSize =
-    sourceBodyStyle.backgroundSize || computedBodyStyle.backgroundSize;
+    sourceRootStyle.backgroundSize ||
+    sourceBodyStyle.backgroundSize ||
+    computedRootStyle.backgroundSize;
   targetBodyStyle.backgroundPosition = '0 0';
-  targetBodyStyle.backgroundColor =
-    sourceBodyStyle.backgroundColor || computedBodyStyle.backgroundColor;
+  targetBodyStyle.backgroundColor = bgColor;
   targetBodyStyle.color = sourceBodyStyle.color || computedBodyStyle.color;
 }
 

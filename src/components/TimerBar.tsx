@@ -30,6 +30,9 @@ import type { TimerMode } from '../types/audio';
 import {
   CelestialControl,
   applyCelestialFlightFrame,
+  computeSunAltitude,
+  resolveCelestialFlightTargets,
+  type CelestialFlightTargets,
 } from './CelestialControl';
 import { TaperedRule } from './CottonPaperCanvas';
 import { SoneMark } from './SoneMark';
@@ -54,8 +57,8 @@ interface SoneHeaderProps {
   onTogglePiP?: () => void;
 }
 
-const UNDOCK_SCROLL_Y = 22;
-const DOCK_SCROLL_Y = 10;
+const UNDOCK_SCROLL_Y = 8;
+const DOCK_SCROLL_Y = 3;
 const LOGO_UNDOCK_MS = 360;
 const LOGO_DOCK_MS = 320;
 const CEL_UNDOCK_MS = 580;
@@ -109,6 +112,10 @@ export function SoneHeader({
 
   const celestialBodyRef = useRef(celestial.body);
   celestialBodyRef.current = celestial.body;
+  const sunAltitude = computeSunAltitude(celestial.minutesOfDay);
+  const sunAltitudeRef = useRef(sunAltitude);
+  sunAltitudeRef.current = sunAltitude;
+  const cachedFlightTargetsRef = useRef<CelestialFlightTargets | null>(null);
   const syncBodyGlyphRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -130,11 +137,18 @@ export function SoneHeader({
     let launchCelX = 0;
     let launchCelY = 17;
 
-    const getMetrics = () => {
+    // Cached layout metrics — recomputed ONLY on mount/resize/viewMode (zero getComputedStyle per frame!)
+    let cachedMetrics = {
+      safeTop: 0,
+      pinnedLogoTop: 14,
+      pinnedCelestialTop: 17,
+      pinnedLogoX: 16,
+      rightEdgeX: 360,
+    };
+
+    const recomputeMetrics = () => {
       const innerEl = headerInnerRef.current;
-      const logoSlot = logoSlotRef.current;
-      const celSlot = celestialSlotRef.current;
-      if (!innerEl || !logoSlot || !celSlot) return null;
+      if (!innerEl) return;
 
       const safeTop =
         safeTopProbeRef.current?.getBoundingClientRect().height ?? 0;
@@ -145,19 +159,24 @@ export function SoneHeader({
       const computed = window.getComputedStyle(innerEl);
       const padLeft = parseFloat(computed.paddingLeft) || 16;
       const padRight = parseFloat(computed.paddingRight) || 16;
-      const pinnedLogoX = innerRect.left + padLeft;
-      const rightEdgeX = innerRect.right - padRight - 14;
 
-      return {
+      cachedMetrics = {
         safeTop,
         pinnedLogoTop,
         pinnedCelestialTop,
-        pinnedLogoX,
-        rightEdgeX,
-        logoSlot,
-        celSlot,
+        pinnedLogoX: innerRect.left + padLeft,
+        rightEdgeX: innerRect.right - padRight - 14,
       };
     };
+
+    const refreshFlightTargets = () => {
+      cachedFlightTargetsRef.current = resolveCelestialFlightTargets(
+        floatingCelestialRef.current,
+      );
+    };
+
+    recomputeMetrics();
+    refreshFlightTargets();
 
     const setLogoOverlayVisibility = (active: boolean) => {
       const logoSlot = logoSlotRef.current;
@@ -190,21 +209,21 @@ export function SoneHeader({
     };
 
     const renderFrame = () => {
-      const metrics = getMetrics();
+      const logoSlot = logoSlotRef.current;
+      const celSlot = celestialSlotRef.current;
       const floatingLogo = floatingLogoRef.current;
       const floatingCel = floatingCelestialRef.current;
-      if (!metrics || !floatingLogo || !floatingCel) return;
+      if (!logoSlot || !celSlot || !floatingLogo || !floatingCel) return;
 
       const reducedMotion = reducedMotionQuery.matches;
       const body = celestialBodyRef.current;
+      const alt = sunAltitudeRef.current;
       const {
         pinnedLogoTop,
         pinnedCelestialTop,
         pinnedLogoX,
         rightEdgeX,
-        logoSlot,
-        celSlot,
-      } = metrics;
+      } = cachedMetrics;
 
       // 1. Left Sone Damped-Sine Mark
       if (logoT <= 0 && target === 0) {
@@ -233,17 +252,16 @@ export function SoneHeader({
         floatingLogo.style.transform = `translate3d(${logoX.toFixed(2)}px, ${logoY.toFixed(2)}px, 0) scale(${popScale.toFixed(4)})`;
       }
 
-      // 2. Right Circadian Sun/Moon Glyph
-      const glyphEl = floatingCel.querySelector<HTMLElement>(
-        '[data-floating-celestial-glyph]',
-      );
+      // 2. Right Circadian Sun/Moon Glyph (zero querySelector per frame!)
+      const targets = cachedFlightTargetsRef.current;
+      const glyphEl = targets?.glyphEl ?? null;
 
       if (celT <= 0 && target === 0) {
         setCelOverlayVisibility(false);
         if (glyphEl) {
           glyphEl.style.transform = 'scale(1)';
         }
-        applyCelestialFlightFrame(floatingCel, body, 0, reducedMotion);
+        applyCelestialFlightFrame(targets, body, 0, reducedMotion, alt);
       } else {
         setCelOverlayVisibility(true);
         const celPosEase = easeInOutCubic(celT);
@@ -274,7 +292,7 @@ export function SoneHeader({
         if (glyphEl) {
           glyphEl.style.transform = `scale(${glyphScale.toFixed(4)})`;
         }
-        applyCelestialFlightFrame(floatingCel, body, celPosEase, reducedMotion);
+        applyCelestialFlightFrame(targets, body, celPosEase, reducedMotion, alt);
       }
     };
 
@@ -325,21 +343,21 @@ export function SoneHeader({
       setIsFloating(target === 1);
 
       if (target === 1) {
-        const metrics = getMetrics();
-        if (metrics) {
-          const logoRect = metrics.logoSlot.getBoundingClientRect();
-          const celRect = metrics.celSlot.getBoundingClientRect();
-          launchLogoY = clamp(
-            logoRect.top,
-            metrics.pinnedLogoTop,
-            metrics.safeTop + 26,
-          );
+        const logoSlot = logoSlotRef.current;
+        const celSlot = celestialSlotRef.current;
+        if (logoSlot && celSlot) {
+          const logoRect = logoSlot.getBoundingClientRect();
+          const celRect = celSlot.getBoundingClientRect();
+          // Exact 0.00px live screen Y on normal scroll; only clamp if fast flick already passed safeTop
+          launchLogoY =
+            logoRect.top >= cachedMetrics.safeTop
+              ? logoRect.top
+              : cachedMetrics.pinnedLogoTop;
           launchCelX = celRect.left;
-          launchCelY = clamp(
-            celRect.top,
-            metrics.pinnedCelestialTop,
-            metrics.safeTop + 28,
-          );
+          launchCelY =
+            celRect.top >= cachedMetrics.safeTop
+              ? celRect.top
+              : cachedMetrics.pinnedCelestialTop;
         }
         setLogoOverlayVisibility(true);
         setCelOverlayVisibility(true);
@@ -356,33 +374,31 @@ export function SoneHeader({
     };
 
     const handleResize = () => {
-      const metrics = getMetrics();
-      if (metrics && target === 1 && celT < 1) {
-        launchCelX = metrics.celSlot.getBoundingClientRect().left;
+      recomputeMetrics();
+      const celSlot = celestialSlotRef.current;
+      if (celSlot && target === 1 && celT < 1) {
+        launchCelX = celSlot.getBoundingClientRect().left;
       }
       renderFrame();
     };
 
     syncBodyGlyphRef.current = () => {
-      const floatingCel = floatingCelestialRef.current;
-      if (!floatingCel) return;
+      refreshFlightTargets();
       applyCelestialFlightFrame(
-        floatingCel,
+        cachedFlightTargetsRef.current,
         celestialBodyRef.current,
         easeInOutCubic(celT),
         reducedMotionQuery.matches,
+        sunAltitudeRef.current,
       );
     };
 
     // Initial mount sync (handles reloading while already scrolled down)
     if (target === 1) {
       setIsFloating(true);
-      const metrics = getMetrics();
-      if (metrics) {
-        launchLogoY = metrics.pinnedLogoTop;
-        launchCelX = metrics.rightEdgeX;
-        launchCelY = metrics.pinnedCelestialTop;
-      }
+      launchLogoY = cachedMetrics.pinnedLogoTop;
+      launchCelX = cachedMetrics.rightEdgeX;
+      launchCelY = cachedMetrics.pinnedCelestialTop;
       setLogoOverlayVisibility(true);
       setCelOverlayVisibility(true);
     }
@@ -394,6 +410,7 @@ export function SoneHeader({
 
     return () => {
       syncBodyGlyphRef.current = null;
+      cachedFlightTargetsRef.current = null;
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
       }
@@ -403,10 +420,10 @@ export function SoneHeader({
     };
   }, [viewMode]);
 
-  // Immediately sync newly swapped Sun <-> Moon SVG geometry before paint when toggling in popover
+  // Immediately re-cache SVG refs & sync geometry before paint when toggling Sun <-> Moon or scrubbing time
   useLayoutEffect(() => {
     syncBodyGlyphRef.current?.();
-  }, [celestial.body]);
+  }, [celestial.body, celestial.minutesOfDay]);
 
   const maxWidthClass =
     viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]';
@@ -501,6 +518,7 @@ export function SoneHeader({
               liveClock={liveClock}
               onLiveClockChange={onLiveClockChange}
               onMinutesChange={onMinutesChange}
+              isPlaying={isPlaying}
               iconSlotRef={celestialSlotRef}
               hideIcon={celOverlayActive}
               disabled={isFloating}
@@ -568,6 +586,7 @@ export function SoneHeader({
         <CelestialControl
           compact
           disabled={!isFloating}
+          isPlaying={isPlaying}
           celestial={celestial}
           liveClock={liveClock}
           onLiveClockChange={onLiveClockChange}

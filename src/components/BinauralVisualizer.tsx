@@ -201,6 +201,7 @@ export function BinauralVisualizer({
   const variantRef = useRef(variant);
   const frozenRef = useRef<FrozenWaveSnapshot | null>(null);
   const latestWaveNormRef = useRef<Float32Array>(new Float32Array(24));
+  const wakeCanvasRef = useRef<(() => void) | null>(null);
 
   if (frozenRef.current === null) {
     // Pre-seed a graceful unique ghost wave already soaked into cotton paper on initial load
@@ -232,6 +233,16 @@ export function BinauralVisualizer({
   variantRef.current = variant;
 
   useEffect(() => {
+    wakeCanvasRef.current?.();
+  }, [
+    isPlaying,
+    config.mode,
+    config.binaural.beatHz,
+    config.binaural.enabled,
+    variant,
+  ]);
+
+  useEffect(() => {
     if (!waveSnapshotRef) return;
     waveSnapshotRef.current = () => {
       const src = latestWaveNormRef.current;
@@ -257,6 +268,7 @@ export function BinauralVisualizer({
     );
 
     let rafId = 0;
+    let isRunningLoop = false;
     let lastTimeMs = performance.now();
     let leftData = new Float32Array(256);
     let rightData = new Float32Array(256);
@@ -265,24 +277,28 @@ export function BinauralVisualizer({
     const renderPrimaryY = new Float32Array(WAVE_SAMPLES);
     const renderSecondaryY = new Float32Array(WAVE_SAMPLES);
 
-    // Live CSS token color cache (automatically follows Circadian --accent & --ink shifts)
+    // Live CSS token color cache updated ONLY via MutationObserver when circadian style shifts
     let cachedAccentRaw = '';
     let cachedInkRaw = '';
     let accentRgb: [number, number, number] = [42, 75, 58];
     let inkRgb: [number, number, number] = [38, 36, 32];
 
-    const syncThemeInkColors = () => {
+    const syncThemeInkColors = (): boolean => {
       const style = getComputedStyle(document.documentElement);
+      let changed = false;
       const nextAccent = style.getPropertyValue('--accent');
       if (nextAccent && nextAccent !== cachedAccentRaw) {
         cachedAccentRaw = nextAccent;
         accentRgb = parseCssColorRgb(nextAccent, [42, 75, 58]);
+        changed = true;
       }
       const nextInk = style.getPropertyValue('--ink');
       if (nextInk && nextInk !== cachedInkRaw) {
         cachedInkRaw = nextInk;
         inkRgb = parseCssColorRgb(nextInk, [38, 36, 32]);
+        changed = true;
       }
+      return changed;
     };
     syncThemeInkColors();
 
@@ -296,6 +312,26 @@ export function BinauralVisualizer({
       canvas.dataset.spillSeed = String(frozenRef.current.seed);
     }
 
+    function stopLoop() {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      isRunningLoop = false;
+    }
+
+    function queueNextFrame() {
+      if (isRunningLoop || document.hidden) return;
+      isRunningLoop = true;
+      rafId = window.requestAnimationFrame(draw);
+    }
+
+    function wakeLoop() {
+      if (isRunningLoop || document.hidden) return;
+      lastTimeMs = performance.now();
+      queueNextFrame();
+    }
+
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -304,15 +340,17 @@ export function BinauralVisualizer({
       if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
         canvas.width = nextWidth;
         canvas.height = nextHeight;
+        wakeLoop();
       }
     };
 
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(canvas);
-
     const draw = (nowMs: number) => {
-      rafId = window.requestAnimationFrame(draw);
+      isRunningLoop = false;
+      rafId = 0;
+
+      if (document.hidden) {
+        return;
+      }
 
       const dtMs = Math.min(50, Math.max(1, nowMs - lastTimeMs));
       lastTimeMs = nowMs;
@@ -433,7 +471,6 @@ export function BinauralVisualizer({
           : easeInOutCubic(linearSoak);
 
       ctx.clearRect(0, 0, width, height);
-      syncThemeInkColors();
 
       const [aR, aG, aB] = accentRgb;
       const [iR, iG, iB] = inkRgb;
@@ -507,6 +544,7 @@ export function BinauralVisualizer({
           ctx.lineWidth = Math.max(1, dpr);
           ctx.lineCap = 'round';
           ctx.stroke();
+          queueNextFrame();
           return;
         }
 
@@ -610,6 +648,15 @@ export function BinauralVisualizer({
           ctx.stroke();
         } finally {
           ctx.filter = 'none';
+        }
+
+        // Stop rAF completely once Sanctuary wave is paused & fully soaked into cotton paper (0% idle GPU/CPU)
+        const isSettledFrozen =
+          !playingRef.current &&
+          soakDirection === 'bleed' &&
+          linearSoak >= 1;
+        if (!isSettledFrozen) {
+          queueNextFrame();
         }
         return;
       }
@@ -793,13 +840,42 @@ export function BinauralVisualizer({
         else ctx.lineTo(x, leftY[i]);
       }
       ctx.stroke();
+      queueNextFrame();
     };
 
-    rafId = window.requestAnimationFrame(draw);
+    wakeCanvasRef.current = wakeLoop;
+    resize();
+
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+
+    const themeObserver = new MutationObserver(() => {
+      if (syncThemeInkColors()) {
+        wakeLoop();
+      }
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['style'],
+    });
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        wakeLoop();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    wakeLoop();
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      wakeCanvasRef.current = null;
+      stopLoop();
       observer.disconnect();
+      themeObserver.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 

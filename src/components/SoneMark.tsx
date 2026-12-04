@@ -41,28 +41,28 @@ export function SoneMark({
         }}
       />
 
-      {/* Subtle paused capillary ink halo that wicks away when playing */}
+      {/* Subtle paused capillary ink halo that wicks away when playing (skip CPU filter in compact mode) */}
       <path
         d="M 1.5 10 C 4.2 2.4, 7.6 2.4, 10.6 10 C 13.0 16.0, 15.8 16.0, 18.2 10 C 20.0 6.2, 22.0 6.2, 23.6 10 C 24.7 11.9, 25.8 11.7, 26.8 10"
         stroke="var(--ink)"
-        strokeWidth="2.1"
+        strokeWidth={compact ? '2.2' : '2.1'}
         strokeLinecap="round"
-        filter="url(#ink-bleed)"
+        filter={compact ? undefined : 'url(#ink-bleed)'}
         style={{
-          opacity: isPlaying ? 0 : 0.18,
+          opacity: isPlaying ? 0 : compact ? 0.14 : 0.18,
           transition: 'opacity 600ms ease',
         }}
       />
 
-      {/* Primary asymmetric damped sine stroke */}
+      {/* Primary asymmetric damped sine stroke (GPU-fast pure SVG stroke in compact floating mode) */}
       <path
         d="M 1.5 10 C 4.2 2.4, 7.6 2.4, 10.6 10 C 13.0 16.0, 15.8 16.0, 18.2 10 C 20.0 6.2, 22.0 6.2, 23.6 10 C 24.7 11.9, 25.8 11.7, 26.8 10"
         stroke={isPlaying ? 'var(--accent)' : 'var(--ink)'}
-        strokeWidth={isPlaying ? 1.25 : 1.15}
+        strokeWidth={compact ? 1.25 : isPlaying ? 1.25 : 1.15}
         strokeLinecap="round"
-        filter={isPlaying ? undefined : 'url(#ink-bleed)'}
+        filter={compact || isPlaying ? undefined : 'url(#ink-bleed)'}
         style={{
-          opacity: isPlaying ? 0.96 : 0.62,
+          opacity: isPlaying ? 0.96 : compact ? 0.72 : 0.62,
           transition:
             'stroke 420ms ease, opacity 520ms ease, stroke-width 420ms ease',
         }}

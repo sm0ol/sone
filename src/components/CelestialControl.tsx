@@ -18,6 +18,7 @@ interface CelestialControlProps {
   liveClock: boolean;
   onLiveClockChange: (live: boolean) => void;
   onMinutesChange: (minutes: number) => void;
+  isPlaying?: boolean;
   compact?: boolean;
   disabled?: boolean;
   iconSlotRef?: RefObject<HTMLSpanElement | null>;
@@ -29,7 +30,69 @@ interface CelestialControlProps {
 const SUN_RAY_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
 const SUN_BASE_CORE_R = 2.8;
 const SUN_BASE_RAY_INNER = 4.8;
-const SUN_BASE_RAY_OUTER = 6.4;
+
+/**
+ * Solar altitude scalar in [0, 1] across the daytime arc (05:35=335 -> 19:45=1185,
+ * solar noon=760). Drives ray reach & dawn/dusk horizon line.
+ */
+export function computeSunAltitude(minutesOfDay: number): number {
+  const norm = Math.max(0, Math.min(1, (minutesOfDay - 335) / 850));
+  return Math.sin(norm * Math.PI);
+}
+
+/**
+ * Base Sun ray outer radius scaled with solar altitude:
+ * low Dawn/Dusk 5.95 (1.15px ray) -> bright Noon 6.65 (1.85px ray).
+ */
+export function getSunBaseRayOuter(sunAltitude: number): number {
+  const alt = Math.max(0, Math.min(1, sunAltitude));
+  return 5.95 + 0.7 * alt;
+}
+
+export function getSunHorizonOpacity(sunAltitude: number): number {
+  if (sunAltitude >= 0.28) return 0;
+  return Math.max(0, Math.min(0.72, (0.28 - sunAltitude) / 0.22));
+}
+
+export interface CelestialFlightTargets {
+  glyphEl: HTMLElement | null;
+  moonPathEl: SVGPathElement | null;
+  sunCoreEl: SVGCircleElement | null;
+  sunRaysEl: SVGGElement | null;
+  sunHorizonEl: SVGLineElement | null;
+  sunRayEls: (SVGLineElement | null)[];
+}
+
+/**
+ * Resolves and caches SVG/DOM targets once on mount or body swap so the
+ * 120fps rAF flight loop executes zero querySelector calls per frame.
+ */
+export function resolveCelestialFlightTargets(
+  root: HTMLElement | null,
+): CelestialFlightTargets {
+  if (!root) {
+    return {
+      glyphEl: null,
+      moonPathEl: null,
+      sunCoreEl: null,
+      sunRaysEl: null,
+      sunHorizonEl: null,
+      sunRayEls: [],
+    };
+  }
+  const sunRayEls: (SVGLineElement | null)[] = new Array(SUN_RAY_ANGLES.length);
+  for (let i = 0; i < SUN_RAY_ANGLES.length; i += 1) {
+    sunRayEls[i] = root.querySelector<SVGLineElement>(`[data-sun-ray="${i}"]`);
+  }
+  return {
+    glyphEl: root.querySelector<HTMLElement>('[data-floating-celestial-glyph]'),
+    moonPathEl: root.querySelector<SVGPathElement>('[data-moon-phase]'),
+    sunCoreEl: root.querySelector<SVGCircleElement>('[data-sun-core]'),
+    sunRaysEl: root.querySelector<SVGGElement>('[data-sun-rays]'),
+    sunHorizonEl: root.querySelector<SVGLineElement>('[data-sun-horizon]'),
+    sunRayEls,
+  };
+}
 
 /**
  * Pure SVG path generator for a continuous lunar phase cycle across t in [0, 1]:
@@ -63,19 +126,24 @@ export function buildMoonPhasePath(t: number): string {
 
 /**
  * Pure 120fps DOM/SVG flight-frame updater for the floating Sun/Moon glyph.
- * Zero React re-renders per scroll frame.
+ * Accepts cached DOM targets (zero querySelector per frame) or an HTMLElement root.
  */
 export function applyCelestialFlightFrame(
-  root: HTMLElement | null,
+  targetOrRoot: CelestialFlightTargets | HTMLElement | null,
   body: 'sun' | 'moon',
   progress: number,
   reducedMotion: boolean,
+  sunAltitude = 0.65,
 ): void {
-  if (!root) return;
+  if (!targetOrRoot) return;
+  const targets =
+    targetOrRoot instanceof HTMLElement
+      ? resolveCelestialFlightTargets(targetOrRoot)
+      : targetOrRoot;
   const t = Math.max(0, Math.min(1, progress));
 
   if (body === 'moon') {
-    const moonPath = root.querySelector<SVGPathElement>('[data-moon-phase]');
+    const moonPath = targets.moonPathEl;
     if (!moonPath) return;
     const effectiveT = reducedMotion ? (t >= 0.5 ? 1 : 0) : t;
     const tiltDeg = -18 + 36 * effectiveT;
@@ -87,27 +155,34 @@ export function applyCelestialFlightFrame(
   // Sun shining animation: 0 at both t=0 and t=1, peaks mid-flight at t=0.5
   const env = reducedMotion ? 0 : Math.sin(t * Math.PI);
   const rotDeg = reducedMotion ? 0 : t * 45;
+  const baseOuter = getSunBaseRayOuter(sunAltitude);
+  const baseHorizonOp = getSunHorizonOpacity(sunAltitude);
 
-  const core = root.querySelector<SVGCircleElement>('[data-sun-core]');
-  if (core) {
-    core.setAttribute('r', (SUN_BASE_CORE_R + 0.28 * env).toFixed(3));
+  if (targets.sunCoreEl) {
+    targets.sunCoreEl.setAttribute('r', (SUN_BASE_CORE_R + 0.28 * env).toFixed(3));
   }
 
-  const raysGroup = root.querySelector<SVGGElement>('[data-sun-rays]');
-  if (raysGroup) {
-    raysGroup.setAttribute('transform', `rotate(${rotDeg.toFixed(2)} 8 8)`);
+  if (targets.sunRaysEl) {
+    targets.sunRaysEl.setAttribute('transform', `rotate(${rotDeg.toFixed(2)} 8 8)`);
+  }
+
+  if (targets.sunHorizonEl) {
+    // Gently tuck horizon away mid-spin and restore cleanly when settled
+    const liveHorizonOp = baseHorizonOp * (1 - env * 0.85);
+    targets.sunHorizonEl.setAttribute('opacity', liveHorizonOp.toFixed(3));
   }
 
   const rInner = SUN_BASE_RAY_INNER + 0.25 * env;
   const shimmerWave = Math.sin(t * Math.PI * 2);
+  const bottomAtten = 1 - baseHorizonOp * (1 - env * 0.85) * 0.82;
 
   for (let i = 0; i < SUN_RAY_ANGLES.length; i += 1) {
-    const ray = root.querySelector<SVGLineElement>(`[data-sun-ray="${i}"]`);
+    const ray = targets.sunRayEls[i];
     if (!ray) continue;
     const angleRad = (SUN_RAY_ANGLES[i] * Math.PI) / 180;
     const isCardinal = i % 2 === 0;
     const shimmer = isCardinal ? shimmerWave : -shimmerWave;
-    const rOuter = SUN_BASE_RAY_OUTER + env * (1.25 + 0.55 * shimmer);
+    const rOuter = baseOuter + env * (1.25 + 0.55 * shimmer);
     const cos = Math.cos(angleRad);
     const sin = Math.sin(angleRad);
 
@@ -115,14 +190,23 @@ export function applyCelestialFlightFrame(
     ray.setAttribute('y1', (8 + sin * rInner).toFixed(3));
     ray.setAttribute('x2', (8 + cos * rOuter).toFixed(3));
     ray.setAttribute('y2', (8 + sin * rOuter).toFixed(3));
+    if (i === 2) {
+      ray.setAttribute('opacity', bottomAtten.toFixed(3));
+    }
   }
 }
 
 const SunGlyph = memo(function SunGlyph({
   className = 'h-3.5 w-3.5',
+  sunAltitude = 0.65,
 }: {
   className?: string;
+  sunAltitude?: number;
 }) {
+  const baseOuter = getSunBaseRayOuter(sunAltitude);
+  const horizonOpacity = getSunHorizonOpacity(sunAltitude);
+  const bottomRayOpacity = 1 - horizonOpacity * 0.82;
+
   return (
     <svg
       viewBox="0 0 16 16"
@@ -145,12 +229,21 @@ const SunGlyph = memo(function SunGlyph({
               data-sun-ray={idx}
               x1={(8 + cos * SUN_BASE_RAY_INNER).toFixed(3)}
               y1={(8 + sin * SUN_BASE_RAY_INNER).toFixed(3)}
-              x2={(8 + cos * SUN_BASE_RAY_OUTER).toFixed(3)}
-              y2={(8 + sin * SUN_BASE_RAY_OUTER).toFixed(3)}
+              x2={(8 + cos * baseOuter).toFixed(3)}
+              y2={(8 + sin * baseOuter).toFixed(3)}
+              opacity={idx === 2 ? bottomRayOpacity.toFixed(3) : undefined}
             />
           );
         })}
       </g>
+      <line
+        data-sun-horizon=""
+        x1="2.2"
+        y1="11.4"
+        x2="13.8"
+        y2="11.4"
+        opacity={horizonOpacity.toFixed(3)}
+      />
     </svg>
   );
 });
@@ -189,6 +282,7 @@ export function CelestialControl({
   liveClock,
   onLiveClockChange,
   onMinutesChange,
+  isPlaying = false,
   compact = false,
   disabled = false,
   iconSlotRef,
@@ -197,6 +291,7 @@ export function CelestialControl({
   onOpenChange,
 }: CelestialControlProps) {
   const [open, setOpen] = useState(false);
+  const [tapPulseKey, setTapPulseKey] = useState(0);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const setOpenState = (next: boolean | ((prev: boolean) => boolean)) => {
@@ -242,6 +337,40 @@ export function CelestialControl({
   }, [open]);
 
   const timeStr = formatMinutesHHMM(celestial.minutesOfDay);
+  const sunAltitude =
+    Math.round(computeSunAltitude(celestial.minutesOfDay) * 100) / 100;
+
+  const tapPulseClass =
+    tapPulseKey === 0
+      ? ''
+      : celestial.body === 'sun'
+        ? tapPulseKey % 2 === 1
+          ? 'sone-sun-tap-flare'
+          : 'sone-sun-tap-flare-alt'
+        : tapPulseKey % 2 === 1
+          ? 'sone-moon-tap-rock'
+          : 'sone-moon-tap-rock-alt';
+
+  const livingSunClass =
+    isPlaying && celestial.body === 'sun' ? 'sone-sun-living' : '';
+
+  const handleToggleTrigger = () => {
+    if (disabled) return;
+    setTapPulseKey((k) => k + 1);
+    setOpenState((prev) => !prev);
+  };
+
+  const renderedGlyph = (
+    <span className={`inline-flex items-center justify-center w-3.5 h-3.5 ${tapPulseClass}`}>
+      <span className={`inline-flex items-center justify-center w-3.5 h-3.5 ${livingSunClass}`}>
+        {celestial.body === 'sun' ? (
+          <SunGlyph sunAltitude={sunAltitude} />
+        ) : (
+          <MoonGlyph />
+        )}
+      </span>
+    </span>
+  );
 
   return (
     <div
@@ -251,9 +380,7 @@ export function CelestialControl({
       {compact ? (
         <button
           type="button"
-          onClick={() => {
-            if (!disabled) setOpenState((prev) => !prev);
-          }}
+          onClick={handleToggleTrigger}
           disabled={disabled}
           tabIndex={disabled ? -1 : 0}
           aria-expanded={open}
@@ -275,15 +402,13 @@ export function CelestialControl({
                 : undefined
             }
           >
-            {celestial.body === 'sun' ? <SunGlyph /> : <MoonGlyph />}
+            {renderedGlyph}
           </span>
         </button>
       ) : (
         <button
           type="button"
-          onClick={() => {
-            if (!disabled) setOpenState((prev) => !prev);
-          }}
+          onClick={handleToggleTrigger}
           disabled={disabled}
           tabIndex={disabled ? -1 : 0}
           aria-expanded={open}
@@ -300,7 +425,7 @@ export function CelestialControl({
             className="inline-flex items-center justify-center w-3.5 h-3.5 shrink-0"
             style={{ visibility: hideIcon ? 'hidden' : 'visible' }}
           >
-            {celestial.body === 'sun' ? <SunGlyph /> : <MoonGlyph />}
+            {renderedGlyph}
           </span>
           <span>{timeStr}</span>
           <span className="text-[var(--ink-faint)]">
