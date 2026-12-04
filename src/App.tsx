@@ -409,18 +409,33 @@ export function App() {
     [audio.setConfig],
   );
 
-  const handleSoundSourceChange = useCallback(
-    (source: SoundSourceMode) => {
+  const handleSoundscapeBalanceChange = useCallback(
+    (rawBalance: number) => {
+      const clamped = Math.max(0, Math.min(1, rawBalance));
+      const nextSource: SoundSourceMode =
+        clamped <= 0.04 ? 'ambient' : clamped >= 0.96 ? 'lofi' : 'hybrid';
+      const nextHybridBalance =
+        nextSource === 'ambient' ? 0 : nextSource === 'lofi' ? 1 : clamped;
+
+      if (nextSource !== configRef.current.music.source) {
+        triggerUiFoley('toggle');
+      }
+
       audio.setConfig((prev) => ({
         ...prev,
-        music: { ...prev.music, source },
+        music: {
+          ...prev.music,
+          source: nextSource,
+          hybridBalance: nextHybridBalance,
+        },
       }));
     },
-    [audio.setConfig],
+    [audio.setConfig, triggerUiFoley],
   );
 
   const handleIntensityChange = useCallback(
     (level: IntensityLevel) => {
+      triggerUiFoley('toggle');
       const target = INTENSITY_MAP[level];
       audio.setConfig((prev) => ({
         ...prev,
@@ -436,7 +451,7 @@ export function App() {
         },
       }));
     },
-    [audio.setConfig],
+    [audio.setConfig, triggerUiFoley],
   );
 
   const handleShareUrl = useCallback(async () => {
@@ -490,7 +505,7 @@ export function App() {
           }}
           onSelectMode={handleSelectMode}
           onNextVariation={handleNextVariation}
-          onSoundSourceChange={handleSoundSourceChange}
+          onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
           onIntensityChange={handleIntensityChange}
           onNoiseChange={handleNoiseChange}
           onMasterVolumeChange={handleMasterVolumeChange}
