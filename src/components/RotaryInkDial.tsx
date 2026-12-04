@@ -18,19 +18,52 @@ export interface RotaryInkDialProps {
   className?: string;
 }
 
+const VB_X = 10;
+const VB_Y = 10;
+const VB_W = 164;
+const VB_H = 142;
 const CX = 92;
 const CY = 84;
+const CENTER_X_FRAC = (CX - VB_X) / VB_W;
+const CENTER_Y_FRAC = (CY - VB_Y) / VB_H;
 const RAIL_R = 35;
 const INNER_R = 21;
 const NEEDLE_INNER_R = 12;
 const TEXT_R = 60;
 const MAX_ANGLE_DEG = 130;
 const TICK_COUNT = 11;
-const DRAG_RANGE_PX = 140;
-const DETENT_HALF_WIDTH = 0.025;
+const DETENT_ANGLE_DEG = 5;
+const BOTTOM_GAP_ANGLE_DEG = 145;
+const ANTI_WRAP_JUMP_DEG = 165;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function snapTheta(thetaDeg: number): number {
+  const clamped = clamp(thetaDeg, -MAX_ANGLE_DEG, MAX_ANGLE_DEG);
+  return Math.abs(clamped) <= DETENT_ANGLE_DEG ? 0 : clamped;
+}
+
+function thetaToValue(thetaDeg: number): number {
+  if (thetaDeg === 0) return 0.5;
+  return clamp(0.5 + thetaDeg / (2 * MAX_ANGLE_DEG), 0, 1);
+}
+
+function getPointerPolar(
+  svgEl: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+): { rawTheta: number; dist: number } {
+  const rect = svgEl.getBoundingClientRect();
+  const centerX = rect.left + rect.width * CENTER_X_FRAC;
+  const centerY = rect.top + rect.height * CENTER_Y_FRAC;
+  const vx = clientX - centerX;
+  const vy = clientY - centerY;
+  const dist = Math.hypot(vx, vy);
+  // Clock-angle: 0° = 12 o'clock, -90° = 9 o'clock, +90° = 3 o'clock, ±180° = 6 o'clock
+  const rawTheta = (Math.atan2(vx, -vy) * 180) / Math.PI;
+  return { rawTheta, dist };
 }
 
 function smoothstep(x: number): number {
@@ -153,8 +186,7 @@ export function RotaryInkDial({
 
   const dragRef = useRef<{
     pointerId: number;
-    startX: number;
-    startVal: number;
+    lastTheta: number;
   } | null>(null);
 
   targetValRef.current = clampedValue;
@@ -242,25 +274,62 @@ export function RotaryInkDial({
 
   const handleDialPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    const svgEl = event.currentTarget;
+    svgEl.setPointerCapture(event.pointerId);
     isDraggingRef.current = true;
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startVal: clampedValue,
-    };
+
+    const currentTheta = (clampedValue - 0.5) * 2 * MAX_ANGLE_DEG;
+    const { rawTheta, dist } = getPointerPolar(
+      svgEl,
+      event.clientX,
+      event.clientY,
+    );
+
+    if (dist >= 14 && Math.abs(rawTheta) <= BOTTOM_GAP_ANGLE_DEG) {
+      const nextTheta = snapTheta(rawTheta);
+      dragRef.current = {
+        pointerId: event.pointerId,
+        lastTheta: nextTheta,
+      };
+      onChange(thetaToValue(nextTheta));
+    } else {
+      dragRef.current = {
+        pointerId: event.pointerId,
+        lastTheta: currentTheta,
+      };
+    }
   };
 
   const handleDialPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const dx = event.clientX - drag.startX;
-    let next = clamp(drag.startVal + dx / DRAG_RANGE_PX, 0, 1);
-    // Gentle magnetic detent at exact 12-o'clock balance point 0.5
-    if (Math.abs(next - 0.5) <= DETENT_HALF_WIDTH) {
-      next = 0.5;
+
+    const { rawTheta, dist } = getPointerPolar(
+      event.currentTarget,
+      event.clientX,
+      event.clientY,
+    );
+
+    // Ignore angular jitter right over the center pin
+    if (dist < 10) return;
+
+    // Bottom 6-o'clock dead-zone & anti-wrap guard: never flip across left <-> right stops
+    if (
+      Math.abs(rawTheta) > BOTTOM_GAP_ANGLE_DEG ||
+      Math.abs(rawTheta - drag.lastTheta) > ANTI_WRAP_JUMP_DEG
+    ) {
+      if (Math.abs(drag.lastTheta) < 10) return;
+      const sideTheta = drag.lastTheta < 0 ? -MAX_ANGLE_DEG : MAX_ANGLE_DEG;
+      if (drag.lastTheta !== sideTheta) {
+        drag.lastTheta = sideTheta;
+        onChange(thetaToValue(sideTheta));
+      }
+      return;
     }
-    onChange(next);
+
+    const nextTheta = snapTheta(rawTheta);
+    drag.lastTheta = nextTheta;
+    onChange(thetaToValue(nextTheta));
   };
 
   const endDialDrag = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -319,7 +388,7 @@ export function RotaryInkDial({
         aria-valuemax={100}
         aria-valuenow={Math.round(clampedValue * 100)}
         aria-valuetext={valueText}
-        viewBox="0 0 184 156"
+        viewBox={`${VB_X} ${VB_Y} ${VB_W} ${VB_H}`}
         fill="none"
         onPointerDown={handleDialPointerDown}
         onPointerMove={handleDialPointerMove}
@@ -328,7 +397,7 @@ export function RotaryInkDial({
         onDoubleClick={() => onChange(0.5)}
         onKeyDown={handleKeyDown}
         style={{ touchAction: 'none' }}
-        className="ink-multiply w-full max-w-[184px] h-auto overflow-visible cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
+        className="ink-multiply w-full max-w-[216px] h-auto overflow-visible cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
       >
         {/* 11 Calibrated Outer Hairline Ticks (-130deg .. +130deg) */}
         <g aria-hidden="true">
@@ -433,22 +502,6 @@ export function RotaryInkDial({
             />
           ) : null}
         </g>
-
-        {/* Direct Click Hit Zone: 12 o'clock top origin resets cleanly to 0.5 */}
-        <circle
-          cx={CX}
-          cy={CY - 43}
-          r="13"
-          fill="transparent"
-          className="cursor-pointer"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onChange(0.5);
-          }}
-        >
-          <title>Reset {label} to center</title>
-        </circle>
 
         {/* Left Curved Word (bottom-to-top, top of letters pointing LEFT outward) */}
         <g

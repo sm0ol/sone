@@ -702,7 +702,7 @@ export function SanctuaryView({
           className="flex flex-col gap-7"
         >
           {/* Row 1: Side-by-Side Rotary Ink Dials (Soundscape & Depth) */}
-          <div className="grid grid-cols-2 gap-6 sm:gap-12 items-start justify-items-center max-w-[520px] w-full mx-auto">
+          <div className="grid grid-cols-2 gap-2 sm:gap-12 items-start justify-items-center max-w-[560px] w-full mx-auto">
             <RotaryInkDial
               label="Soundscape"
               leftLabel="Ambient"
