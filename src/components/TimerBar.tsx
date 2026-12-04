@@ -132,29 +132,28 @@ export function SoneHeader({
     let logoActive = target === 1;
     let celActive = target === 1;
 
-    // Clamped launch coordinates captured when undocking 0 -> 1
-    let launchLogoY = 14;
+    // Clamped launch coordinates (relative to CSS `top: env(safe-area-inset-top, 0px)`)
+    const PINNED_LOGO_Y = 14;
+    const PINNED_CEL_Y = 17; // 14+10 === 17+7 === 24px optical center below safe-area-inset-top
+    let launchLogoY = PINNED_LOGO_Y;
     let launchCelX = 0;
-    let launchCelY = 17;
+    let launchCelY = PINNED_CEL_Y;
 
-    // Cached layout metrics — recomputed ONLY on mount/resize/viewMode (zero getComputedStyle per frame!)
+    // Cached layout metrics — recomputed ONLY on mount/resize/viewMode/transition (zero getComputedStyle per frame!)
     let cachedMetrics = {
       safeTop: 0,
-      pinnedLogoTop: 14,
-      pinnedCelestialTop: 17,
       pinnedLogoX: 16,
       rightEdgeX: 360,
     };
+
+    const readSafeTop = () =>
+      safeTopProbeRef.current?.getBoundingClientRect().height ?? 0;
 
     const recomputeMetrics = () => {
       const innerEl = headerInnerRef.current;
       if (!innerEl) return;
 
-      const safeTop =
-        safeTopProbeRef.current?.getBoundingClientRect().height ?? 0;
-      const pinnedLogoTop = safeTop + 14;
-      const pinnedCelestialTop = safeTop + 17; // 14+10 === 17+7 === 24px optical center
-
+      const safeTop = readSafeTop();
       const innerRect = innerEl.getBoundingClientRect();
       const computed = window.getComputedStyle(innerEl);
       const padLeft = parseFloat(computed.paddingLeft) || 16;
@@ -162,8 +161,6 @@ export function SoneHeader({
 
       cachedMetrics = {
         safeTop,
-        pinnedLogoTop,
-        pinnedCelestialTop,
         pinnedLogoX: innerRect.left + padLeft,
         rightEdgeX: innerRect.right - padRight - 14,
       };
@@ -218,14 +215,9 @@ export function SoneHeader({
       const reducedMotion = reducedMotionQuery.matches;
       const body = celestialBodyRef.current;
       const alt = sunAltitudeRef.current;
-      const {
-        pinnedLogoTop,
-        pinnedCelestialTop,
-        pinnedLogoX,
-        rightEdgeX,
-      } = cachedMetrics;
+      const { safeTop, pinnedLogoX, rightEdgeX } = cachedMetrics;
 
-      // 1. Left Sone Damped-Sine Mark
+      // 1. Left Sone Damped-Sine Mark (y is relative to CSS top: env(safe-area-inset-top, 0px))
       if (logoT <= 0 && target === 0) {
         setLogoOverlayVisibility(false);
       } else {
@@ -238,13 +230,14 @@ export function SoneHeader({
         let logoX = pinnedLogoX;
         let logoY: number;
         if (target === 1) {
-          logoY = lerp(launchLogoY, pinnedLogoTop, logoEase);
+          logoY = lerp(launchLogoY, PINNED_LOGO_Y, logoEase);
         } else {
           const homeLogoRect = logoSlot.getBoundingClientRect();
           logoX = homeLogoRect.left;
+          const homeRelY = homeLogoRect.top - safeTop;
           logoY = lerp(
-            Math.max(pinnedLogoTop, homeLogoRect.top),
-            pinnedLogoTop,
+            Math.max(PINNED_LOGO_Y, homeRelY),
+            PINNED_LOGO_Y,
             logoEase,
           );
         }
@@ -275,15 +268,15 @@ export function SoneHeader({
         let celY: number;
         if (target === 1) {
           celX = lerp(launchCelX, rightEdgeX, celPosEase);
-          celY =
-            lerp(launchCelY, pinnedCelestialTop, easeOutCubic(celT)) + arcLift;
+          celY = lerp(launchCelY, PINNED_CEL_Y, easeOutCubic(celT)) + arcLift;
         } else {
           const homeCelRect = celSlot.getBoundingClientRect();
           celX = lerp(homeCelRect.left, rightEdgeX, celPosEase);
+          const homeRelY = homeCelRect.top - safeTop;
           celY =
             lerp(
-              Math.max(pinnedCelestialTop, homeCelRect.top),
-              pinnedCelestialTop,
+              Math.max(PINNED_CEL_Y, homeRelY),
+              PINNED_CEL_Y,
               easeOutCubic(celT),
             ) + arcLift;
         }
@@ -342,22 +335,21 @@ export function SoneHeader({
       target = nextTarget;
       setIsFloating(target === 1);
 
+      // Refresh live safeTop once on every undock/dock transition (handles late iOS PWA safe-area injection!)
+      cachedMetrics.safeTop = readSafeTop();
+
       if (target === 1) {
         const logoSlot = logoSlotRef.current;
         const celSlot = celestialSlotRef.current;
         if (logoSlot && celSlot) {
           const logoRect = logoSlot.getBoundingClientRect();
           const celRect = celSlot.getBoundingClientRect();
+          const relLogoY = logoRect.top - cachedMetrics.safeTop;
+          const relCelY = celRect.top - cachedMetrics.safeTop;
           // Exact 0.00px live screen Y on normal scroll; only clamp if fast flick already passed safeTop
-          launchLogoY =
-            logoRect.top >= cachedMetrics.safeTop
-              ? logoRect.top
-              : cachedMetrics.pinnedLogoTop;
+          launchLogoY = relLogoY >= 0 ? relLogoY : PINNED_LOGO_Y;
           launchCelX = celRect.left;
-          launchCelY =
-            celRect.top >= cachedMetrics.safeTop
-              ? celRect.top
-              : cachedMetrics.pinnedCelestialTop;
+          launchCelY = relCelY >= 0 ? relCelY : PINNED_CEL_Y;
         }
         setLogoOverlayVisibility(true);
         setCelOverlayVisibility(true);
@@ -401,9 +393,9 @@ export function SoneHeader({
     // Initial mount sync (handles reloading while already scrolled down)
     if (target === 1) {
       setIsFloating(true);
-      launchLogoY = cachedMetrics.pinnedLogoTop;
+      launchLogoY = PINNED_LOGO_Y;
       launchCelX = cachedMetrics.rightEdgeX;
-      launchCelY = cachedMetrics.pinnedCelestialTop;
+      launchCelY = PINNED_CEL_Y;
       setLogoOverlayVisibility(true);
       setCelOverlayVisibility(true);
     }
@@ -561,8 +553,11 @@ export function SoneHeader({
       <div
         ref={floatingLogoRef}
         aria-hidden={!isFloating}
-        style={{ visibility: logoOverlayActive ? 'visible' : 'hidden' }}
-        className={`fixed left-0 top-0 z-30 w-[28px] h-[20px] will-change-transform ${
+        style={{
+          top: 'env(safe-area-inset-top, 0px)',
+          visibility: logoOverlayActive ? 'visible' : 'hidden',
+        }}
+        className={`fixed left-0 z-30 w-[28px] h-[20px] will-change-transform ${
           isFloating ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
@@ -583,8 +578,11 @@ export function SoneHeader({
       <div
         ref={floatingCelestialRef}
         aria-hidden={!isFloating}
-        style={{ visibility: celOverlayActive ? 'visible' : 'hidden' }}
-        className={`fixed left-0 top-0 z-30 w-3.5 h-3.5 will-change-transform ${
+        style={{
+          top: 'env(safe-area-inset-top, 0px)',
+          visibility: celOverlayActive ? 'visible' : 'hidden',
+        }}
+        className={`fixed left-0 z-30 w-3.5 h-3.5 will-change-transform ${
           isFloating ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
