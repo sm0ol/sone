@@ -4,6 +4,7 @@ import { audioEngine } from './audio/engine';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
 import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
+import { LabModal } from './components/LabModal';
 import { LedgerSheet } from './components/LedgerSheet';
 import { MiniSlipPiP } from './components/MiniSlipPiP';
 import { NeuralDspPanel } from './components/NeuralDspPanel';
@@ -28,6 +29,8 @@ import {
 } from './lighting/celestial';
 import { encodeMixToHash } from './storage/durability';
 import {
+  ATMOSPHERE_KEYS,
+  DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   MODE_PRESETS,
   type AudioMixConfig,
@@ -92,6 +95,7 @@ export function App() {
 
   const [vaultOpen, setVaultOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [labOpen, setLabOpen] = useState(false);
   const [freshStampKey, setFreshStampKey] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const [momentCopied, setMomentCopied] = useState(false);
@@ -531,11 +535,9 @@ export function App() {
 
       if (isEditable) return;
 
-      if (SHOW_EXTENDED_UI && (event.key === 'l' || event.key === 'L')) {
+      if (event.key === 'l' || event.key === 'L') {
         event.preventDefault();
-        persistence.setViewMode(
-          persistence.viewMode === 'sanctuary' ? 'lab' : 'sanctuary',
-        );
+        setLabOpen((prev) => !prev);
         return;
       }
 
@@ -557,13 +559,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    handleTogglePlay,
-    persistence.setViewMode,
-    persistence.viewMode,
-    vaultOpen,
-    ledgerOpen,
-  ]);
+  }, [handleTogglePlay, vaultOpen, ledgerOpen]);
 
   const handleBinauralChange = useCallback(
     (patch: Partial<BinauralConfig>) => {
@@ -577,12 +573,21 @@ export function App() {
 
   const handleMusicChange = useCallback(
     (patch: Partial<MusicConfig>) => {
+      const prevMusic = configRef.current.music;
+      if (
+        (typeof patch.drumsEnabled === 'boolean' &&
+          patch.drumsEnabled !== prevMusic.drumsEnabled) ||
+        (typeof patch.melodyEnabled === 'boolean' &&
+          patch.melodyEnabled !== prevMusic.melodyEnabled)
+      ) {
+        triggerUiFoley('toggle');
+      }
       audio.setConfig((prev) => ({
         ...prev,
         music: { ...prev.music, ...patch },
       }));
     },
-    [audio.setConfig],
+    [audio.setConfig, triggerUiFoley],
   );
 
   const handleNeuralChange = useCallback(
@@ -599,10 +604,10 @@ export function App() {
     (patch: Partial<NoiseMixerConfig>) => {
       const prevNoise = configRef.current.noise;
       let toggledLayer = false;
-      for (const key of ['brown', 'pink', 'rain', 'vinyl'] as const) {
+      for (const key of ATMOSPHERE_KEYS) {
         const nextVal = patch[key];
         if (typeof nextVal === 'number') {
-          const wasOn = prevNoise[key] > 0.005;
+          const wasOn = (prevNoise[key] ?? 0) > 0.005;
           const nowOn = nextVal > 0.005;
           if (wasOn !== nowOn) {
             toggledLayer = true;
@@ -841,6 +846,35 @@ export function App() {
     window.setTimeout(() => setShareCopied(false), 2000);
   }, [audio.config, showToast]);
 
+  const activeLabCustomCount = useMemo(() => {
+    let count = 0;
+    const { music, noise } = audio.config;
+    if (!music.drumsEnabled) count += 1;
+    if (music.lofiGroove !== 'auto') count += 1;
+    if (music.lofiTimbre !== 'auto') count += 1;
+    if (!music.melodyEnabled) count += 1;
+    if (music.ambientChapter !== 'auto') count += 1;
+    for (const extraKey of [
+      'white',
+      'fire',
+      'wind',
+      'waves',
+      'thunder',
+      'bowl',
+    ] as const) {
+      if ((noise[extraKey] ?? 0) > 0.005) count += 1;
+    }
+    const pins = persistence.pinnedAtmospheres;
+    if (
+      pins[0] !== DEFAULT_PINNED_ATMOSPHERES[0] ||
+      pins[1] !== DEFAULT_PINNED_ATMOSPHERES[1] ||
+      pins[2] !== DEFAULT_PINNED_ATMOSPHERES[2]
+    ) {
+      count += 1;
+    }
+    return count;
+  }, [audio.config, persistence.pinnedAtmospheres]);
+
   return (
     <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
       <CottonPaperCanvas celestial={celestial} />
@@ -852,6 +886,9 @@ export function App() {
           onViewModeChange={persistence.setViewMode}
           presetCount={persistence.presets.length}
           onOpenVault={() => setVaultOpen(true)}
+          onOpenLab={() => setLabOpen((prev) => !prev)}
+          labOpen={labOpen}
+          activeLabCustomCount={activeLabCustomCount}
           onShareUrl={() => {
             void handleShareUrl();
           }}
@@ -884,6 +921,7 @@ export function App() {
           onDepthChange={handleDepthChange}
           onIntensityChange={handleIntensityChange}
           onNoiseChange={handleNoiseChange}
+          pinnedAtmospheres={persistence.pinnedAtmospheres}
           onMasterVolumeChange={handleMasterVolumeChange}
           timerState={timer.state}
           timerHeld={timerHeld}
@@ -892,7 +930,7 @@ export function App() {
           onTimerToggle={handleTimerToggle}
           onTimerReset={handleTimerReset}
           onSkipPhase={handleSkipPhase}
-          onOpenLab={() => persistence.setViewMode('lab')}
+          onOpenLab={() => setLabOpen(true)}
           showLabLink={SHOW_EXTENDED_UI}
           completedSessions={persistence.stats.completedSessions}
           completedPomodoros={persistence.stats.completedPomodoros}
@@ -997,6 +1035,37 @@ export function App() {
         </div>
       ) : null}
       </div>
+
+      <LabModal
+        open={labOpen}
+        onOpenChange={setLabOpen}
+        config={audio.config}
+        telemetry={audio.telemetry}
+        isPlaying={audio.isPlaying}
+        onTogglePlay={handleTogglePlay}
+        onNoiseChange={handleNoiseChange}
+        onMusicChange={handleMusicChange}
+        onBinauralChange={handleBinauralChange}
+        onNeuralChange={handleNeuralChange}
+        autoRelaxOnBreak={autoRelaxOnBreak}
+        onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
+        pinnedAtmospheres={persistence.pinnedAtmospheres}
+        onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
+        presets={persistence.presets}
+        onLoadPreset={(cfg, name) => {
+          audio.setConfig(cfg);
+          showToast(`Loaded "${name}"`);
+        }}
+        onSavePreset={persistence.savePreset}
+        onToggleFavorite={persistence.toggleFavorite}
+        onDeletePreset={persistence.deletePreset}
+        onShareUrl={() => {
+          void handleShareUrl();
+        }}
+        shareCopied={shareCopied}
+        onNotify={showToast}
+        onTriggerFoley={triggerUiFoley}
+      />
 
       <LedgerSheet
         open={ledgerOpen}

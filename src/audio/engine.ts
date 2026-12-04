@@ -121,10 +121,28 @@ function cloneConfig(config: AudioMixConfig): AudioMixConfig {
   return {
     mode: config.mode,
     masterVolume: config.masterVolume,
-    music: { ...config.music },
+    music: {
+      ...config.music,
+      drumsEnabled: config.music.drumsEnabled ?? true,
+      lofiGroove: config.music.lofiGroove ?? 'auto',
+      lofiTimbre: config.music.lofiTimbre ?? 'auto',
+      melodyEnabled: config.music.melodyEnabled ?? true,
+      ambientChapter: config.music.ambientChapter ?? 'auto',
+    },
     binaural: { ...config.binaural, toneStyle: config.binaural.toneStyle ?? 'velvet' },
     neural: { ...config.neural },
-    noise: { ...config.noise },
+    noise: {
+      brown: config.noise.brown ?? 0,
+      pink: config.noise.pink ?? 0,
+      white: config.noise.white ?? 0,
+      rain: config.noise.rain ?? 0,
+      vinyl: config.noise.vinyl ?? 0,
+      fire: config.noise.fire ?? 0,
+      wind: config.noise.wind ?? 0,
+      waves: config.noise.waves ?? 0,
+      thunder: config.noise.thunder ?? 0,
+      bowl: config.noise.bowl ?? 0,
+    },
   };
 }
 
@@ -595,8 +613,18 @@ export class OpenBrainAudioEngine {
     const harmony = this.getActiveHarmony();
     this.refreshSessionArc();
 
-    this.ambientSynth?.start(music.keyIndex, music.brightness, ambientGain);
-    this.lofiSynth?.start(music.keyIndex, music.bpm, music.brightness, lofiGain);
+    this.ambientSynth?.start(
+      music.keyIndex,
+      music.brightness,
+      ambientGain,
+      music.ambientChapter
+    );
+    this.lofiSynth?.start(music.keyIndex, music.bpm, music.brightness, lofiGain, {
+      drumsEnabled: music.drumsEnabled,
+      lofiGroove: music.lofiGroove,
+      lofiTimbre: music.lofiTimbre,
+      melodyEnabled: music.melodyEnabled,
+    });
     this.neuralDsp?.start(neural);
     this.neuralDsp?.setBypass(this.neuralBypass);
     this.noiseMixer?.start(noise);
@@ -722,8 +750,18 @@ export class OpenBrainAudioEngine {
       const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
       const harmony = this.getActiveHarmony();
 
-      this.ambientSynth?.update(music.keyIndex, music.brightness, ambientGain);
-      this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain);
+      this.ambientSynth?.update(
+        music.keyIndex,
+        music.brightness,
+        ambientGain,
+        music.ambientChapter
+      );
+      this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
+        drumsEnabled: music.drumsEnabled,
+        lofiGroove: music.lofiGroove,
+        lofiTimbre: music.lofiTimbre,
+        melodyEnabled: music.melodyEnabled,
+      });
       this.neuralDsp?.update(neural);
       this.noiseMixer?.update(noise, this.isPlaying);
       this.binaural?.update(
@@ -962,8 +1000,18 @@ export class OpenBrainAudioEngine {
   private syncSourceGainsAndHarmony(): void {
     const { music } = this.config;
     const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
-    this.ambientSynth?.update(music.keyIndex, music.brightness, ambientGain);
-    this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain);
+    this.ambientSynth?.update(
+      music.keyIndex,
+      music.brightness,
+      ambientGain,
+      music.ambientChapter
+    );
+    this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
+      drumsEnabled: music.drumsEnabled,
+      lofiGroove: music.lofiGroove,
+      lofiTimbre: music.lofiTimbre,
+      melodyEnabled: music.melodyEnabled,
+    });
     this.syncHarmonicLockAndNotify();
   }
 

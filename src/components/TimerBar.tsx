@@ -35,6 +35,7 @@ import {
   type CelestialFlightTargets,
 } from './CelestialControl';
 import { TaperedRule } from './CottonPaperCanvas';
+import { LabTriggerIcon } from './LabTriggerIcon';
 import { SoneMark } from './SoneMark';
 
 export type SoneViewMode = 'sanctuary' | 'lab';
@@ -45,6 +46,9 @@ interface SoneHeaderProps {
   onViewModeChange: (mode: SoneViewMode) => void;
   presetCount: number;
   onOpenVault: () => void;
+  onOpenLab?: () => void;
+  labOpen?: boolean;
+  activeLabCustomCount?: number;
   onShareUrl: () => void;
   shareCopied: boolean;
   showExtendedControls?: boolean;
@@ -63,6 +67,8 @@ const UNDOCK_SCROLL_Y = 8;
 const DOCK_SCROLL_Y = 3;
 const LOGO_UNDOCK_MS = 360;
 const LOGO_DOCK_MS = 320;
+const LAB_UNDOCK_MS = 480;
+const LAB_DOCK_MS = 420;
 const CEL_UNDOCK_MS = 580;
 const CEL_DOCK_MS = 500;
 
@@ -90,6 +96,9 @@ export function SoneHeader({
   onViewModeChange,
   presetCount,
   onOpenVault,
+  onOpenLab,
+  labOpen = false,
+  activeLabCustomCount = 0,
   onShareUrl,
   shareCopied,
   showExtendedControls = true,
@@ -105,13 +114,16 @@ export function SoneHeader({
 }: SoneHeaderProps) {
   const headerInnerRef = useRef<HTMLDivElement | null>(null);
   const logoSlotRef = useRef<HTMLSpanElement | null>(null);
+  const labSlotRef = useRef<HTMLSpanElement | null>(null);
   const celestialSlotRef = useRef<HTMLSpanElement | null>(null);
   const safeTopProbeRef = useRef<HTMLDivElement | null>(null);
   const floatingLogoRef = useRef<HTMLDivElement | null>(null);
+  const floatingLabRef = useRef<HTMLDivElement | null>(null);
   const floatingCelestialRef = useRef<HTMLDivElement | null>(null);
 
   const [isFloating, setIsFloating] = useState(false);
   const [logoOverlayActive, setLogoOverlayActive] = useState(false);
+  const [labOverlayActive, setLabOverlayActive] = useState(false);
   const [celOverlayActive, setCelOverlayActive] = useState(false);
 
   const celestialBodyRef = useRef(celestial.body);
@@ -122,6 +134,8 @@ export function SoneHeader({
   const cachedFlightTargetsRef = useRef<CelestialFlightTargets | null>(null);
   const syncBodyGlyphRef = useRef<(() => void) | null>(null);
 
+  const hasLabTrigger = Boolean(onOpenLab);
+
   useEffect(() => {
     const reducedMotionQuery = window.matchMedia(
       '(prefers-reduced-motion: reduce)',
@@ -129,17 +143,23 @@ export function SoneHeader({
 
     let target: 0 | 1 = window.scrollY >= UNDOCK_SCROLL_Y ? 1 : 0;
     let logoT: number = target;
+    let labT: number = target;
     let celT: number = target;
     let rafId = 0;
     let lastMs = 0;
 
     let logoActive = target === 1;
+    let labActive = target === 1;
     let celActive = target === 1;
 
     // Clamped launch coordinates (relative to CSS `top: env(safe-area-inset-top, 0px)`)
     const PINNED_LOGO_Y = 14;
-    const PINNED_CEL_Y = 17; // 14+10 === 17+7 === 24px optical center below safe-area-inset-top
+    const PINNED_LAB_Y = 15.5; // 15.5+8.5 === 24px optical center matching Logo (14+10) and Celestial (17+7)
+    const PINNED_CEL_Y = 17;
+    const LAB_CEL_OFFSET_X = 30; // ~28.5px center-to-center left of floating Sun/Moon (zero overlap)
     let launchLogoY = PINNED_LOGO_Y;
+    let launchLabX = 0;
+    let launchLabY = PINNED_LAB_Y;
     let launchCelX = 0;
     let launchCelY = PINNED_CEL_Y;
 
@@ -194,6 +214,21 @@ export function SoneHeader({
       }
     };
 
+    const setLabOverlayVisibility = (active: boolean) => {
+      const labSlot = labSlotRef.current;
+      const floatingLab = floatingLabRef.current;
+      if (labSlot) {
+        labSlot.style.visibility = active ? 'hidden' : 'visible';
+      }
+      if (floatingLab) {
+        floatingLab.style.visibility = active ? 'visible' : 'hidden';
+      }
+      if (active !== labActive) {
+        labActive = active;
+        setLabOverlayActive(active);
+      }
+    };
+
     const setCelOverlayVisibility = (active: boolean) => {
       const celSlot = celestialSlotRef.current;
       const floatingCel = floatingCelestialRef.current;
@@ -211,8 +246,10 @@ export function SoneHeader({
 
     const renderFrame = () => {
       const logoSlot = logoSlotRef.current;
+      const labSlot = labSlotRef.current;
       const celSlot = celestialSlotRef.current;
       const floatingLogo = floatingLogoRef.current;
+      const floatingLab = floatingLabRef.current;
       const floatingCel = floatingCelestialRef.current;
       if (!logoSlot || !celSlot || !floatingLogo || !floatingCel) return;
 
@@ -249,7 +286,42 @@ export function SoneHeader({
         floatingLogo.style.transform = `translate3d(${logoX.toFixed(2)}px, ${logoY.toFixed(2)}px, 0) scale(${popScale.toFixed(4)})`;
       }
 
-      // 2. Right Circadian Sun/Moon Glyph (zero querySelector per frame!)
+      // 2. Right-Adjacent Lab Flask Anchor (glides in graceful harmony just left of Sun/Moon)
+      if (labSlot && floatingLab) {
+        const pinnedLabX = rightEdgeX - LAB_CEL_OFFSET_X;
+        if (labT <= 0 && target === 0) {
+          setLabOverlayVisibility(false);
+        } else {
+          setLabOverlayVisibility(true);
+          const labPosEase = easeInOutCubic(labT);
+          const labArcLift = reducedMotion ? 0 : -2.5 * Math.sin(labT * Math.PI);
+          const labScale = reducedMotion
+            ? 1
+            : 1 + 0.05 * Math.sin(labT * Math.PI);
+
+          let labX: number;
+          let labY: number;
+          if (target === 1) {
+            labX = lerp(launchLabX, pinnedLabX, labPosEase);
+            labY =
+              lerp(launchLabY, PINNED_LAB_Y, easeOutCubic(labT)) + labArcLift;
+          } else {
+            const homeLabRect = labSlot.getBoundingClientRect();
+            labX = lerp(homeLabRect.left, pinnedLabX, labPosEase);
+            const homeRelY = homeLabRect.top - safeTop;
+            labY =
+              lerp(
+                Math.max(PINNED_LAB_Y, homeRelY),
+                PINNED_LAB_Y,
+                easeOutCubic(labT),
+              ) + labArcLift;
+          }
+
+          floatingLab.style.transform = `translate3d(${labX.toFixed(2)}px, ${labY.toFixed(2)}px, 0) scale(${labScale.toFixed(4)})`;
+        }
+      }
+
+      // 3. Right Circadian Sun/Moon Glyph (zero querySelector per frame!)
       const targets = cachedFlightTargetsRef.current;
       const glyphEl = targets?.glyphEl ?? null;
 
@@ -299,19 +371,22 @@ export function SoneHeader({
 
       if (reducedMotionQuery.matches) {
         logoT = target;
+        labT = target;
         celT = target;
       } else {
         const logoDur = target === 1 ? LOGO_UNDOCK_MS : LOGO_DOCK_MS;
+        const labDur = target === 1 ? LAB_UNDOCK_MS : LAB_DOCK_MS;
         const celDur = target === 1 ? CEL_UNDOCK_MS : CEL_DOCK_MS;
         const dir = target === 1 ? 1 : -1;
 
         logoT = clamp(logoT + (dir * dt) / logoDur, 0, 1);
+        labT = clamp(labT + (dir * dt) / labDur, 0, 1);
         celT = clamp(celT + (dir * dt) / celDur, 0, 1);
       }
 
       renderFrame();
 
-      if (logoT !== target || celT !== target) {
+      if (logoT !== target || labT !== target || celT !== target) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         rafId = 0;
@@ -344,6 +419,7 @@ export function SoneHeader({
 
       if (target === 1) {
         const logoSlot = logoSlotRef.current;
+        const labSlot = labSlotRef.current;
         const celSlot = celestialSlotRef.current;
         if (logoSlot && celSlot) {
           const logoRect = logoSlot.getBoundingClientRect();
@@ -355,12 +431,20 @@ export function SoneHeader({
           launchCelX = celRect.left;
           launchCelY = relCelY >= 0 ? relCelY : PINNED_CEL_Y;
         }
+        if (labSlot) {
+          const labRect = labSlot.getBoundingClientRect();
+          const relLabY = labRect.top - cachedMetrics.safeTop;
+          launchLabX = labRect.left;
+          launchLabY = relLabY >= 0 ? relLabY : PINNED_LAB_Y;
+          setLabOverlayVisibility(true);
+        }
         setLogoOverlayVisibility(true);
         setCelOverlayVisibility(true);
       }
 
       if (reducedMotionQuery.matches) {
         logoT = target;
+        labT = target;
         celT = target;
         renderFrame();
       } else {
@@ -380,6 +464,10 @@ export function SoneHeader({
       if (celSlot && target === 1 && celT < 1) {
         launchCelX = celSlot.getBoundingClientRect().left;
       }
+      const labSlot = labSlotRef.current;
+      if (labSlot && target === 1 && labT < 1) {
+        launchLabX = labSlot.getBoundingClientRect().left;
+      }
       renderFrame();
     };
 
@@ -398,9 +486,14 @@ export function SoneHeader({
     if (target === 1) {
       setIsFloating(true);
       launchLogoY = PINNED_LOGO_Y;
+      launchLabX = cachedMetrics.rightEdgeX - LAB_CEL_OFFSET_X;
+      launchLabY = PINNED_LAB_Y;
       launchCelX = cachedMetrics.rightEdgeX;
       launchCelY = PINNED_CEL_Y;
       setLogoOverlayVisibility(true);
+      if (labSlotRef.current && floatingLabRef.current) {
+        setLabOverlayVisibility(true);
+      }
       setCelOverlayVisibility(true);
     }
     renderFrame();
@@ -419,7 +512,7 @@ export function SoneHeader({
       window.removeEventListener('resize', handleResize);
       window.visualViewport?.removeEventListener('resize', handleResize);
     };
-  }, [viewMode]);
+  }, [viewMode, hasLabTrigger]);
 
   // Immediately re-cache SVG refs & sync geometry before paint when toggling Sun <-> Moon or scrubbing time
   useLayoutEffect(() => {
@@ -514,6 +607,18 @@ export function SoneHeader({
               </>
             ) : null}
 
+            {onOpenLab ? (
+              <LabTriggerIcon
+                isPlaying={isPlaying}
+                labOpen={labOpen}
+                activeLabCustomCount={activeLabCustomCount}
+                onClick={onOpenLab}
+                iconSlotRef={labSlotRef}
+                hideIcon={labOverlayActive}
+                disabled={isFloating}
+              />
+            ) : null}
+
             <CelestialControl
               celestial={celestial}
               liveClock={liveClock}
@@ -579,6 +684,30 @@ export function SoneHeader({
           <SoneMark isPlaying={isPlaying} compact />
         </button>
       </div>
+
+      {/* Interruptible time-based flight: Right-adjacent Lab Flask anchor */}
+      {onOpenLab ? (
+        <div
+          ref={floatingLabRef}
+          aria-hidden={!isFloating}
+          style={{
+            top: 'env(safe-area-inset-top, 0px)',
+            visibility: labOverlayActive ? 'visible' : 'hidden',
+          }}
+          className={`fixed left-0 z-30 w-[17px] h-[17px] will-change-transform ${
+            isFloating ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+        >
+          <LabTriggerIcon
+            compact
+            isPlaying={isPlaying}
+            labOpen={labOpen}
+            activeLabCustomCount={activeLabCustomCount}
+            onClick={onOpenLab}
+            disabled={!isFloating}
+          />
+        </div>
+      ) : null}
 
       {/* Interruptible time-based flight: Right Sun/Moon celestial trigger (580ms sky arc + Moon/Sun morph) */}
       <div

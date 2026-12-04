@@ -1,6 +1,9 @@
 import Dexie, { type EntityTable } from 'dexie';
 import {
+  ATMOSPHERE_KEYS,
+  DEFAULT_PINNED_ATMOSPHERES,
   MODE_PRESETS,
+  type AtmosphereKey,
   type AudioMixConfig,
   type FocusSessionRecord,
   type SavedPreset,
@@ -12,6 +15,7 @@ export interface KvEntry {
 }
 
 export type ViewMode = 'sanctuary' | 'lab';
+export type PinnedAtmospheres = [AtmosphereKey, AtmosphereKey, AtmosphereKey];
 
 export class OpenBrainDB extends Dexie {
   presets!: EntityTable<SavedPreset, 'id'>;
@@ -32,19 +36,74 @@ export const db = new OpenBrainDB();
 
 const SEED_FLAG_KEY = 'starterPresetsSeeded_v1';
 const VIEW_MODE_KEY = 'viewMode';
+const PINNED_ATMOSPHERES_KEY = 'pinnedAtmospheres_v1';
 
 export function cloneMixConfig(config: AudioMixConfig): AudioMixConfig {
   return {
     mode: config.mode,
     masterVolume: config.masterVolume,
-    music: { ...config.music },
+    music: {
+      ...config.music,
+      drumsEnabled: config.music.drumsEnabled ?? true,
+      lofiGroove: config.music.lofiGroove ?? 'auto',
+      lofiTimbre: config.music.lofiTimbre ?? 'auto',
+      melodyEnabled: config.music.melodyEnabled ?? true,
+      ambientChapter: config.music.ambientChapter ?? 'auto',
+    },
     binaural: {
       ...config.binaural,
       toneStyle: config.binaural.toneStyle ?? 'velvet',
     },
     neural: { ...config.neural },
-    noise: { ...config.noise },
+    noise: {
+      brown: config.noise.brown ?? 0,
+      pink: config.noise.pink ?? 0,
+      white: config.noise.white ?? 0,
+      rain: config.noise.rain ?? 0,
+      vinyl: config.noise.vinyl ?? 0,
+      fire: config.noise.fire ?? 0,
+      wind: config.noise.wind ?? 0,
+      waves: config.noise.waves ?? 0,
+      thunder: config.noise.thunder ?? 0,
+      bowl: config.noise.bowl ?? 0,
+    },
   };
+}
+
+function isAtmosphereKey(value: unknown): value is AtmosphereKey {
+  return (
+    typeof value === 'string' &&
+    (ATMOSPHERE_KEYS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Validates and normalizes 3 unique pinned Sanctuary atmosphere slots,
+ * filling any missing or invalid entries from DEFAULT_PINNED_ATMOSPHERES.
+ */
+export function sanitizePinnedAtmospheres(raw: unknown): PinnedAtmospheres {
+  const unique: AtmosphereKey[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (isAtmosphereKey(item) && !unique.includes(item)) {
+        unique.push(item);
+        if (unique.length === 3) break;
+      }
+    }
+  }
+  for (const fallback of DEFAULT_PINNED_ATMOSPHERES) {
+    if (unique.length === 3) break;
+    if (!unique.includes(fallback)) {
+      unique.push(fallback);
+    }
+  }
+  for (const fallback of ATMOSPHERE_KEYS) {
+    if (unique.length === 3) break;
+    if (!unique.includes(fallback)) {
+      unique.push(fallback);
+    }
+  }
+  return [unique[0], unique[1], unique[2]];
 }
 
 function createStarterPresets(now: number): SavedPreset[] {
@@ -123,4 +182,18 @@ export async function getViewMode(): Promise<ViewMode> {
 
 export async function setViewMode(mode: ViewMode): Promise<void> {
   await setKv<ViewMode>(VIEW_MODE_KEY, mode);
+}
+
+export async function getPinnedAtmospheres(): Promise<PinnedAtmospheres> {
+  const stored = await getKv<unknown>(PINNED_ATMOSPHERES_KEY);
+  return sanitizePinnedAtmospheres(stored);
+}
+
+export async function setPinnedAtmospheres(
+  slots: PinnedAtmospheres,
+): Promise<void> {
+  await setKv<PinnedAtmospheres>(
+    PINNED_ATMOSPHERES_KEY,
+    sanitizePinnedAtmospheres(slots),
+  );
 }

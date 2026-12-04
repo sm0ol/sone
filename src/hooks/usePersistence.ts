@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_PINNED_ATMOSPHERES,
   MODE_PRESETS,
   type AudioMixConfig,
   type FocusSessionRecord,
@@ -11,9 +12,13 @@ import {
   db,
   ensureDatabaseReady,
   getKv,
+  getPinnedAtmospheres,
   getViewMode,
+  sanitizePinnedAtmospheres,
   setKv,
+  setPinnedAtmospheres as persistPinnedAtmospheres,
   setViewMode as persistViewMode,
+  type PinnedAtmospheres,
   type ViewMode,
 } from '../storage/db';
 import {
@@ -27,7 +32,7 @@ import {
   type StorageStatus,
 } from '../storage/durability';
 
-export type { StorageStatus, ViewMode };
+export type { PinnedAtmospheres, StorageStatus, ViewMode };
 
 export interface WeeklyStats {
   todayMinutes: number;
@@ -188,6 +193,8 @@ export interface UsePersistenceResult {
   saveLastConfig: (config: AudioMixConfig) => void;
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
+  pinnedAtmospheres: PinnedAtmospheres;
+  setPinnedAtmospheres: (slots: PinnedAtmospheres) => void;
   presets: SavedPreset[];
   savePreset: (
     name: string,
@@ -215,6 +222,10 @@ export function usePersistence(): UsePersistenceResult {
     () => startupHashRef.current ?? cloneMixConfig(MODE_PRESETS.focus),
   );
   const [viewMode, setViewModeState] = useState<ViewMode>('sanctuary');
+  const [pinnedAtmospheres, setPinnedAtmospheresState] =
+    useState<PinnedAtmospheres>(
+      () => [...DEFAULT_PINNED_ATMOSPHERES] as PinnedAtmospheres,
+    );
   const [presets, setPresets] = useState<SavedPreset[]>([]);
   const [sessions, setSessions] = useState<FocusSessionRecord[]>([]);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(
@@ -223,6 +234,7 @@ export function usePersistence(): UsePersistenceResult {
 
   const autoPersistAttemptedRef = useRef(false);
   const viewModeOverriddenRef = useRef(false);
+  const pinnedAtmospheresOverriddenRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingConfigRef = useRef<AudioMixConfig | null>(null);
 
@@ -257,14 +269,21 @@ export function usePersistence(): UsePersistenceResult {
     void (async () => {
       try {
         await ensureDatabaseReady();
-        const [allPresets, allSessions, storedConfigRaw, storedViewMode, status] =
-          await Promise.all([
-            db.presets.toArray(),
-            db.sessions.toArray(),
-            getKv<unknown>(LAST_CONFIG_KEY),
-            getViewMode(),
-            getStorageStatus(),
-          ]);
+        const [
+          allPresets,
+          allSessions,
+          storedConfigRaw,
+          storedViewMode,
+          storedPinned,
+          status,
+        ] = await Promise.all([
+          db.presets.toArray(),
+          db.sessions.toArray(),
+          getKv<unknown>(LAST_CONFIG_KEY),
+          getViewMode(),
+          getPinnedAtmospheres(),
+          getStorageStatus(),
+        ]);
 
         if (cancelled) {
           return;
@@ -275,6 +294,9 @@ export function usePersistence(): UsePersistenceResult {
         setStorageStatus(status);
         if (!viewModeOverriddenRef.current) {
           setViewModeState(storedViewMode);
+        }
+        if (!pinnedAtmospheresOverriddenRef.current) {
+          setPinnedAtmospheresState(storedPinned);
         }
 
         // URL #mix= hash has higher priority than saved lastConfig
@@ -468,6 +490,17 @@ export function usePersistence(): UsePersistenceResult {
       });
   }, []);
 
+  const setPinnedAtmospheres = useCallback((slots: PinnedAtmospheres) => {
+    const sanitized = sanitizePinnedAtmospheres(slots);
+    pinnedAtmospheresOverriddenRef.current = true;
+    setPinnedAtmospheresState(sanitized);
+    void ensureDatabaseReady()
+      .then(() => persistPinnedAtmospheres(sanitized))
+      .catch(() => {
+        // Ignore transient IndexedDB write errors.
+      });
+  }, []);
+
   const stats = useMemo(() => computeWeeklyStats(sessions), [sessions]);
 
   return {
@@ -476,6 +509,8 @@ export function usePersistence(): UsePersistenceResult {
     saveLastConfig,
     viewMode,
     setViewMode,
+    pinnedAtmospheres,
+    setPinnedAtmospheres,
     presets,
     savePreset,
     toggleFavorite,

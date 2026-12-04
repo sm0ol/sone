@@ -1,3 +1,4 @@
+import type { AmbientChapterSetting } from '../types/audio';
 import type { SampleLoader } from './sampleLoader';
 import {
   clamp,
@@ -281,6 +282,7 @@ export class AmbientSynth {
   private keyIndex = 0;
   private variationIndex = 0;
   private chapterIndex = 0;
+  private chapterSetting: AmbientChapterSetting = 'auto';
   private chordIndex = 0;
   private arpStep = 0;
   private contourIndex = 0;
@@ -458,6 +460,10 @@ export class AmbientSynth {
   }
 
   private getCurrentChapter(): AmbientChapterSpec {
+    if (this.chapterSetting !== 'auto') {
+      const locked = AMBIENT_CHAPTERS.find((c) => c.id === this.chapterSetting);
+      if (locked) return locked;
+    }
     return AMBIENT_CHAPTERS[this.chapterIndex % AMBIENT_CHAPTERS.length];
   }
 
@@ -476,11 +482,17 @@ export class AmbientSynth {
     return chord.notes;
   }
 
-  start(keyIndex: number, brightness: number, mixGain: number): void {
+  start(
+    keyIndex: number,
+    brightness: number,
+    mixGain: number,
+    ambientChapter: AmbientChapterSetting = 'auto'
+  ): void {
     if (this.disposed) return;
 
     this.keyIndex = normalizeKeyIndex(keyIndex);
     this.brightness = clamp(brightness, 0, 1);
+    this.chapterSetting = ambientChapter;
     this.active = true;
 
     const now = this.ctx.currentTime;
@@ -519,11 +531,22 @@ export class AmbientSynth {
     smoothParam(this.outputNode.gain, 0, now, 0.055);
   }
 
-  update(keyIndex: number, brightness: number, mixGain: number): void {
+  update(
+    keyIndex: number,
+    brightness: number,
+    mixGain: number,
+    ambientChapter?: AmbientChapterSetting
+  ): void {
     if (this.disposed) return;
     const now = this.ctx.currentTime;
     const nextKey = normalizeKeyIndex(keyIndex);
     this.brightness = clamp(brightness, 0, 1);
+
+    const chapterChanged =
+      ambientChapter !== undefined && ambientChapter !== this.chapterSetting;
+    if (ambientChapter !== undefined) {
+      this.chapterSetting = ambientChapter;
+    }
 
     if (nextKey !== this.keyIndex) {
       this.keyIndex = nextKey;
@@ -535,6 +558,10 @@ export class AmbientSynth {
         this.nextPhraseTime = Math.min(this.nextPhraseTime, now + 1.2);
       }
       this.notifyHarmony();
+    } else if (chapterChanged && this.started) {
+      this.arpStep = 0;
+      this.applyChordSmooth(this.getCurrentChord(), now, 0.55);
+      this.nextPhraseTime = Math.min(this.nextPhraseTime, now + 0.85);
     }
 
     this.applyTone(now, 0.06);
@@ -545,9 +572,10 @@ export class AmbientSynth {
 
   /**
    * Smoothly transitions to one of the 4 Sonic Chapters (synced to Macro-Director arcs).
+   * Ignored while the user has explicitly locked a specific chapter in The Lab.
    */
   setChapter(index: number): void {
-    if (this.disposed) return;
+    if (this.disposed || this.chapterSetting !== 'auto') return;
     const normalized =
       ((Math.round(index) % AMBIENT_CHAPTERS.length) + AMBIENT_CHAPTERS.length) %
       AMBIENT_CHAPTERS.length;
@@ -577,13 +605,15 @@ export class AmbientSynth {
   }
 
   /**
-   * Jumps cleanly into a noticeably fresh Sonic Chapter + chord progression + immediate musical bloom!
+   * Jumps cleanly into a noticeably fresh Sonic Chapter (when in 'auto') + chord progression + immediate musical bloom!
    */
   nextVariation(): void {
     if (this.disposed) return;
     const keyProgs = AMBIENT_PROGRESSIONS[this.keyIndex];
     this.variationIndex = (this.variationIndex + 1) % keyProgs.length;
-    this.chapterIndex = (this.chapterIndex + 1) % AMBIENT_CHAPTERS.length;
+    if (this.chapterSetting === 'auto') {
+      this.chapterIndex = (this.chapterIndex + 1) % AMBIENT_CHAPTERS.length;
+    }
     this.chordIndex = (this.chordIndex + 1) % 4;
     this.contourIndex = (this.contourIndex + 1) % MELODIC_CONTOURS.length;
     this.arpStep = 0;

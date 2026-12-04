@@ -2,7 +2,11 @@ import { useRef, useState, type MutableRefObject } from 'react';
 import { RotateCcw, SkipForward } from 'lucide-react';
 import type { TimerState } from '../hooks/useTimer';
 import {
+  ATMOSPHERE_CATALOG,
+  ATMOSPHERE_KEYS,
+  DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
+  type AtmosphereKey,
   type AudioMixConfig,
   type AudioTelemetry,
   type FocusSessionRecord,
@@ -28,6 +32,7 @@ interface SanctuaryViewProps {
   onDepthChange: (depth: number) => void;
   onIntensityChange?: (level: IntensityLevel) => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
+  pinnedAtmospheres?: readonly [AtmosphereKey, AtmosphereKey, AtmosphereKey];
   onMasterVolumeChange: (volume: number) => void;
   timerState: TimerState;
   timerHeld?: boolean;
@@ -98,18 +103,6 @@ const TIMER_DURATION_OPTIONS: readonly { id: TimerChipId; label: string }[] = [
   { id: '25', label: '25m' },
   { id: '50', label: '50m' },
   { id: '90', label: '90m' },
-];
-
-type AtmosphereKey = 'brown' | 'rain' | 'vinyl';
-
-const ATMOSPHERE_ITEMS: {
-  key: AtmosphereKey;
-  label: string;
-  defaultLevel: number;
-}[] = [
-  { key: 'brown', label: 'Brown', defaultLevel: 0.24 },
-  { key: 'rain', label: 'Rain', defaultLevel: 0.22 },
-  { key: 'vinyl', label: 'Vinyl', defaultLevel: 0.2 },
 ];
 
 function getArcInflections(totalDurationSec: number): {
@@ -198,6 +191,7 @@ export function SanctuaryView({
   onSoundscapeBalanceChange,
   onDepthChange,
   onNoiseChange,
+  pinnedAtmospheres = DEFAULT_PINNED_ATMOSPHERES,
   onMasterVolumeChange,
   timerState,
   timerHeld = false,
@@ -232,25 +226,66 @@ export function SanctuaryView({
   const captionMode = hoveredMode ?? config.mode;
   const isHoverPreview = hoveredMode !== null && hoveredMode !== config.mode;
 
-  // Remember each atmosphere layer's and master volume's last non-zero level across off/on toggles
+  // Remember all 10 atmosphere layers' and master volume's last non-zero level across off/on toggles
   const lastAtmoLevelsRef = useRef<Record<AtmosphereKey, number>>({
-    brown: config.noise.brown > 0.005 ? config.noise.brown : 0.24,
-    rain: config.noise.rain > 0.005 ? config.noise.rain : 0.22,
-    vinyl: config.noise.vinyl > 0.005 ? config.noise.vinyl : 0.2,
+    brown:
+      config.noise.brown > 0.005
+        ? config.noise.brown
+        : ATMOSPHERE_CATALOG.brown.defaultLevel,
+    pink:
+      config.noise.pink > 0.005
+        ? config.noise.pink
+        : ATMOSPHERE_CATALOG.pink.defaultLevel,
+    white:
+      config.noise.white > 0.005
+        ? config.noise.white
+        : ATMOSPHERE_CATALOG.white.defaultLevel,
+    rain:
+      config.noise.rain > 0.005
+        ? config.noise.rain
+        : ATMOSPHERE_CATALOG.rain.defaultLevel,
+    vinyl:
+      config.noise.vinyl > 0.005
+        ? config.noise.vinyl
+        : ATMOSPHERE_CATALOG.vinyl.defaultLevel,
+    fire:
+      config.noise.fire > 0.005
+        ? config.noise.fire
+        : ATMOSPHERE_CATALOG.fire.defaultLevel,
+    wind:
+      config.noise.wind > 0.005
+        ? config.noise.wind
+        : ATMOSPHERE_CATALOG.wind.defaultLevel,
+    waves:
+      config.noise.waves > 0.005
+        ? config.noise.waves
+        : ATMOSPHERE_CATALOG.waves.defaultLevel,
+    thunder:
+      config.noise.thunder > 0.005
+        ? config.noise.thunder
+        : ATMOSPHERE_CATALOG.thunder.defaultLevel,
+    bowl:
+      config.noise.bowl > 0.005
+        ? config.noise.bowl
+        : ATMOSPHERE_CATALOG.bowl.defaultLevel,
   });
   const lastVolumeRef = useRef<number>(
     config.masterVolume > 0.005 ? config.masterVolume : 0.78,
   );
 
-  for (const item of ATMOSPHERE_ITEMS) {
-    const level = config.noise[item.key];
+  for (const key of ATMOSPHERE_KEYS) {
+    const level = config.noise[key] ?? 0;
     if (level > 0.005) {
-      lastAtmoLevelsRef.current[item.key] = level;
+      lastAtmoLevelsRef.current[key] = level;
     }
   }
   if (config.masterVolume > 0.005) {
     lastVolumeRef.current = config.masterVolume;
   }
+
+  const pinnedAtmosphereItems = pinnedAtmospheres.map(
+    (key) => ATMOSPHERE_CATALOG[key],
+  );
 
   const handleTimerChip = (val: TimerChipId) => {
     if (val === 'infinite') {
@@ -723,16 +758,16 @@ export function SanctuaryView({
             }}
           />
 
-          {/* 4-Channel Vertical Ink Fader Bank: Brown, Rain, Vinyl | Volume */}
+          {/* 4-Channel Vertical Ink Fader Bank: 3 Pinned Atmospheres | Volume */}
           <div
             aria-label="Atmosphere and Volume Faders"
             className="grid grid-cols-[1fr_1fr_1fr_1px_1fr] items-center justify-items-center w-full max-w-[360px] mx-auto md:flex md:items-center md:gap-3.5 lg:gap-5 md:w-auto md:max-w-none md:mx-0"
           >
-            {ATMOSPHERE_ITEMS.map((item) => (
+            {pinnedAtmosphereItems.map((item) => (
               <VerticalInkFader
                 key={item.key}
-                label={item.label}
-                value={config.noise[item.key]}
+                label={item.shortLabel}
+                value={config.noise[item.key] ?? 0}
                 onChange={(next) => handleAtmosphereLevel(item.key, next)}
                 onToggle={() => toggleAtmosphere(item.key, item.defaultLevel)}
                 tone="accent"

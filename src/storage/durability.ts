@@ -1,8 +1,11 @@
 import {
   MODE_PRESETS,
+  type AmbientChapterSetting,
   type AudioMixConfig,
   type BinauralToneStyle,
   type FocusSessionRecord,
+  type LofiGrooveSetting,
+  type LofiTimbreSetting,
   type MentalMode,
   type SavedPreset,
   type SoundSourceMode,
@@ -35,6 +38,26 @@ const VALID_TIMER_MODES: readonly TimerMode[] = [
   'countdown',
   'pomodoro',
   'infinite',
+];
+const VALID_LOFI_GROOVES: readonly LofiGrooveSetting[] = [
+  'auto',
+  'boom-bap',
+  'halftime-rim',
+  'minimal-pulse',
+  'broken-neosoul',
+];
+const VALID_LOFI_TIMBRES: readonly LofiTimbreSetting[] = [
+  'auto',
+  'felt-piano',
+  'layered-keys',
+  'dusty-rhodes',
+];
+const VALID_AMBIENT_CHAPTERS: readonly AmbientChapterSetting[] = [
+  'auto',
+  'warm-analog-cloud',
+  'fifths-shimmer',
+  'deep-sub-ocean',
+  'crystalline-pulse',
 ];
 
 const HASH_PREFIX = '#mix=';
@@ -70,6 +93,27 @@ function isTimerMode(value: unknown): value is TimerMode {
   return (
     typeof value === 'string' &&
     (VALID_TIMER_MODES as readonly string[]).includes(value)
+  );
+}
+
+function isLofiGroove(value: unknown): value is LofiGrooveSetting {
+  return (
+    typeof value === 'string' &&
+    (VALID_LOFI_GROOVES as readonly string[]).includes(value)
+  );
+}
+
+function isLofiTimbre(value: unknown): value is LofiTimbreSetting {
+  return (
+    typeof value === 'string' &&
+    (VALID_LOFI_TIMBRES as readonly string[]).includes(value)
+  );
+}
+
+function isAmbientChapter(value: unknown): value is AmbientChapterSetting {
+  return (
+    typeof value === 'string' &&
+    (VALID_AMBIENT_CHAPTERS as readonly string[]).includes(value)
   );
 }
 
@@ -162,7 +206,7 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
         readClampedNumber(musicRaw.volume, 0, 1, base.music.volume),
         3,
       ),
-      bpm: Math.round(readClampedNumber(musicRaw.bpm, 64, 92, base.music.bpm)),
+      bpm: Math.round(readClampedNumber(musicRaw.bpm, 60, 96, base.music.bpm)),
       brightness: roundTo(
         readClampedNumber(musicRaw.brightness, 0, 1, base.music.brightness),
         3,
@@ -170,6 +214,23 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
       keyIndex: Math.round(
         readClampedNumber(musicRaw.keyIndex, 0, 3, base.music.keyIndex),
       ),
+      drumsEnabled: readBoolean(
+        musicRaw.drumsEnabled,
+        base.music.drumsEnabled ?? true,
+      ),
+      lofiGroove: isLofiGroove(musicRaw.lofiGroove)
+        ? musicRaw.lofiGroove
+        : (base.music.lofiGroove ?? 'auto'),
+      lofiTimbre: isLofiTimbre(musicRaw.lofiTimbre)
+        ? musicRaw.lofiTimbre
+        : (base.music.lofiTimbre ?? 'auto'),
+      melodyEnabled: readBoolean(
+        musicRaw.melodyEnabled,
+        base.music.melodyEnabled ?? true,
+      ),
+      ambientChapter: isAmbientChapter(musicRaw.ambientChapter)
+        ? musicRaw.ambientChapter
+        : (base.music.ambientChapter ?? 'auto'),
     },
     binaural: {
       enabled: readBoolean(binauralRaw.enabled, base.binaural.enabled),
@@ -219,9 +280,33 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
         3,
       ),
       pink: roundTo(readClampedNumber(noiseRaw.pink, 0, 1, base.noise.pink), 3),
+      white: roundTo(
+        readClampedNumber(noiseRaw.white, 0, 1, base.noise.white ?? 0),
+        3,
+      ),
       rain: roundTo(readClampedNumber(noiseRaw.rain, 0, 1, base.noise.rain), 3),
       vinyl: roundTo(
         readClampedNumber(noiseRaw.vinyl, 0, 1, base.noise.vinyl),
+        3,
+      ),
+      fire: roundTo(
+        readClampedNumber(noiseRaw.fire, 0, 1, base.noise.fire ?? 0),
+        3,
+      ),
+      wind: roundTo(
+        readClampedNumber(noiseRaw.wind, 0, 1, base.noise.wind ?? 0),
+        3,
+      ),
+      waves: roundTo(
+        readClampedNumber(noiseRaw.waves, 0, 1, base.noise.waves ?? 0),
+        3,
+      ),
+      thunder: roundTo(
+        readClampedNumber(noiseRaw.thunder, 0, 1, base.noise.thunder ?? 0),
+        3,
+      ),
+      bowl: roundTo(
+        readClampedNumber(noiseRaw.bowl, 0, 1, base.noise.bowl ?? 0),
         3,
       ),
     },
@@ -522,10 +607,33 @@ interface CompactMixPayload {
   v: 1;
   m: MentalMode;
   mv: number;
-  mu: [SoundSourceMode, number, number, number, number, number];
+  mu: [
+    SoundSourceMode,
+    number,
+    number,
+    number,
+    number,
+    number,
+    (0 | 1)?,
+    LofiGrooveSetting?,
+    LofiTimbreSetting?,
+    (0 | 1)?,
+    AmbientChapterSetting?,
+  ];
   bi: [0 | 1, number, number, 0 | 1, number, ('p' | 'v')?];
   ne: [0 | 1, number, number, 0 | 1];
-  no: [number, number, number, number];
+  no: [
+    number,
+    number,
+    number,
+    number,
+    number?,
+    number?,
+    number?,
+    number?,
+    number?,
+    number?,
+  ];
 }
 
 function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
@@ -537,9 +645,14 @@ function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
       config.music.source,
       roundTo(clamp(config.music.hybridBalance, 0, 1), 3),
       roundTo(clamp(config.music.volume, 0, 1), 3),
-      Math.round(clamp(config.music.bpm, 64, 92)),
+      Math.round(clamp(config.music.bpm, 60, 96)),
       roundTo(clamp(config.music.brightness, 0, 1), 3),
       Math.round(clamp(config.music.keyIndex, 0, 3)),
+      config.music.drumsEnabled ? 1 : 0,
+      config.music.lofiGroove,
+      config.music.lofiTimbre,
+      config.music.melodyEnabled ? 1 : 0,
+      config.music.ambientChapter,
     ],
     bi: [
       config.binaural.enabled ? 1 : 0,
@@ -560,6 +673,12 @@ function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
       roundTo(clamp(config.noise.pink, 0, 1), 3),
       roundTo(clamp(config.noise.rain, 0, 1), 3),
       roundTo(clamp(config.noise.vinyl, 0, 1), 3),
+      roundTo(clamp(config.noise.white, 0, 1), 3),
+      roundTo(clamp(config.noise.fire, 0, 1), 3),
+      roundTo(clamp(config.noise.wind, 0, 1), 3),
+      roundTo(clamp(config.noise.waves, 0, 1), 3),
+      roundTo(clamp(config.noise.thunder, 0, 1), 3),
+      roundTo(clamp(config.noise.bowl, 0, 1), 3),
     ],
   };
 }
@@ -603,6 +722,11 @@ function fromCompactPayload(raw: unknown): AudioMixConfig | null {
       bpm: mu[3],
       brightness: mu[4],
       keyIndex: mu[5],
+      drumsEnabled: mu[6] === undefined ? true : Boolean(mu[6]),
+      lofiGroove: mu[7],
+      lofiTimbre: mu[8],
+      melodyEnabled: mu[9] === undefined ? true : Boolean(mu[9]),
+      ambientChapter: mu[10],
     },
     binaural: {
       enabled: Boolean(bi[0]),
@@ -623,6 +747,12 @@ function fromCompactPayload(raw: unknown): AudioMixConfig | null {
       pink: no[1],
       rain: no[2],
       vinyl: no[3],
+      white: no[4] ?? 0,
+      fire: no[5] ?? 0,
+      wind: no[6] ?? 0,
+      waves: no[7] ?? 0,
+      thunder: no[8] ?? 0,
+      bowl: no[9] ?? 0,
     },
   });
 }

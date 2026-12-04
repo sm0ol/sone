@@ -88,12 +88,150 @@ export interface NeuralDspConfig {
   spatialMotion: boolean;
 }
 
+export type AtmosphereKey =
+  | 'brown'
+  | 'pink'
+  | 'white'
+  | 'rain'
+  | 'vinyl'
+  | 'fire'
+  | 'wind'
+  | 'waves'
+  | 'thunder'
+  | 'bowl';
+
+export const ATMOSPHERE_KEYS: readonly AtmosphereKey[] = [
+  'brown',
+  'pink',
+  'white',
+  'rain',
+  'vinyl',
+  'fire',
+  'wind',
+  'waves',
+  'thunder',
+  'bowl',
+];
+
+export const DEFAULT_PINNED_ATMOSPHERES: readonly [
+  AtmosphereKey,
+  AtmosphereKey,
+  AtmosphereKey,
+] = ['brown', 'rain', 'vinyl'];
+
+export interface AtmosphereMeta {
+  key: AtmosphereKey;
+  label: string;
+  shortLabel: string;
+  cue: string;
+  defaultLevel: number;
+}
+
+export const ATMOSPHERE_CATALOG: Record<AtmosphereKey, AtmosphereMeta> = {
+  brown: {
+    key: 'brown',
+    label: 'Brown',
+    shortLabel: 'Brown',
+    cue: 'Deep warm rumble',
+    defaultLevel: 0.24,
+  },
+  pink: {
+    key: 'pink',
+    label: 'Pink',
+    shortLabel: 'Pink',
+    cue: 'Velvet studio floor',
+    defaultLevel: 0.22,
+  },
+  white: {
+    key: 'white',
+    label: 'White',
+    shortLabel: 'White',
+    cue: 'Soft air masking',
+    defaultLevel: 0.18,
+  },
+  rain: {
+    key: 'rain',
+    label: 'Rain',
+    shortLabel: 'Rain',
+    cue: 'Window & leaf patter',
+    defaultLevel: 0.24,
+  },
+  vinyl: {
+    key: 'vinyl',
+    label: 'Vinyl',
+    shortLabel: 'Vinyl',
+    cue: 'Warm wax & dust',
+    defaultLevel: 0.2,
+  },
+  fire: {
+    key: 'fire',
+    label: 'Fire',
+    shortLabel: 'Fire',
+    cue: 'Hearth & cedar embers',
+    defaultLevel: 0.28,
+  },
+  wind: {
+    key: 'wind',
+    label: 'Wind',
+    shortLabel: 'Wind',
+    cue: 'Pine gusts & drift',
+    defaultLevel: 0.24,
+  },
+  waves: {
+    key: 'waves',
+    label: 'Waves',
+    shortLabel: 'Waves',
+    cue: 'Slow tide & surf',
+    defaultLevel: 0.26,
+  },
+  thunder: {
+    key: 'thunder',
+    label: 'Thunder',
+    shortLabel: 'Storm',
+    cue: 'Distant low roll',
+    defaultLevel: 0.26,
+  },
+  bowl: {
+    key: 'bowl',
+    label: 'Singing Bowl',
+    shortLabel: 'Bowl',
+    cue: 'Bronze harmonic hum',
+    defaultLevel: 0.22,
+  },
+};
+
 export interface NoiseMixerConfig {
   brown: number; // 0 - 1 (ADHD favorite warm noise floor)
   pink: number; // 0 - 1
+  white: number; // 0 - 1 (softly shaped airy masking)
   rain: number; // 0 - 1
   vinyl: number; // 0 - 1
+  fire: number; // 0 - 1 (hearth flame rumble & cedar crackle)
+  wind: number; // 0 - 1 (stereo pine gusts)
+  waves: number; // 0 - 1 (slow rolling ocean surf)
+  thunder: number; // 0 - 1 (distant sub-bass storm roll)
+  bowl: number; // 0 - 1 (harmonic bronze singing bowl shimmer)
 }
+
+export type LofiGrooveSetting =
+  | 'auto'
+  | 'boom-bap'
+  | 'halftime-rim'
+  | 'minimal-pulse'
+  | 'broken-neosoul';
+
+export type LofiTimbreSetting =
+  | 'auto'
+  | 'felt-piano'
+  | 'layered-keys'
+  | 'dusty-rhodes';
+
+export type AmbientChapterSetting =
+  | 'auto'
+  | 'warm-analog-cloud'
+  | 'fifths-shimmer'
+  | 'deep-sub-ocean'
+  | 'crystalline-pulse';
 
 export interface MusicConfig {
   source: SoundSourceMode;
@@ -101,12 +239,22 @@ export interface MusicConfig {
   hybridBalance: number;
   /** Music bus volume 0 - 1 */
   volume: number;
-  /** Lo-Fi BPM (64 - 92) */
+  /** Lo-Fi BPM (60 - 96) */
   bpm: number;
   /** Low-pass warmth filter 0 (dark/warm) - 1 (bright/open) */
   brightness: number;
   /** Musical key index (0 = C minor, 1 = D minor, 2 = F major, 3 = G minor) */
   keyIndex: number;
+  /** Toggle Lo-Fi drums on/off (false = drumless Lo-Fi chords, bass & kalimba) */
+  drumsEnabled: boolean;
+  /** Lock Lo-Fi groove pocket or evolve organically ('auto') */
+  lofiGroove: LofiGrooveSetting;
+  /** Lock Lo-Fi keys timbre or evolve organically ('auto') */
+  lofiTimbre: LofiTimbreSetting;
+  /** Toggle generative lead melody motifs in Lo-Fi */
+  melodyEnabled: boolean;
+  /** Lock Ambient soundscape chapter or evolve organically ('auto') */
+  ambientChapter: AmbientChapterSetting;
 }
 
 export interface AudioMixConfig {
@@ -173,6 +321,11 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       bpm: 74,
       brightness: 0.58,
       keyIndex: 0,
+      drumsEnabled: true,
+      lofiGroove: 'auto',
+      lofiTimbre: 'auto',
+      melodyEnabled: true,
+      ambientChapter: 'auto',
     },
     binaural: {
       enabled: true,
@@ -191,8 +344,14 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
     noise: {
       brown: 0.12,
       pink: 0,
+      white: 0,
       rain: 0.14,
       vinyl: 0.18,
+      fire: 0,
+      wind: 0,
+      waves: 0,
+      thunder: 0,
+      bowl: 0,
     },
   },
   'adhd-beta': {
@@ -205,6 +364,11 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       bpm: 80,
       brightness: 0.68,
       keyIndex: 1,
+      drumsEnabled: true,
+      lofiGroove: 'auto',
+      lofiTimbre: 'auto',
+      melodyEnabled: true,
+      ambientChapter: 'auto',
     },
     binaural: {
       enabled: true,
@@ -223,8 +387,14 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
     noise: {
       brown: 0.28,
       pink: 0,
+      white: 0,
       rain: 0.08,
       vinyl: 0.2,
+      fire: 0,
+      wind: 0,
+      waves: 0,
+      thunder: 0,
+      bowl: 0,
     },
   },
   'adhd-gamma': {
@@ -237,6 +407,11 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       bpm: 84,
       brightness: 0.72,
       keyIndex: 2,
+      drumsEnabled: true,
+      lofiGroove: 'auto',
+      lofiTimbre: 'auto',
+      melodyEnabled: true,
+      ambientChapter: 'auto',
     },
     binaural: {
       enabled: true,
@@ -255,8 +430,14 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
     noise: {
       brown: 0.24,
       pink: 0.08,
+      white: 0,
       rain: 0,
       vinyl: 0.1,
+      fire: 0,
+      wind: 0,
+      waves: 0,
+      thunder: 0,
+      bowl: 0,
     },
   },
   relax: {
@@ -269,6 +450,11 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       bpm: 66,
       brightness: 0.38,
       keyIndex: 3,
+      drumsEnabled: true,
+      lofiGroove: 'auto',
+      lofiTimbre: 'auto',
+      melodyEnabled: true,
+      ambientChapter: 'auto',
     },
     binaural: {
       enabled: true,
@@ -287,8 +473,14 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
     noise: {
       brown: 0.08,
       pink: 0.12,
+      white: 0,
       rain: 0.26,
       vinyl: 0.06,
+      fire: 0,
+      wind: 0,
+      waves: 0,
+      thunder: 0,
+      bowl: 0,
     },
   },
 };

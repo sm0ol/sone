@@ -1,3 +1,4 @@
+import type { LofiGrooveSetting, LofiTimbreSetting } from '../types/audio';
 import type { HarmonyInfo } from './ambientSynth';
 import type { SampleLoader } from './sampleLoader';
 import {
@@ -410,6 +411,12 @@ export class LofiSynth {
   private bpm = 74;
   private brightness = 0.58;
 
+  // User Lab tuning controls
+  private drumsEnabled = true;
+  private lofiGrooveSetting: LofiGrooveSetting = 'auto';
+  private lofiTimbreSetting: LofiTimbreSetting = 'auto';
+  private melodyEnabled = true;
+
   // Macro-Director modulation
   private macroOpenness = 0.5;
   private macroDensity = 0.5;
@@ -584,6 +591,9 @@ export class LofiSynth {
   }
 
   private getCurrentGroove(): GrooveSpec {
+    if (this.lofiGrooveSetting !== 'auto') {
+      return GROOVE_SPECS[this.lofiGrooveSetting];
+    }
     return GROOVE_SPECS[GROOVE_ORDER[this.grooveIndex % GROOVE_ORDER.length]];
   }
 
@@ -592,6 +602,9 @@ export class LofiSynth {
   }
 
   private getCurrentTimbre(): KeyTimbreMode {
+    if (this.lofiTimbreSetting !== 'auto') {
+      return this.lofiTimbreSetting;
+    }
     return TIMBRE_ORDER[this.timbreIndex % TIMBRE_ORDER.length];
   }
 
@@ -602,12 +615,35 @@ export class LofiSynth {
     return [voicing[0], voicing[1], voicing[2] + 12, voicing[3]];
   }
 
-  start(keyIndex: number, bpm: number, brightness: number, mixGain: number): void {
+  private applyDrumlessPresence(now: number, tau: number): void {
+    // When drums are off, softly lift piano, Rhodes & bass (+1.5 dB / ~1.19x) so drumless Lo-Fi feels lush & full
+    const boost = this.drumsEnabled ? 1.0 : 1.19;
+    smoothParam(this.pianoBus.gain, 0.78 * boost, now, tau);
+    smoothParam(this.rhodesBus.gain, 0.72 * boost, now, tau);
+    smoothParam(this.bassBus.gain, 0.72 * (this.drumsEnabled ? 1.0 : 1.14), now, tau);
+  }
+
+  start(
+    keyIndex: number,
+    bpm: number,
+    brightness: number,
+    mixGain: number,
+    opts?: {
+      drumsEnabled?: boolean;
+      lofiGroove?: LofiGrooveSetting;
+      lofiTimbre?: LofiTimbreSetting;
+      melodyEnabled?: boolean;
+    }
+  ): void {
     if (this.disposed) return;
 
     this.keyIndex = normalizeKeyIndex(keyIndex);
-    this.bpm = clamp(bpm, 64, 92);
+    this.bpm = clamp(bpm, 60, 96);
     this.brightness = clamp(brightness, 0, 1);
+    this.drumsEnabled = opts?.drumsEnabled ?? true;
+    this.lofiGrooveSetting = opts?.lofiGroove ?? 'auto';
+    this.lofiTimbreSetting = opts?.lofiTimbre ?? 'auto';
+    this.melodyEnabled = opts?.melodyEnabled ?? true;
     this.active = true;
 
     const now = this.ctx.currentTime;
@@ -618,6 +654,7 @@ export class LofiSynth {
     }
 
     this.applyBrightness(now, 0.05);
+    this.applyDrumlessPresence(now, 0.06);
     this.currentStep = 0;
     this.currentBar = 0;
     this.barsInSection = 0;
@@ -639,13 +676,39 @@ export class LofiSynth {
     smoothParam(this.outputNode.gain, 0, now, 0.05);
   }
 
-  update(keyIndex: number, bpm: number, brightness: number, mixGain: number): void {
+  update(
+    keyIndex: number,
+    bpm: number,
+    brightness: number,
+    mixGain: number,
+    opts?: {
+      drumsEnabled?: boolean;
+      lofiGroove?: LofiGrooveSetting;
+      lofiTimbre?: LofiTimbreSetting;
+      melodyEnabled?: boolean;
+    }
+  ): void {
     if (this.disposed) return;
     const now = this.ctx.currentTime;
     const nextKey = normalizeKeyIndex(keyIndex);
 
-    this.bpm = clamp(bpm, 64, 92);
+    this.bpm = clamp(bpm, 60, 96);
     this.brightness = clamp(brightness, 0, 1);
+
+    if (opts) {
+      if (opts.drumsEnabled !== undefined) {
+        this.drumsEnabled = opts.drumsEnabled;
+      }
+      if (opts.lofiGroove !== undefined) {
+        this.lofiGrooveSetting = opts.lofiGroove;
+      }
+      if (opts.lofiTimbre !== undefined) {
+        this.lofiTimbreSetting = opts.lofiTimbre;
+      }
+      if (opts.melodyEnabled !== undefined) {
+        this.melodyEnabled = opts.melodyEnabled;
+      }
+    }
 
     if (nextKey !== this.keyIndex) {
       this.keyIndex = nextKey;
@@ -653,6 +716,7 @@ export class LofiSynth {
     }
 
     this.applyBrightness(now, 0.06);
+    this.applyDrumlessPresence(now, 0.08);
     if (this.active) {
       smoothParam(this.outputNode.gain, clamp(mixGain, 0, 1), now, 0.07);
     }
@@ -819,7 +883,7 @@ export class LofiSynth {
     );
 
     // 2. Expressive Right-Hand Lo-Fi Piano Lead Melody (2-bar lyrical phrases with grace notes)
-    if (this.activePhraseIndex >= 0) {
+    if (this.melodyEnabled && this.activePhraseIndex >= 0) {
       const barOffset = barIndex - this.phraseAnchorBar;
       if (barOffset === 0 || barOffset === 1) {
         const stepInPhrase = barOffset * 16 + stepInBar;
@@ -863,21 +927,24 @@ export class LofiSynth {
     }
 
     // 3. Warm Round Bass following chord root
+    const isDrumlessFlow = !this.drumsEnabled || groove.id === 'beatless-drift';
     if (stepInBar === 0) {
-      const bassDur =
-        groove.id === 'beatless-drift' ? sixteenthSec * 14 : sixteenthSec * 10.5;
+      const bassDur = isDrumlessFlow ? sixteenthSec * 14 : sixteenthSec * 10.5;
       this.triggerBass(chord.bassMidi, stepTime, bassDur, 0.82 * dynBreath);
     } else if (
-      groove.id !== 'beatless-drift' &&
+      !isDrumlessFlow &&
       ((groove.id === 'minimal-pulse' && stepInBar === 8) ||
         (groove.id !== 'minimal-pulse' && stepInBar === 10 && Math.random() < 0.55))
     ) {
       this.triggerBass(chord.bassMidi, stepTime, sixteenthSec * 3.4, 0.52 * dynBreath);
-    } else if (stepInBar === 14 && (groove.id !== 'beatless-drift' || Math.random() < 0.45)) {
+    } else if (stepInBar === 14 && (!isDrumlessFlow || Math.random() < 0.45)) {
       this.triggerBass(chord.pickupMidi, stepTime, sixteenthSec * 2.2, 0.48 * dynBreath);
     }
 
-    // 4. Groove-Specific Dusty Acoustic Drums
+    // 4. Groove-Specific Dusty Acoustic Drums (skipped cleanly when drumsEnabled is false)
+    if (!this.drumsEnabled) {
+      return;
+    }
     const kickVel = groove.kick[stepInBar];
     if (kickVel > 0) {
       const micro = (Math.random() - 0.5) * 0.006;
