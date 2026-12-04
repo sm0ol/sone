@@ -620,10 +620,10 @@ export function App() {
   }, [audio.config, showToast]);
 
   return (
-    <div className="min-h-dvh flex flex-col text-[var(--ink)] relative">
+    <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
       <CottonPaperCanvas celestial={celestial} />
 
-      <div className="pwa-safe-frame relative z-10 min-h-dvh flex flex-col">
+      <div className="pwa-safe-frame relative z-10 min-h-svh flex flex-col">
         <SoneHeader
           isPlaying={audio.isPlaying}
           viewMode={activeView}

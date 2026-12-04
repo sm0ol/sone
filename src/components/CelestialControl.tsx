@@ -49,9 +49,20 @@ export function getSunBaseRayOuter(sunAltitude: number): number {
   return 5.95 + 0.7 * alt;
 }
 
-export function getSunHorizonOpacity(sunAltitude: number): number {
+export function getSunHorizonMix(sunAltitude: number): number {
   if (sunAltitude >= 0.28) return 0;
-  return Math.max(0, Math.min(0.72, (0.28 - sunAltitude) / 0.22));
+  return Math.max(0, Math.min(1, (0.28 - sunAltitude) / 0.22));
+}
+
+export function getSunHorizonOpacity(sunAltitude: number): number {
+  return getSunHorizonMix(sunAltitude) * 0.72;
+}
+
+function getSunRayOpacity(rayIdx: number, horizonMix: number): number {
+  if (rayIdx === 1 || rayIdx === 2 || rayIdx === 3) {
+    return Math.max(0, 1 - horizonMix * 1.2);
+  }
+  return 1;
 }
 
 export interface CelestialFlightTargets {
@@ -154,9 +165,16 @@ export function applyCelestialFlightFrame(
 
   // Sun shining animation: 0 at both t=0 and t=1, peaks mid-flight at t=0.5
   const env = reducedMotion ? 0 : Math.sin(t * Math.PI);
-  const rotDeg = reducedMotion ? 0 : t * 45;
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const baseHorizonOp = getSunHorizonOpacity(sunAltitude);
+  const horizonMix = getSunHorizonMix(sunAltitude);
+  const baseHorizonOp = horizonMix * 0.72;
+  // At Dawn/Dusk (horizonMix > 0.1), use a gentle ±8deg rock so hidden bottom 3 rays never rotate to top;
+  // at normal daytime (horizonMix <= 0.1), do the full 45deg 8-fold symmetric roll.
+  const rotDeg = reducedMotion
+    ? 0
+    : horizonMix > 0.1
+      ? Math.sin(t * Math.PI * 2) * 8 * env
+      : t * 45;
 
   if (targets.sunCoreEl) {
     targets.sunCoreEl.setAttribute('r', (SUN_BASE_CORE_R + 0.28 * env).toFixed(3));
@@ -167,14 +185,13 @@ export function applyCelestialFlightFrame(
   }
 
   if (targets.sunHorizonEl) {
-    // Gently tuck horizon away mid-spin and restore cleanly when settled
-    const liveHorizonOp = baseHorizonOp * (1 - env * 0.85);
+    // Lift off the horizon during mid-flight and settle back onto the horizon at t=0 & t=1
+    const liveHorizonOp = baseHorizonOp * (1 - env);
     targets.sunHorizonEl.setAttribute('opacity', liveHorizonOp.toFixed(3));
   }
 
   const rInner = SUN_BASE_RAY_INNER + 0.25 * env;
   const shimmerWave = Math.sin(t * Math.PI * 2);
-  const bottomAtten = 1 - baseHorizonOp * (1 - env * 0.85) * 0.82;
 
   for (let i = 0; i < SUN_RAY_ANGLES.length; i += 1) {
     const ray = targets.sunRayEls[i];
@@ -190,9 +207,7 @@ export function applyCelestialFlightFrame(
     ray.setAttribute('y1', (8 + sin * rInner).toFixed(3));
     ray.setAttribute('x2', (8 + cos * rOuter).toFixed(3));
     ray.setAttribute('y2', (8 + sin * rOuter).toFixed(3));
-    if (i === 2) {
-      ray.setAttribute('opacity', bottomAtten.toFixed(3));
-    }
+    ray.setAttribute('opacity', getSunRayOpacity(i, horizonMix).toFixed(3));
   }
 }
 
@@ -204,8 +219,8 @@ const SunGlyph = memo(function SunGlyph({
   sunAltitude?: number;
 }) {
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const horizonOpacity = getSunHorizonOpacity(sunAltitude);
-  const bottomRayOpacity = 1 - horizonOpacity * 0.82;
+  const horizonMix = getSunHorizonMix(sunAltitude);
+  const horizonOpacity = horizonMix * 0.72;
 
   return (
     <svg
@@ -231,17 +246,17 @@ const SunGlyph = memo(function SunGlyph({
               y1={(8 + sin * SUN_BASE_RAY_INNER).toFixed(3)}
               x2={(8 + cos * baseOuter).toFixed(3)}
               y2={(8 + sin * baseOuter).toFixed(3)}
-              opacity={idx === 2 ? bottomRayOpacity.toFixed(3) : undefined}
+              opacity={getSunRayOpacity(idx, horizonMix).toFixed(3)}
             />
           );
         })}
       </g>
       <line
         data-sun-horizon=""
-        x1="2.2"
-        y1="11.4"
-        x2="13.8"
-        y2="11.4"
+        x1="2.0"
+        y1="10.6"
+        x2="14.0"
+        y2="10.6"
         opacity={horizonOpacity.toFixed(3)}
       />
     </svg>

@@ -60,8 +60,8 @@ body {
     background-color: var(--paper);
     color: var(--ink);
     font-family: var(--font-mono);
-    min-height: 100dvh;
-    overflow-x: hidden;
+    min-height: 100svh;
+    overflow-x: clip;
   }
 
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -215,7 +215,6 @@ body {
   font-family: var(--font-display);
   mix-blend-mode: multiply;
   text-shadow: 0 0 0.75px rgba(38, 36, 32, 0.25);
-  filter: url(#ink-bleed);
 }
 
 .tapered-rule {

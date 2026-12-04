@@ -373,7 +373,12 @@ export function SoneHeader({
       }
     };
 
+    let lastWidth = window.innerWidth;
+
     const handleResize = () => {
+      // Ignore vertical-only visualViewport height changes from iOS Safari address bar animation
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
       recomputeMetrics();
       const celSlot = celestialSlotRef.current;
       if (celSlot && target === 1 && celT < 1) {

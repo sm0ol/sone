@@ -241,8 +241,10 @@ function CelestialBeamLayer({ beam }: { beam: CelestialBeam }) {
     <div
       aria-hidden="true"
       data-celestial-beam={beam.body}
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      className="pointer-events-none fixed top-0 left-0 w-full z-0 overflow-hidden"
       style={{
+        height: '100lvh',
+        minHeight: '100vh',
         transform: 'translateZ(0)',
         contain: 'strict',
         backgroundImage: [
