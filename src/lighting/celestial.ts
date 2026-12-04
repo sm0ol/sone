@@ -6,27 +6,45 @@ export interface RgbTuple {
   b: number;
 }
 
-export interface CelestialState {
-  minutesOfDay: number;
+export interface CelestialBeam {
   body: CelestialBody;
-  phaseLabel: string;
-  /** Normalized progress u in [0, 1] along the current Sun or Moon arc (0=rise top-left, 0.5=zenith, 1=set top-right) */
+  /** Smooth horizon presence weight in [0, 1] */
+  weight: number;
+  /** Normalized progress u in [0, 1] along this body's Left -> Zenith -> Right arc */
   arcProgress: number;
-  /** sin(u * PI): 0 at rise/set monitor corners, 1 at high distant zenith */
+  /** sin(u * PI): 0 at rise/set corners, 1 at high distant zenith */
   arcHeight: number;
-  /** Horizontal position of celestial light source (-0.04..1.04) */
+  /** Horizontal position of light source (-0.04..1.04) */
   lightX: number;
   /** Vertical position above top edge of monitor (-0.02 closest at corners .. -0.60 farthest at zenith) */
   lightY: number;
-  /** CSS linear-gradient angle (deg) flowing from (lightX, lightY) across sheet center to far shadow corner */
+  /** CSS linear-gradient angle (deg) flowing from (lightX, lightY) across sheet center */
   lightAngleDeg: number;
-  /** Directional micro-shadow cast vector in CSS px (down-right at rise, short down at zenith, down-left at set) */
+  /** Pre-weighted RGBA washes for this body */
+  glowRgba: string;
+  glowSecondaryRgba: string;
+  shaftRgba: string;
+  diagonalLitRgba: string;
+  penumbraRgba: string;
+}
+
+export interface CelestialState {
+  minutesOfDay: number;
+  /** Dominant celestial body for header glyph (sun when sunBeam.weight >= moonBeam.weight) */
+  body: CelestialBody;
+  phaseLabel: string;
+  /** Independent continuous Sun beam (05:35 -> 19:45, always warm solar/golden/daylight color) */
+  sunBeam: CelestialBeam;
+  /** Independent continuous Full Moon beam (19:15 -> 06:05, always cool silvery moonlight color) */
+  moonBeam: CelestialBeam;
+  /** Dominant body's light position & grazing scalar */
+  lightX: number;
+  lightY: number;
+  grazing: number;
+  /** Continuously blended micro-shadow cast vector (smoothly passes through diffuse twilight with zero snap) */
   shadowDx: number;
   shadowDy: number;
-  /** Micro-shadow opacity (higher at grazing low angles, softer at distant zenith) */
   shadowAlpha: number;
-  /** Grazing intensity (1 at rise/set corners, 0 at zenith) */
-  grazing: number;
   /** Physical cotton paper & ink CSS tokens */
   paperBase: string;
   paperDeep: string;
@@ -41,16 +59,8 @@ export interface CelestialState {
   rustWash: string;
   /** RGB tuples for procedural cotton paper tile compositing */
   paperBaseRgb: RgbTuple;
-  /** Paper-matched subtle convex pulp tone (never bright white lint) */
   convexBodyRgb: RgbTuple;
   fiberShadowRgb: RgbTuple;
-  /** Diffuse window/sky light overlay washes */
-  glowRgba: string;
-  glowSecondaryRgba: string;
-  shaftRgba: string;
-  diagonalLitRgba: string;
-  shadowFalloffRgba: string;
-  penumbraCornerRgba: string;
 }
 
 export interface CelestialPreset {
@@ -73,7 +83,7 @@ interface RgbaTuple {
   a: number;
 }
 
-interface CelestialKeyframe {
+interface PaperKeyframe {
   minutes: number;
   paperBase: RgbTuple;
   paperDeep: RgbTuple;
@@ -87,10 +97,6 @@ interface CelestialKeyframe {
   rust: RgbTuple;
   lightTint: RgbTuple;
   fiberShadow: RgbTuple;
-  glow: RgbaTuple;
-  glowSecondary: RgbaTuple;
-  diagonalLit: RgbaTuple;
-  shadowFalloff: RgbaTuple;
 }
 
 function hex(value: string): RgbTuple {
@@ -116,7 +122,12 @@ function rgbToHex(c: RgbTuple): string {
 }
 
 function rgbaToCss(c: RgbaTuple): string {
-  return `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${Math.min(0.65, c.a).toFixed(3)})`;
+  const a = Math.max(0, Math.min(0.65, c.a));
+  return `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${a.toFixed(4)})`;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -141,11 +152,11 @@ function lerpRgba(a: RgbaTuple, b: RgbaTuple, t: number): RgbaTuple {
 }
 
 function smoothCosine(t: number): number {
-  const clamped = Math.max(0, Math.min(1, t));
-  return 0.5 - 0.5 * Math.cos(clamped * Math.PI);
+  const x = clamp01(t);
+  return 0.5 - 0.5 * Math.cos(x * Math.PI);
 }
 
-const MOONLIT_BASE: Omit<CelestialKeyframe, 'minutes'> = {
+const MOONLIT_PAPER: Omit<PaperKeyframe, 'minutes'> = {
   paperBase: hex('#8C96A6'),
   paperDeep: hex('#7D8798'),
   paperElevated: hex('#98A2B2'),
@@ -158,23 +169,19 @@ const MOONLIT_BASE: Omit<CelestialKeyframe, 'minutes'> = {
   rust: hex('#7D301A'),
   lightTint: { r: 214, g: 228, b: 246 },
   fiberShadow: { r: 34, g: 42, b: 56 },
-  glow: { r: 218, g: 232, b: 250, a: 0.34 },
-  glowSecondary: { r: 196, g: 214, b: 238, a: 0.14 },
-  diagonalLit: { r: 216, g: 230, b: 248, a: 0.18 },
-  shadowFalloff: { r: 32, g: 40, b: 54, a: 0.28 },
 };
 
-const KEYFRAMES: readonly CelestialKeyframe[] = [
-  { minutes: 0, ...MOONLIT_BASE },
+const PAPER_KEYFRAMES: readonly PaperKeyframe[] = [
+  { minutes: 0, ...MOONLIT_PAPER },
   {
-    minutes: 4 * 60 + 30, // 04:30 Late Moonlit
-    ...MOONLIT_BASE,
+    minutes: 4 * 60 + 45, // 04:45 Late Moonlit
+    ...MOONLIT_PAPER,
     paperBase: hex('#8E98A8'),
     paperDeep: hex('#7F899A'),
     paperElevated: hex('#9AA4B4'),
   },
   {
-    minutes: 5 * 60 + 30, // 05:30 Pre-Dawn Twilight
+    minutes: 5 * 60 + 45, // 05:45 Dawn Twilight Crossover
     paperBase: hex('#BCB9B6'),
     paperDeep: hex('#AEA9A4'),
     paperElevated: hex('#C7C3BF'),
@@ -187,13 +194,9 @@ const KEYFRAMES: readonly CelestialKeyframe[] = [
     rust: hex('#8E3B22'),
     lightTint: { r: 242, g: 216, b: 186 },
     fiberShadow: { r: 78, g: 76, b: 82 },
-    glow: { r: 242, g: 196, b: 142, a: 0.24 },
-    glowSecondary: { r: 218, g: 198, b: 180, a: 0.1 },
-    diagonalLit: { r: 238, g: 202, b: 158, a: 0.14 },
-    shadowFalloff: { r: 62, g: 66, b: 78, a: 0.18 },
   },
   {
-    minutes: 6 * 60 + 30, // 06:30 Dawn (Top-Left East grazing sunlight)
+    minutes: 6 * 60 + 30, // 06:30 Dawn
     paperBase: hex('#E9D8BE'),
     paperDeep: hex('#DEC9A9'),
     paperElevated: hex('#F1E3CC'),
@@ -206,10 +209,6 @@ const KEYFRAMES: readonly CelestialKeyframe[] = [
     rust: hex('#9E4428'),
     lightTint: { r: 252, g: 214, b: 148 },
     fiberShadow: { r: 118, g: 94, b: 64 },
-    glow: { r: 248, g: 188, b: 96, a: 0.36 },
-    glowSecondary: { r: 244, g: 206, b: 138, a: 0.15 },
-    diagonalLit: { r: 248, g: 196, b: 112, a: 0.2 },
-    shadowFalloff: { r: 108, g: 86, b: 60, a: 0.16 },
   },
   {
     minutes: 8 * 60 + 30, // 08:30 Morning
@@ -225,13 +224,9 @@ const KEYFRAMES: readonly CelestialKeyframe[] = [
     rust: hex('#9E4428'),
     lightTint: { r: 252, g: 244, b: 224 },
     fiberShadow: { r: 150, g: 140, b: 122 },
-    glow: { r: 252, g: 240, b: 210, a: 0.26 },
-    glowSecondary: { r: 248, g: 238, b: 218, a: 0.11 },
-    diagonalLit: { r: 252, g: 242, b: 216, a: 0.12 },
-    shadowFalloff: { r: 126, g: 116, b: 98, a: 0.09 },
   },
   {
-    minutes: 12 * 60 + 45, // 12:45 Midday Zenith (High overhead sunlit cotton)
+    minutes: 12 * 60 + 40, // 12:40 Midday Zenith
     paperBase: hex('#F1EDE4'),
     paperDeep: hex('#E7E2D6'),
     paperElevated: hex('#F7F4EC'),
@@ -244,10 +239,6 @@ const KEYFRAMES: readonly CelestialKeyframe[] = [
     rust: hex('#9E4428'),
     lightTint: { r: 252, g: 250, b: 244 },
     fiberShadow: { r: 162, g: 154, b: 138 },
-    glow: { r: 252, g: 249, b: 238, a: 0.24 },
-    glowSecondary: { r: 248, g: 244, b: 234, a: 0.09 },
-    diagonalLit: { r: 252, g: 249, b: 240, a: 0.09 },
-    shadowFalloff: { r: 138, g: 130, b: 114, a: 0.06 },
   },
   {
     minutes: 16 * 60, // 16:00 Afternoon
@@ -263,13 +254,9 @@ const KEYFRAMES: readonly CelestialKeyframe[] = [
     rust: hex('#9E4428'),
     lightTint: { r: 252, g: 238, b: 208 },
     fiberShadow: { r: 146, g: 134, b: 112 },
-    glow: { r: 250, g: 226, b: 176, a: 0.28 },
-    glowSecondary: { r: 246, g: 224, b: 182, a: 0.11 },
-    diagonalLit: { r: 250, g: 230, b: 186, a: 0.14 },
-    shadowFalloff: { r: 122, g: 110, b: 92, a: 0.1 },
   },
   {
-    minutes: 18 * 60 + 15, // 18:15 Golden Hour (Top-Right West grazing sunlight)
+    minutes: 18 * 60 + 15, // 18:15 Golden Hour
     paperBase: hex('#EBDAC1'),
     paperDeep: hex('#DEC9A9'),
     paperElevated: hex('#F1E3CC'),
@@ -282,13 +269,9 @@ const KEYFRAMES: readonly CelestialKeyframe[] = [
     rust: hex('#9E4428'),
     lightTint: { r: 252, g: 210, b: 142 },
     fiberShadow: { r: 114, g: 88, b: 58 },
-    glow: { r: 248, g: 186, b: 92, a: 0.36 },
-    glowSecondary: { r: 242, g: 198, b: 122, a: 0.16 },
-    diagonalLit: { r: 248, g: 192, b: 106, a: 0.2 },
-    shadowFalloff: { r: 102, g: 82, b: 58, a: 0.18 },
   },
   {
-    minutes: 19 * 60 + 30, // 19:30 Dusk Twilight (Sun/Moon arc handoff)
+    minutes: 19 * 60 + 30, // 19:30 Dusk Twilight Crossover
     paperBase: hex('#BEB9B4'),
     paperDeep: hex('#AFA9A4'),
     paperElevated: hex('#C9C4BF'),
@@ -301,24 +284,59 @@ const KEYFRAMES: readonly CelestialKeyframe[] = [
     rust: hex('#8D3A21'),
     lightTint: { r: 226, g: 218, b: 220 },
     fiberShadow: { r: 68, g: 68, b: 78 },
-    glow: { r: 224, g: 204, b: 196, a: 0.22 },
-    glowSecondary: { r: 196, g: 202, b: 220, a: 0.11 },
-    diagonalLit: { r: 218, g: 212, b: 218, a: 0.13 },
-    shadowFalloff: { r: 54, g: 58, b: 74, a: 0.22 },
   },
   {
-    minutes: 21 * 60, // 21:00 Moonrise (Top-Left grazing silvery moonlight)
-    ...MOONLIT_BASE,
+    minutes: 20 * 60 + 45, // 20:45 Moonlit Settled
+    ...MOONLIT_PAPER,
     paperBase: hex('#929CAB'),
     paperDeep: hex('#838D9D'),
     paperElevated: hex('#9EA8B7'),
   },
-  {
-    minutes: 23 * 60 + 30, // 23:30 Moonlit Night
-    ...MOONLIT_BASE,
-  },
-  { minutes: 24 * 60, ...MOONLIT_BASE },
+  { minutes: 23 * 60 + 30, ...MOONLIT_PAPER },
+  { minutes: 24 * 60, ...MOONLIT_PAPER },
 ];
+
+// Dedicated warm solar colors (interpolated by solar elevation so Sun is ALWAYS warm golden/ivory, never silver!)
+const SOLAR_HORIZON_GLOW: RgbaTuple = { r: 248, g: 186, b: 92, a: 0.38 };
+const SOLAR_ZENITH_GLOW: RgbaTuple = { r: 252, g: 248, b: 236, a: 0.25 };
+const SOLAR_HORIZON_SEC: RgbaTuple = { r: 244, g: 202, b: 130, a: 0.17 };
+const SOLAR_ZENITH_SEC: RgbaTuple = { r: 248, g: 244, b: 232, a: 0.1 };
+const SOLAR_HORIZON_DIAG: RgbaTuple = { r: 248, g: 194, b: 108, a: 0.22 };
+const SOLAR_ZENITH_DIAG: RgbaTuple = { r: 252, g: 248, b: 238, a: 0.1 };
+const SOLAR_HORIZON_PENUMBRA: RgbaTuple = { r: 104, g: 82, b: 58, a: 0.22 };
+const SOLAR_ZENITH_PENUMBRA: RgbaTuple = { r: 138, g: 130, b: 114, a: 0.08 };
+
+// Dedicated cool silvery full-moon colors (ALWAYS cool silver-blue moonlight, never golden at 05:55!)
+const MOON_GLOW: RgbaTuple = { r: 218, g: 232, b: 250, a: 0.36 };
+const MOON_SEC: RgbaTuple = { r: 196, g: 214, b: 238, a: 0.15 };
+const MOON_DIAG: RgbaTuple = { r: 216, g: 230, b: 248, a: 0.2 };
+const MOON_PENUMBRA: RgbaTuple = { r: 30, g: 38, b: 54, a: 0.3 };
+
+function computeArcKinematics(u: number) {
+  const arcProgress = clamp01(u);
+  const arcHeight = Math.sin(arcProgress * Math.PI);
+  const grazing = 1 - arcHeight;
+  const lightX = -0.04 + 1.08 * arcProgress;
+  const lightY = -0.02 - 0.58 * arcHeight;
+  const rayX = 0.5 - lightX;
+  const rayY = 0.5 - lightY;
+  const lightAngleDeg =
+    ((Math.atan2(rayX, -rayY) * 180) / Math.PI + 360) % 360;
+  const shadowDx = rayX * (1.35 + 4.1 * grazing);
+  const shadowDy = 0.4 + 1.25 * grazing;
+  const shadowAlpha = 0.14 + 0.21 * grazing;
+  return {
+    arcProgress,
+    arcHeight,
+    grazing,
+    lightX,
+    lightY,
+    lightAngleDeg,
+    shadowDx,
+    shadowDy,
+    shadowAlpha,
+  };
+}
 
 function getPhaseLabel(minutes: number): string {
   if (minutes < 5 * 60) return 'Moonlit';
@@ -347,50 +365,160 @@ export function formatMinutesHHMM(minutes: number): string {
 export function computeCelestialState(rawMinutes: number): CelestialState {
   const minutes = ((rawMinutes % 1440) + 1440) % 1440;
 
-  let prev = KEYFRAMES[0];
-  let next = KEYFRAMES[KEYFRAMES.length - 1];
-  for (let i = 0; i < KEYFRAMES.length - 1; i++) {
-    if (minutes >= KEYFRAMES[i].minutes && minutes <= KEYFRAMES[i + 1].minutes) {
-      prev = KEYFRAMES[i];
-      next = KEYFRAMES[i + 1];
+  // 1. Interpolate physical cotton paper & carbon ink palette smoothly across 24h
+  let prev = PAPER_KEYFRAMES[0];
+  let next = PAPER_KEYFRAMES[PAPER_KEYFRAMES.length - 1];
+  for (let i = 0; i < PAPER_KEYFRAMES.length - 1; i++) {
+    if (
+      minutes >= PAPER_KEYFRAMES[i].minutes &&
+      minutes <= PAPER_KEYFRAMES[i + 1].minutes
+    ) {
+      prev = PAPER_KEYFRAMES[i];
+      next = PAPER_KEYFRAMES[i + 1];
       break;
     }
   }
-
   const span = Math.max(1, next.minutes - prev.minutes);
   const t = smoothCosine((minutes - prev.minutes) / span);
 
-  // Identical physical Left -> Overhead-Far -> Right arc for BOTH Sun (06:00->19:30) and Moon (19:30->06:00)
-  const SUN_RISE = 6 * 60; // 06:00 (360)
-  const SUN_SET = 19 * 60 + 30; // 19:30 (1170)
-  const isSun = minutes >= SUN_RISE && minutes < SUN_SET;
-  const body: CelestialBody = isSun ? 'sun' : 'moon';
+  // 2. Independent Continuous Sun Arc (05:35 -> 19:45) with smooth 50-min horizon fade-in & fade-out
+  const SUN_START = 5 * 60 + 35; // 05:35 (335)
+  const SUN_END = 19 * 60 + 45; // 19:45 (1185)
+  const SUN_FADE_IN_END = 6 * 60 + 25; // 06:25 (385)
+  const SUN_FADE_OUT_START = 18 * 60 + 55; // 18:55 (1135)
 
-  const u = isSun
-    ? (minutes - SUN_RISE) / (SUN_SET - SUN_RISE)
-    : ((minutes - SUN_SET + 1440) % 1440) / (1440 - (SUN_SET - SUN_RISE));
+  let sunWeight = 0;
+  let sunU = 0;
+  if (minutes > SUN_START && minutes < SUN_END) {
+    sunU = (minutes - SUN_START) / (SUN_END - SUN_START);
+    const fadeIn = smoothCosine(
+      (minutes - SUN_START) / (SUN_FADE_IN_END - SUN_START),
+    );
+    const fadeOut = smoothCosine(
+      (SUN_END - minutes) / (SUN_END - SUN_FADE_OUT_START),
+    );
+    sunWeight = Math.min(fadeIn, fadeOut);
+  }
+  const sunKin = computeArcKinematics(sunU);
 
-  const arcProgress = Math.max(0, Math.min(1, u));
-  const arcHeight = Math.sin(arcProgress * Math.PI); // 0 at rise/set corners, 1 at zenith (12:45 / 00:45)
-  const grazing = 1 - arcHeight;
+  // Warm solar palette interpolated purely by solar arcHeight (golden at horizon, soft ivory at zenith)
+  const solarElev = Math.pow(sunKin.arcHeight, 0.72);
+  const sunGlowBase = lerpRgba(SOLAR_HORIZON_GLOW, SOLAR_ZENITH_GLOW, solarElev);
+  const sunSecBase = lerpRgba(SOLAR_HORIZON_SEC, SOLAR_ZENITH_SEC, solarElev);
+  const sunDiagBase = lerpRgba(SOLAR_HORIZON_DIAG, SOLAR_ZENITH_DIAG, solarElev);
+  const sunPenBase = lerpRgba(
+    SOLAR_HORIZON_PENUMBRA,
+    SOLAR_ZENITH_PENUMBRA,
+    solarElev,
+  );
+  const sunProx = 0.96 + 0.36 * sunKin.grazing;
 
-  // Closest to top-left/top-right monitor corners at Rise/Set; highest & farthest above center at Zenith
-  const lightX = -0.04 + 1.08 * arcProgress;
-  const lightY = -0.02 - 0.58 * arcHeight;
+  const sunBeam: CelestialBeam = {
+    body: 'sun',
+    weight: sunWeight,
+    arcProgress: sunKin.arcProgress,
+    arcHeight: sunKin.arcHeight,
+    lightX: sunKin.lightX,
+    lightY: sunKin.lightY,
+    lightAngleDeg: sunKin.lightAngleDeg,
+    glowRgba: rgbaToCss({
+      ...sunGlowBase,
+      a: sunGlowBase.a * sunProx * sunWeight,
+    }),
+    glowSecondaryRgba: rgbaToCss({
+      ...sunSecBase,
+      a: sunSecBase.a * (1.02 + 0.22 * sunKin.grazing) * sunWeight,
+    }),
+    shaftRgba: rgbaToCss({
+      ...sunGlowBase,
+      a:
+        Math.min(0.46, sunGlowBase.a * (0.72 + 0.48 * sunKin.grazing)) *
+        sunWeight,
+    }),
+    diagonalLitRgba: rgbaToCss({
+      ...sunDiagBase,
+      a: sunDiagBase.a * (0.92 + 0.48 * sunKin.grazing) * sunWeight,
+    }),
+    penumbraRgba: rgbaToCss({
+      ...sunPenBase,
+      a: sunPenBase.a * (1.05 + 0.45 * sunKin.grazing) * sunWeight,
+    }),
+  };
 
-  // CSS linear-gradient angle flowing from (lightX, lightY) across sheet center (0.5, 0.5)
-  const rayX = 0.5 - lightX;
-  const rayY = 0.5 - lightY;
-  const lightAngleDeg =
-    ((Math.atan2(rayX, -rayY) * 180) / Math.PI + 360) % 360;
+  // 3. Independent Continuous Full Moon Arc (19:15 -> 06:05) with smooth 50-min horizon fade-in & fade-out
+  const MOON_START = 19 * 60 + 15; // 19:15 (1155)
+  const MOON_END = 6 * 60 + 5; // 06:05 (365)
+  const MOON_DURATION = 1440 - MOON_START + MOON_END; // 650 min
+  const MOON_FADE_MS = 50; // 19:15->20:05 fade-in, 05:15->06:05 fade-out
 
-  // Directional micro-shadow cast vector pointing AWAY from (lightX, lightY):
-  // Rise (u~0.08): long grazing down-right (~ +2.45px, +1.35px)
-  // Zenith (u=0.5): short straight-down (0px, +0.40px)
-  // Set (u~0.92): long grazing down-left (~ -2.45px, +1.35px)
-  const shadowDx = rayX * (1.35 + 4.1 * grazing);
-  const shadowDy = 0.4 + 1.25 * grazing;
-  const shadowAlpha = 0.14 + 0.21 * grazing;
+  let moonWeight = 0;
+  let moonU = 0;
+  const inMoonWindow = minutes > MOON_START || minutes < MOON_END;
+  if (inMoonWindow) {
+    const elapsedMoon =
+      minutes >= MOON_START ? minutes - MOON_START : minutes + (1440 - MOON_START);
+    moonU = elapsedMoon / MOON_DURATION;
+    const fadeIn = smoothCosine(elapsedMoon / MOON_FADE_MS);
+    const fadeOut = smoothCosine((MOON_DURATION - elapsedMoon) / MOON_FADE_MS);
+    moonWeight = Math.min(fadeIn, fadeOut);
+  }
+  const moonKin = computeArcKinematics(moonU);
+  const moonProx = 0.96 + 0.36 * moonKin.grazing;
+
+  const moonBeam: CelestialBeam = {
+    body: 'moon',
+    weight: moonWeight,
+    arcProgress: moonKin.arcProgress,
+    arcHeight: moonKin.arcHeight,
+    lightX: moonKin.lightX,
+    lightY: moonKin.lightY,
+    lightAngleDeg: moonKin.lightAngleDeg,
+    glowRgba: rgbaToCss({
+      ...MOON_GLOW,
+      a: MOON_GLOW.a * moonProx * moonWeight,
+    }),
+    glowSecondaryRgba: rgbaToCss({
+      ...MOON_SEC,
+      a: MOON_SEC.a * (1.02 + 0.22 * moonKin.grazing) * moonWeight,
+    }),
+    shaftRgba: rgbaToCss({
+      ...MOON_GLOW,
+      a:
+        Math.min(0.44, MOON_GLOW.a * (0.72 + 0.46 * moonKin.grazing)) *
+        moonWeight,
+    }),
+    diagonalLitRgba: rgbaToCss({
+      ...MOON_DIAG,
+      a: MOON_DIAG.a * (0.92 + 0.48 * moonKin.grazing) * moonWeight,
+    }),
+    penumbraRgba: rgbaToCss({
+      ...MOON_PENUMBRA,
+      a: MOON_PENUMBRA.a * (1.0 + 0.42 * moonKin.grazing) * moonWeight,
+    }),
+  };
+
+  // 4. Continuously blended convex fiber micro-shadows (smoothly diffuses through twilight crossover with ZERO snap!)
+  const totalWeight = sunWeight + moonWeight;
+  const safeTotal = Math.max(0.001, totalWeight);
+  const dominance = Math.abs(sunWeight - moonWeight) / safeTotal;
+  const rawDx =
+    (sunKin.shadowDx * sunWeight + moonKin.shadowDx * moonWeight) / safeTotal;
+  const rawDy =
+    (sunKin.shadowDy * sunWeight + moonKin.shadowDy * moonWeight) / safeTotal;
+  const rawAlpha =
+    (sunKin.shadowAlpha * sunWeight + moonKin.shadowAlpha * moonWeight) /
+    safeTotal;
+
+  // During exact twilight overlap (sunWeight ~ moonWeight), opposite horizons soften into diffuse ambient light
+  const shadowDx = rawDx * (0.15 + 0.85 * dominance);
+  const shadowDy = rawDy;
+  const shadowAlpha =
+    rawAlpha * clamp01(totalWeight) * (0.35 + 0.65 * dominance);
+
+  const body: CelestialBody = sunWeight >= moonWeight ? 'sun' : 'moon';
+  const dominantKin = body === 'sun' ? sunKin : moonKin;
+  const grazing =
+    (sunKin.grazing * sunWeight + moonKin.grazing * moonWeight) / safeTotal;
 
   const paperBaseRgb = lerpRgb(prev.paperBase, next.paperBase, t);
   const paperDeepRgb = lerpRgb(prev.paperDeep, next.paperDeep, t);
@@ -403,32 +531,22 @@ export function computeCelestialState(rawMinutes: number): CelestialState {
   const lightTintRgb = lerpRgb(prev.lightTint, next.lightTint, t);
   const fiberShadowRgb = lerpRgb(prev.fiberShadow, next.fiberShadow, t);
 
-  // Paper-matched convex cotton pulp body: nudged only a gentle whisper (11%) toward light tint — ZERO bright white lint!
   const convexBodyRgb = lerpRgb(paperBaseRgb, lightTintRgb, 0.11 + 0.05 * grazing);
-
   const ruleAlpha = lerp(prev.ruleAlpha, next.ruleAlpha, t);
   const accentWashAlpha = lerp(prev.accentWashAlpha, next.accentWashAlpha, t);
-
-  // Boost directional glow & opposite penumbra cleanly at grazing Rise/Set angles (never clipping to white)
-  const proximityBoost = 0.96 + 0.42 * grazing;
-  const glowRaw = lerpRgba(prev.glow, next.glow, t);
-  const glowSecRaw = lerpRgba(prev.glowSecondary, next.glowSecondary, t);
-  const diagRaw = lerpRgba(prev.diagonalLit, next.diagonalLit, t);
-  const falloffRaw = lerpRgba(prev.shadowFalloff, next.shadowFalloff, t);
 
   return {
     minutesOfDay: minutes,
     body,
     phaseLabel: getPhaseLabel(minutes),
-    arcProgress,
-    arcHeight,
-    lightX,
-    lightY,
-    lightAngleDeg,
+    sunBeam,
+    moonBeam,
+    lightX: dominantKin.lightX,
+    lightY: dominantKin.lightY,
+    grazing,
     shadowDx,
     shadowDy,
     shadowAlpha,
-    grazing,
     paperBase: rgbToHex(paperBaseRgb),
     paperDeep: rgbToHex(paperDeepRgb),
     paperElevated: rgbToHex(paperElevatedRgb),
@@ -443,26 +561,5 @@ export function computeCelestialState(rawMinutes: number): CelestialState {
     paperBaseRgb,
     convexBodyRgb,
     fiberShadowRgb,
-    glowRgba: rgbaToCss({ ...glowRaw, a: glowRaw.a * proximityBoost }),
-    glowSecondaryRgba: rgbaToCss({
-      ...glowSecRaw,
-      a: glowSecRaw.a * (1.05 + 0.25 * grazing),
-    }),
-    shaftRgba: rgbaToCss({
-      ...glowRaw,
-      a: Math.min(0.46, glowRaw.a * (0.72 + 0.52 * grazing)),
-    }),
-    diagonalLitRgba: rgbaToCss({
-      ...diagRaw,
-      a: diagRaw.a * (0.95 + 0.55 * grazing),
-    }),
-    shadowFalloffRgba: rgbaToCss({
-      ...falloffRaw,
-      a: falloffRaw.a * (1.15 + 0.45 * grazing),
-    }),
-    penumbraCornerRgba: rgbaToCss({
-      ...falloffRaw,
-      a: falloffRaw.a * (0.95 + 0.55 * grazing),
-    }),
   };
 }

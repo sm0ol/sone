@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react';
-import type { CelestialState, RgbTuple } from '../lighting/celestial';
+import type {
+  CelestialBeam,
+  CelestialState,
+  RgbTuple,
+} from '../lighting/celestial';
 
 const TILE_SIZE = 420;
 
@@ -219,6 +223,46 @@ function renderConvexCottonTile(
   return canvas.toDataURL('image/png');
 }
 
+function CelestialBeamLayer({ beam }: { beam: CelestialBeam }) {
+  if (beam.weight <= 0.005) return null;
+
+  const lightXPct = (beam.lightX * 100).toFixed(1);
+  const lightYPct = (beam.lightY * 100).toFixed(1);
+  const oppXPct = ((1 - beam.lightX) * 100).toFixed(1);
+  const beamRx = (58 + beam.arcHeight * 44).toFixed(1);
+  const beamRy = (54 + beam.arcHeight * 38).toFixed(1);
+  const angleDeg = beam.lightAngleDeg.toFixed(1);
+
+  const shaftRotateDeg = (beam.lightAngleDeg - 180).toFixed(1);
+  const shaftAnchorX = ((0.12 + 0.76 * beam.arcProgress) * 100).toFixed(1);
+  const shaftWidthPct = (34 + beam.arcHeight * 24).toFixed(1);
+
+  return (
+    <div
+      aria-hidden="true"
+      data-celestial-beam={beam.body}
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      style={{
+        backgroundImage: [
+          `radial-gradient(ellipse ${beamRx}% ${beamRy}% at ${lightXPct}% ${lightYPct}%, ${beam.glowRgba} 0%, ${beam.glowSecondaryRgba} 46%, transparent 80%)`,
+          `linear-gradient(${angleDeg}deg, ${beam.diagonalLitRgba} 0%, transparent 45%, ${beam.penumbraRgba} 100%)`,
+          `radial-gradient(ellipse 76% 72% at ${oppXPct}% 108%, ${beam.penumbraRgba} 0%, transparent 72%)`,
+        ].join(', '),
+      }}
+    >
+      <div
+        className="absolute -top-[28%] h-[165%] w-[140%]"
+        style={{
+          left: `calc(${shaftAnchorX}% - 70%)`,
+          transformOrigin: '50% 18%',
+          transform: `rotate(${shaftRotateDeg}deg)`,
+          backgroundImage: `radial-gradient(ellipse ${shaftWidthPct}% 68% at 50% 24%, ${beam.shaftRgba} 0%, ${beam.glowSecondaryRgba} 44%, transparent 76%)`,
+        }}
+      />
+    </div>
+  );
+}
+
 interface CottonPaperCanvasProps {
   celestial: CelestialState;
 }
@@ -309,46 +353,11 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
     };
   }, []);
 
-  // Unmistakable 60fps sweeping directional light shaft + opposite-corner penumbra falloff
-  const lightXPct = (celestial.lightX * 100).toFixed(1);
-  const lightYPct = (celestial.lightY * 100).toFixed(1);
-  const oppXPct = ((1 - celestial.lightX) * 100).toFixed(1);
-  const beamRx = (58 + celestial.arcHeight * 44).toFixed(1);
-  const beamRy = (54 + celestial.arcHeight * 38).toFixed(1);
-  const angleDeg = celestial.lightAngleDeg.toFixed(1);
-
-  // Rotated elongated diffuse window-light shaft aligned to the exact sun/moon ray:
-  // Negative CCW (-35deg) swings bottom right -> top-left to bottom-right at Dawn/Moonrise
-  // Positive CW (+35deg) swings bottom left -> top-right to bottom-left at Golden/Moonset
-  const shaftRotateDeg = (celestial.lightAngleDeg - 180).toFixed(1);
-  const shaftAnchorX = ((0.12 + 0.76 * celestial.arcProgress) * 100).toFixed(1);
-  const shaftWidthPct = (34 + celestial.arcHeight * 24).toFixed(1);
-
   return (
     <>
-      {/* Fixed 60fps directional celestial beam, angled window shaft & far-corner penumbra behind content (z-0) */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-        style={{
-          backgroundImage: [
-            `radial-gradient(ellipse ${beamRx}% ${beamRy}% at ${lightXPct}% ${lightYPct}%, ${celestial.glowRgba} 0%, ${celestial.glowSecondaryRgba} 46%, transparent 80%)`,
-            `linear-gradient(${angleDeg}deg, ${celestial.diagonalLitRgba} 0%, transparent 45%, ${celestial.shadowFalloffRgba} 100%)`,
-            `radial-gradient(ellipse 76% 72% at ${oppXPct}% 108%, ${celestial.penumbraCornerRgba} 0%, transparent 72%)`,
-          ].join(', '),
-        }}
-      >
-        {/* Elongated deeply-feathered diffuse window-light shaft aligned along the celestial ray */}
-        <div
-          className="absolute -top-[28%] h-[165%] w-[140%]"
-          style={{
-            left: `calc(${shaftAnchorX}% - 70%)`,
-            transformOrigin: '50% 18%',
-            transform: `rotate(${shaftRotateDeg}deg)`,
-            backgroundImage: `radial-gradient(ellipse ${shaftWidthPct}% 68% at 50% 24%, ${celestial.shaftRgba} 0%, ${celestial.glowSecondaryRgba} 44%, transparent 76%)`,
-          }}
-        />
-      </div>
+      {/* Independent simultaneous Sun & Moon diffuse light fields for seamless twilight handoff (z-0) */}
+      <CelestialBeamLayer beam={celestial.moonBeam} />
+      <CelestialBeamLayer beam={celestial.sunBeam} />
 
       {/* Hidden SVG ink physics filters */}
       <svg
