@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Pause,
@@ -67,107 +68,192 @@ export function SoneHeader({
   pipOpen = false,
   onTogglePiP,
 }: SoneHeaderProps) {
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [isScrolledPast, setIsScrolledPast] = useState(false);
+
+  useEffect(() => {
+    const headerEl = headerRef.current;
+    if (!headerEl) return;
+
+    const updateScrolledPast = () => {
+      const rect = headerEl.getBoundingClientRect();
+      setIsScrolledPast(rect.bottom <= 4);
+    };
+
+    updateScrolledPast();
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (!entry) return;
+          setIsScrolledPast(
+            !entry.isIntersecting && entry.boundingClientRect.bottom <= 4,
+          );
+        },
+        { threshold: 0 },
+      );
+      observer.observe(headerEl);
+    }
+
+    window.addEventListener('scroll', updateScrolledPast, { passive: true });
+    window.addEventListener('resize', updateScrolledPast, { passive: true });
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', updateScrolledPast);
+      window.removeEventListener('resize', updateScrolledPast);
+    };
+  }, []);
+
+  const maxWidthClass =
+    viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]';
+
   return (
-    <header className="w-full relative z-20">
-      <div
-        className={`mx-auto w-full px-4 sm:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${
-          viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]'
-        }`}
-      >
-        <SoneMark isPlaying={isPlaying} />
+    <>
+      <header ref={headerRef} className="w-full relative z-20">
+        <div
+          className={`mx-auto w-full px-4 sm:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${maxWidthClass}`}
+        >
+          <SoneMark isPlaying={isPlaying} />
 
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          {showExtendedControls ? (
-            <>
-              <SegmentedControl<SoneViewMode>
-                value={viewMode}
-                onValueChange={(next) => {
-                  if (next) onViewModeChange(next);
-                }}
-                aria-label="Workspace View"
-              >
-                <SegmentedControlIndicator />
-                <SegmentedControlItem
-                  value="sanctuary"
-                  className="h-7 px-3 text-xs"
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {showExtendedControls ? (
+              <>
+                <SegmentedControl<SoneViewMode>
+                  value={viewMode}
+                  onValueChange={(next) => {
+                    if (next) onViewModeChange(next);
+                  }}
+                  aria-label="Workspace View"
                 >
-                  Sanctuary
-                </SegmentedControlItem>
-                <SegmentedControlItem value="lab" className="h-7 px-3 text-xs">
-                  Lab
-                </SegmentedControlItem>
-              </SegmentedControl>
+                  <SegmentedControlIndicator />
+                  <SegmentedControlItem
+                    value="sanctuary"
+                    className="h-7 px-3 text-xs"
+                  >
+                    Sanctuary
+                  </SegmentedControlItem>
+                  <SegmentedControlItem
+                    value="lab"
+                    className="h-7 px-3 text-xs"
+                  >
+                    Lab
+                  </SegmentedControlItem>
+                </SegmentedControl>
 
-              <Button
-                onClick={onOpenVault}
-                aria-label="Open Library, Saved Mixes and Focus Ledger"
-                className="h-7 px-2.5 text-xs gap-1.5 whitespace-nowrap"
-              >
-                <span>Library</span>
-                <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)]">
-                  ({presetCount})
-                </span>
-              </Button>
+                <Button
+                  onClick={onOpenVault}
+                  aria-label="Open Library, Saved Mixes and Focus Ledger"
+                  className="h-7 px-2.5 text-xs gap-1.5 whitespace-nowrap"
+                >
+                  <span>Library</span>
+                  <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)]">
+                    ({presetCount})
+                  </span>
+                </Button>
 
+                <button
+                  type="button"
+                  onClick={onShareUrl}
+                  aria-label="Copy shareable mix URL"
+                  className="inline-flex items-center gap-1.5 h-7 px-2 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border border-transparent hover:border-[var(--rule)] rounded-[2px] cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  {shareCopied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
+                      <span className="text-[var(--accent)]">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Share</span>
+                    </>
+                  )}
+                </button>
+              </>
+            ) : null}
+
+            <CelestialControl
+              celestial={celestial}
+              liveClock={liveClock}
+              onLiveClockChange={onLiveClockChange}
+              onMinutesChange={onMinutesChange}
+            />
+
+            {pipSupported && onTogglePiP ? (
               <button
                 type="button"
-                onClick={onShareUrl}
-                aria-label="Copy shareable mix URL"
-                className="inline-flex items-center gap-1.5 h-7 px-2 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border border-transparent hover:border-[var(--rule)] rounded-[2px] cursor-pointer transition-colors whitespace-nowrap"
+                onClick={onTogglePiP}
+                aria-label="Toggle Floating Mini-Slip"
+                aria-pressed={pipOpen}
+                title="Floating Mini-Slip"
+                className={`appearance-none inline-flex items-center justify-center h-7 w-7 rounded-[2px] border bg-transparent cursor-pointer transition-colors ${
+                  pipOpen
+                    ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-wash)]'
+                    : 'border-transparent text-[var(--ink-faint)] hover:text-[var(--ink)] hover:border-[var(--rule)]'
+                }`}
               >
-                {shareCopied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-[var(--accent)]" />
-                    <span className="text-[var(--accent)]">Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Share2 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Share</span>
-                  </>
-                )}
+                <PictureInPicture2
+                  className="h-3.5 w-3.5"
+                  strokeWidth={1.35}
+                  aria-hidden="true"
+                />
               </button>
-            </>
-          ) : null}
+            ) : null}
+          </div>
+        </div>
 
-          <CelestialControl
-            celestial={celestial}
-            liveClock={liveClock}
-            onLiveClockChange={onLiveClockChange}
-            onMinutesChange={onMinutesChange}
-          />
+        <div className={`mx-auto w-full px-4 sm:px-8 ${maxWidthClass}`}>
+          <TaperedRule />
+        </div>
+      </header>
 
-          {pipSupported && onTogglePiP ? (
-            <button
-              type="button"
-              onClick={onTogglePiP}
-              aria-label="Toggle Floating Mini-Slip"
-              aria-pressed={pipOpen}
-              title="Floating Mini-Slip"
-              className={`appearance-none inline-flex items-center justify-center h-7 w-7 rounded-[2px] border bg-transparent cursor-pointer transition-colors ${
-                pipOpen
-                  ? 'border-[var(--accent)] text-[var(--accent)] bg-[var(--accent-wash)]'
-                  : 'border-transparent text-[var(--ink-faint)] hover:text-[var(--ink)] hover:border-[var(--rule)]'
-              }`}
-            >
-              <PictureInPicture2
-                className="h-3.5 w-3.5"
-                strokeWidth={1.35}
-                aria-hidden="true"
-              />
-            </button>
-          ) : null}
+      {/* Scroll-pinned floating minimal Sone mark (left) + clickable Sun/Moon (right): zero bar, zero blur, zero box */}
+      <div
+        aria-hidden={!isScrolledPast}
+        className="fixed left-0 right-0 z-30 pointer-events-none"
+        style={{ top: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
+      >
+        <div
+          className={`mx-auto w-full px-4 sm:px-8 flex items-center justify-between transition-all duration-300 ease-out ${maxWidthClass} ${
+            isScrolledPast
+              ? 'opacity-100 translate-y-0'
+              : 'opacity-0 -translate-y-1.5'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+            aria-label="Scroll to top"
+            title="Scroll to top"
+            tabIndex={isScrolledPast ? 0 : -1}
+            disabled={!isScrolledPast}
+            className={`appearance-none inline-flex items-center justify-center w-9 h-9 bg-transparent border-0 cursor-pointer ${
+              isScrolledPast ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+          >
+            <SoneMark isPlaying={isPlaying} compact />
+          </button>
+
+          <div
+            className={
+              isScrolledPast ? 'pointer-events-auto' : 'pointer-events-none'
+            }
+          >
+            <CelestialControl
+              compact
+              disabled={!isScrolledPast}
+              celestial={celestial}
+              liveClock={liveClock}
+              onLiveClockChange={onLiveClockChange}
+              onMinutesChange={onMinutesChange}
+            />
+          </div>
         </div>
       </div>
-
-      <div
-        className={`mx-auto w-full px-4 sm:px-8 ${
-          viewMode === 'sanctuary' ? 'max-w-[820px]' : 'max-w-[1320px]'
-        }`}
-      >
-        <TaperedRule />
-      </div>
-    </header>
+    </>
   );
 }
 

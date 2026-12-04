@@ -18,13 +18,15 @@ interface CelestialControlProps {
   liveClock: boolean;
   onLiveClockChange: (live: boolean) => void;
   onMinutesChange: (minutes: number) => void;
+  compact?: boolean;
+  disabled?: boolean;
 }
 
-function SunGlyph() {
+function SunGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 16 16"
-      className="h-3.5 w-3.5 shrink-0 ink-multiply"
+      className={`${className} shrink-0 ink-multiply`}
       fill="none"
       stroke="currentColor"
       strokeWidth="1"
@@ -44,11 +46,11 @@ function SunGlyph() {
   );
 }
 
-function MoonGlyph() {
+function MoonGlyph({ className = 'h-3.5 w-3.5' }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 16 16"
-      className="h-3.5 w-3.5 shrink-0 ink-multiply"
+      className={`${className} shrink-0 ink-multiply`}
       fill="none"
       stroke="currentColor"
       strokeWidth="1"
@@ -66,9 +68,17 @@ export function CelestialControl({
   liveClock,
   onLiveClockChange,
   onMinutesChange,
+  compact = false,
+  disabled = false,
 }: CelestialControlProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (disabled && open) {
+      setOpen(false);
+    }
+  }, [disabled, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -100,22 +110,54 @@ export function CelestialControl({
 
   return (
     <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        aria-label={`Circadian lighting ${timeStr} ${celestial.phaseLabel}`}
-        className={`inline-flex items-center gap-2 h-7 px-2.5 font-mono-tech text-xs rounded-[2px] border cursor-pointer transition-colors whitespace-nowrap ${
-          open
-            ? 'border-[var(--ink)] bg-[var(--paper-elevated)] text-[var(--ink)]'
-            : 'border-transparent bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--rule)]'
-        }`}
-      >
-        {celestial.body === 'sun' ? <SunGlyph /> : <MoonGlyph />}
-        <span>{timeStr}</span>
-        <span className="text-[var(--ink-faint)]">{celestial.phaseLabel}</span>
-      </button>
+      {compact ? (
+        <button
+          type="button"
+          onClick={() => {
+            if (!disabled) setOpen((prev) => !prev);
+          }}
+          disabled={disabled}
+          tabIndex={disabled ? -1 : 0}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-label={`Circadian lighting ${timeStr} ${celestial.phaseLabel}`}
+          title={`Circadian lighting (${timeStr} ${celestial.phaseLabel})`}
+          className={`appearance-none inline-flex items-center justify-center w-9 h-9 bg-transparent border-0 cursor-pointer transition-colors ${
+            open
+              ? 'text-[var(--ink)]'
+              : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+          }`}
+        >
+          {celestial.body === 'sun' ? (
+            <SunGlyph className="h-4 w-4" />
+          ) : (
+            <MoonGlyph className="h-4 w-4" />
+          )}
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            if (!disabled) setOpen((prev) => !prev);
+          }}
+          disabled={disabled}
+          tabIndex={disabled ? -1 : 0}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          aria-label={`Circadian lighting ${timeStr} ${celestial.phaseLabel}`}
+          className={`appearance-none inline-flex items-center gap-2 h-7 px-2.5 font-mono-tech text-xs rounded-[2px] border cursor-pointer transition-colors whitespace-nowrap ${
+            open
+              ? 'border-[var(--ink)] bg-[var(--paper-elevated)] text-[var(--ink)]'
+              : 'border-transparent bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--rule)]'
+          }`}
+        >
+          {celestial.body === 'sun' ? <SunGlyph /> : <MoonGlyph />}
+          <span>{timeStr}</span>
+          <span className="text-[var(--ink-faint)]">
+            {celestial.phaseLabel}
+          </span>
+        </button>
+      )}
 
       {open ? (
         <div
@@ -192,7 +234,7 @@ export function CelestialControl({
                     onLiveClockChange(false);
                     onMinutesChange(preset.minutes);
                   }}
-                  className={`h-7 font-mono-tech text-[0.6875rem] cursor-pointer transition-colors border-0 ${
+                  className={`appearance-none h-7 font-mono-tech text-[0.6875rem] cursor-pointer transition-colors border-0 ${
                     idx > 0 ? 'border-l border-[var(--rule)]' : ''
                   } ${
                     isSelected

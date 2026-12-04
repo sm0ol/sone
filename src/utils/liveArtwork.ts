@@ -390,8 +390,9 @@ export function generateMediaArtworkDataUrl({
 }
 
 /**
- * Renders a 64x64 cotton-paper canvas favicon matching the live circadian sheet
- * and updates <link rel="icon"> cleanly.
+ * Renders a 64x64 cotton-paper canvas favicon and a 180x180 full-bleed
+ * live circadian cotton-paper apple-touch-icon, updating <link rel="icon">
+ * and <link rel="apple-touch-icon"> cleanly.
  */
 export function updateDynamicFavicon({
   isPlaying,
@@ -399,60 +400,147 @@ export function updateDynamicFavicon({
 }: DynamicFaviconOptions): void {
   if (typeof document === 'undefined') return;
 
+  // 1. 64x64 Browser Favicon
   const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (ctx) {
+    const r = 12;
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.lineTo(size - r, 0);
+    ctx.quadraticCurveTo(size, 0, size, r);
+    ctx.lineTo(size, size - r);
+    ctx.quadraticCurveTo(size, size, size - r, size);
+    ctx.lineTo(r, size);
+    ctx.quadraticCurveTo(0, size, 0, size - r);
+    ctx.lineTo(0, r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.closePath();
+    ctx.fillStyle = celestial.paperBase;
+    ctx.fill();
 
-  // Rounded cotton-paper square matching live celestial sheet
-  const r = 12;
-  ctx.beginPath();
-  ctx.moveTo(r, 0);
-  ctx.lineTo(size - r, 0);
-  ctx.quadraticCurveTo(size, 0, size, r);
-  ctx.lineTo(size, size - r);
-  ctx.quadraticCurveTo(size, size, size - r, size);
-  ctx.lineTo(r, size);
-  ctx.quadraticCurveTo(0, size, 0, size - r);
-  ctx.lineTo(0, r);
-  ctx.quadraticCurveTo(0, 0, r, 0);
-  ctx.closePath();
-  ctx.fillStyle = celestial.paperBase;
-  ctx.fill();
+    ctx.strokeStyle = celestial.rule;
+    ctx.lineWidth = 1;
+    ctx.stroke();
 
-  // Subtle paper border
-  ctx.strokeStyle = celestial.rule;
-  ctx.lineWidth = 1;
-  ctx.stroke();
+    drawDampedSineMark(
+      ctx,
+      6,
+      13,
+      1.9,
+      celestial.ink,
+      isPlaying ? celestial.accent : celestial.ink,
+      isPlaying ? 0.96 : 0.65,
+      1.4,
+    );
 
-  // Damped-sine Sone mark (forest when playing, soft carbon when paused)
+    try {
+      const dataUrl = canvas.toDataURL('image/png');
+      if (dataUrl) {
+        let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+        if (!link) {
+          link = document.createElement('link');
+          link.rel = 'icon';
+          document.head.appendChild(link);
+        }
+        link.type = 'image/png';
+        link.href = dataUrl;
+      }
+    } catch {
+      // Ignore canvas serialization errors
+    }
+  }
+
+  // 2. 180x180 Full-Bleed Live Circadian Cotton apple-touch-icon (square; iOS masks corners)
+  const touchSize = 180;
+  const touchCanvas = document.createElement('canvas');
+  touchCanvas.width = touchSize;
+  touchCanvas.height = touchSize;
+  const tCtx = touchCanvas.getContext('2d');
+  if (!tCtx) return;
+
+  tCtx.fillStyle = celestial.paperBase;
+  tCtx.fillRect(0, 0, touchSize, touchSize);
+
+  paintCelestialBeamWash(tCtx, touchSize, celestial.moonBeam);
+  paintCelestialBeamWash(tCtx, touchSize, celestial.sunBeam);
+
+  // Subtle cotton tooth & fibers scaled for 180x180 Home Screen icon
+  const rand = mulberry32(20260418);
+  const { r: sr, g: sg, b: sb } = celestial.fiberShadowRgb;
+  const { r: br, g: bg, b: bb } = celestial.convexBodyRgb;
+
+  for (let i = 0; i < 420; i++) {
+    const gx = rand() * touchSize;
+    const gy = rand() * touchSize;
+    const isShadow = rand() > 0.45;
+    tCtx.fillStyle = isShadow
+      ? `rgba(${sr}, ${sg}, ${sb}, ${(0.04 + rand() * 0.045).toFixed(3)})`
+      : `rgba(${br}, ${bg}, ${bb}, ${(0.12 + rand() * 0.12).toFixed(3)})`;
+    tCtx.fillRect(gx, gy, 1.3, 1.3);
+  }
+
+  const castDx = celestial.shadowDx * 1.1;
+  const castDy = celestial.shadowDy * 1.1;
+  tCtx.lineCap = 'round';
+  for (let i = 0; i < 72; i++) {
+    const x0 = rand() * touchSize;
+    const y0 = rand() * touchSize;
+    const len = 6 + rand() * 12;
+    const angle = rand() * Math.PI * 2;
+    const curve = (rand() - 0.5) * len * 0.85;
+    const x1 = x0 + Math.cos(angle) * len;
+    const y1 = y0 + Math.sin(angle) * len;
+    const cx = (x0 + x1) * 0.5 - Math.sin(angle) * curve;
+    const cy = (y0 + y1) * 0.5 + Math.cos(angle) * curve;
+
+    tCtx.strokeStyle = `rgba(${sr}, ${sg}, ${sb}, ${(0.09 + rand() * 0.05).toFixed(3)})`;
+    tCtx.lineWidth = 0.8;
+    tCtx.beginPath();
+    tCtx.moveTo(x0 + castDx, y0 + castDy);
+    tCtx.quadraticCurveTo(cx + castDx, cy + castDy, x1 + castDx, y1 + castDy);
+    tCtx.stroke();
+
+    tCtx.strokeStyle = `rgba(${br}, ${bg}, ${bb}, ${(0.24 + rand() * 0.18).toFixed(3)})`;
+    tCtx.lineWidth = 0.7;
+    tCtx.beginPath();
+    tCtx.moveTo(x0, y0);
+    tCtx.quadraticCurveTo(cx, cy, x1, y1);
+    tCtx.stroke();
+  }
+
+  // Centered damped-sine Sone mark (28x20 scaled x4.6 = 128.8x92 -> x=25.6, y=44)
+  tCtx.save();
+  tCtx.globalCompositeOperation = 'multiply';
   drawDampedSineMark(
-    ctx,
-    6,
-    13,
-    1.9,
+    tCtx,
+    25.6,
+    44,
+    4.6,
     celestial.ink,
     isPlaying ? celestial.accent : celestial.ink,
-    isPlaying ? 0.96 : 0.65,
-    1.4,
+    isPlaying ? 0.96 : 0.72,
+    1.35,
   );
+  tCtx.restore();
 
-  let dataUrl = '';
   try {
-    dataUrl = canvas.toDataURL('image/png');
+    const touchUrl = touchCanvas.toDataURL('image/png');
+    if (touchUrl) {
+      let touchLink = document.querySelector<HTMLLinkElement>(
+        'link[rel="apple-touch-icon"]',
+      );
+      if (!touchLink) {
+        touchLink = document.createElement('link');
+        touchLink.rel = 'apple-touch-icon';
+        document.head.appendChild(touchLink);
+      }
+      touchLink.href = touchUrl;
+    }
   } catch {
-    return;
+    // Ignore canvas serialization errors
   }
-  if (!dataUrl) return;
-
-  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-  if (!link) {
-    link = document.createElement('link');
-    link.rel = 'icon';
-    document.head.appendChild(link);
-  }
-  link.type = 'image/png';
-  link.href = dataUrl;
 }
