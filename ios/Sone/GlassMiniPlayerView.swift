@@ -2,7 +2,8 @@ import AVKit
 import UIKit
 
 /// Native iOS 26/27 Liquid Glass UITabAccessory mini-player docked above the floating
-/// tab bar on the Lab and Seals tabs. Gives 1-tap Play/Pause, Next Variation, and native AirPlay.
+/// tab bar on the Lab and Seals tabs. Uses continuous width-driven crossfading so
+/// AirPlay & Skip dissolve smoothly BEFORE the pill shrinks to inline width (zero icon stacking).
 @MainActor
 final class GlassMiniPlayerView: UIView {
     var onTogglePlay: (() -> Void)?
@@ -11,20 +12,30 @@ final class GlassMiniPlayerView: UIView {
     private let statusDot = UIView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let textStack = UIStackView()
     private let routePicker = AVRoutePickerView()
     private let nextButton = UIButton(type: .system)
     private let playButton = UIButton(type: .system)
-    private let rootStack = UIStackView()
+
+    private var dotLeadingConstraint: NSLayoutConstraint!
+    private var playTrailingConstraint: NSLayoutConstraint!
+    private var titleCenterYConstraint: NSLayoutConstraint!
+    private var titleTopYConstraint: NSLayoutConstraint!
+    private var textTrailingToPlayConstraint: NSLayoutConstraint!
+    private var textTrailingToExtrasConstraint: NSLayoutConstraint!
+    private var nextWidthConstraint: NSLayoutConstraint!
+    private var nextTrailingConstraint: NSLayoutConstraint!
+    private var routeWidthConstraint: NSLayoutConstraint!
+    private var routeTrailingConstraint: NSLayoutConstraint!
 
     private var isCurrentlyPure = false
+    private var lastAppliedCompact: Bool?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         setupView()
         if #available(iOS 26.0, *) {
             registerForTraitChanges([UITraitTabAccessoryEnvironment.self]) { (self: GlassMiniPlayerView, _) in
-                self.updateAccessoryLayout()
+                self.syncLayoutForCurrentGeometry(animated: true)
             }
         }
     }
@@ -34,66 +45,96 @@ final class GlassMiniPlayerView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        syncLayoutForCurrentGeometry(animated: false)
+    }
+
     private func setupView() {
         backgroundColor = .clear
+        clipsToBounds = true
 
         statusDot.translatesAutoresizingMaskIntoConstraints = false
         statusDot.layer.cornerRadius = 4
-        statusDot.widthAnchor.constraint(equalToConstant: 8).isActive = true
-        statusDot.heightAnchor.constraint(equalToConstant: 8).isActive = true
 
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = UIFont(name: "Georgia-Bold", size: 15) ?? UIFont.systemFont(ofSize: 15, weight: .semibold)
         titleLabel.text = "Steady"
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
         subtitleLabel.font = UIFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
         subtitleLabel.text = "Deep sustained work"
         subtitleLabel.lineBreakMode = .byTruncatingTail
-
-        textStack.axis = .vertical
-        textStack.spacing = 1
-        textStack.alignment = .leading
-        textStack.addArrangedSubview(titleLabel)
-        textStack.addArrangedSubview(subtitleLabel)
-        textStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        routePicker.translatesAutoresizingMaskIntoConstraints = false
-        routePicker.prioritizesVideoDevices = false
-        routePicker.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        routePicker.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-
-        nextButton.translatesAutoresizingMaskIntoConstraints = false
-        nextButton.setImage(UIImage(systemName: "forward.end.fill", withConfiguration: symbolConfig), for: .normal)
-        nextButton.accessibilityLabel = "Next musical variation"
-        nextButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        nextButton.heightAnchor.constraint(equalToConstant: 32).isActive = true
-        nextButton.addTarget(self, action: #selector(handleNext), for: .touchUpInside)
 
         playButton.translatesAutoresizingMaskIntoConstraints = false
         playButton.setImage(UIImage(systemName: "play.fill", withConfiguration: symbolConfig), for: .normal)
         playButton.accessibilityLabel = "Play or pause Sone"
-        playButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        playButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
         playButton.addTarget(self, action: #selector(handlePlayPause), for: .touchUpInside)
 
-        rootStack.translatesAutoresizingMaskIntoConstraints = false
-        rootStack.axis = .horizontal
-        rootStack.alignment = .center
-        rootStack.spacing = 10
-        rootStack.addArrangedSubview(statusDot)
-        rootStack.addArrangedSubview(textStack)
-        rootStack.addArrangedSubview(routePicker)
-        rootStack.addArrangedSubview(nextButton)
-        rootStack.addArrangedSubview(playButton)
+        nextButton.translatesAutoresizingMaskIntoConstraints = false
+        nextButton.setImage(UIImage(systemName: "forward.end.fill", withConfiguration: symbolConfig), for: .normal)
+        nextButton.accessibilityLabel = "Next musical variation"
+        nextButton.addTarget(self, action: #selector(handleNext), for: .touchUpInside)
 
-        addSubview(rootStack)
+        routePicker.translatesAutoresizingMaskIntoConstraints = false
+        routePicker.prioritizesVideoDevices = false
+
+        addSubview(statusDot)
+        addSubview(titleLabel)
+        addSubview(subtitleLabel)
+        addSubview(routePicker)
+        addSubview(nextButton)
+        addSubview(playButton)
+
+        dotLeadingConstraint = statusDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
+        playTrailingConstraint = playButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
+
+        titleCenterYConstraint = titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+        titleTopYConstraint = titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -7.5)
+
+        nextWidthConstraint = nextButton.widthAnchor.constraint(equalToConstant: 32)
+        nextTrailingConstraint = nextButton.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -6)
+
+        routeWidthConstraint = routePicker.widthAnchor.constraint(equalToConstant: 30)
+        routeTrailingConstraint = routePicker.trailingAnchor.constraint(equalTo: nextButton.leadingAnchor, constant: -6)
+
+        textTrailingToExtrasConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: routePicker.leadingAnchor, constant: -10)
+        textTrailingToPlayConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: playButton.leadingAnchor, constant: -10)
+        textTrailingToPlayConstraint.isActive = false
+
         NSLayoutConstraint.activate([
-            rootStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            rootStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-            rootStack.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            rootStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            dotLeadingConstraint,
+            statusDot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            statusDot.widthAnchor.constraint(equalToConstant: 8),
+            statusDot.heightAnchor.constraint(equalToConstant: 8),
+
+            titleLabel.leadingAnchor.constraint(equalTo: statusDot.trailingAnchor, constant: 10),
+            titleTopYConstraint,
+            textTrailingToExtrasConstraint,
+
+            subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
+            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: routePicker.leadingAnchor, constant: -10),
+
+            playTrailingConstraint,
+            playButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            playButton.widthAnchor.constraint(equalToConstant: 34),
+            playButton.heightAnchor.constraint(equalToConstant: 34),
+
+            nextTrailingConstraint,
+            nextButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            nextWidthConstraint,
+            nextButton.heightAnchor.constraint(equalToConstant: 32),
+
+            routeTrailingConstraint,
+            routePicker.centerYAnchor.constraint(equalTo: centerYAnchor),
+            routeWidthConstraint,
+            routePicker.heightAnchor.constraint(equalToConstant: 30),
         ])
     }
 
@@ -126,17 +167,69 @@ final class GlassMiniPlayerView: UIView {
         let playIconName = state.isPlaying ? "pause.fill" : "play.fill"
         playButton.setImage(UIImage(systemName: playIconName, withConfiguration: symbolConfig), for: .normal)
 
-        updateAccessoryLayout()
+        syncLayoutForCurrentGeometry(animated: false)
     }
 
-    private func updateAccessoryLayout() {
-        var isInline = false
+    private func syncLayoutForCurrentGeometry(animated: Bool) {
+        var isInlineTrait = false
         if #available(iOS 26.0, *) {
-            isInline = (traitCollection.tabAccessoryEnvironment == .inline)
+            isInlineTrait = (traitCollection.tabAccessoryEnvironment == .inline)
         }
-        subtitleLabel.isHidden = isInline
-        routePicker.isHidden = isInline
-        nextButton.isHidden = isInline || isCurrentlyPure
+
+        let width = bounds.width
+        // Continuous width-driven visibility: extras fade smoothly to 0 BEFORE the pill
+        // narrows past 255pt, so Play, Skip, and AirPlay never collide or stack!
+        let extrasProgress: CGFloat
+        if isInlineTrait {
+            extrasProgress = 0
+        } else if width > 0 {
+            extrasProgress = min(1, max(0, (width - 250) / 52))
+        } else {
+            extrasProgress = 1
+        }
+
+        let compact = isInlineTrait || (width > 0 && width < 258)
+        let showNext = !compact && !isCurrentlyPure
+        let showRoute = !compact
+
+        let applyChanges = {
+            self.dotLeadingConstraint.constant = compact ? 13 : 16
+            self.playTrailingConstraint.constant = compact ? -10 : -14
+
+            self.titleTopYConstraint.isActive = !compact
+            self.titleCenterYConstraint.isActive = compact
+
+            self.textTrailingToExtrasConstraint.isActive = !compact
+            self.textTrailingToPlayConstraint.isActive = compact
+
+            self.nextWidthConstraint.constant = showNext ? 32 : 0
+            self.nextTrailingConstraint.constant = showNext ? -6 : 0
+
+            self.routeWidthConstraint.constant = showRoute ? 30 : 0
+            self.routeTrailingConstraint.constant = showRoute ? -6 : 0
+
+            self.subtitleLabel.alpha = extrasProgress
+            self.routePicker.alpha = showRoute ? extrasProgress : 0
+            self.nextButton.alpha = showNext ? extrasProgress : 0
+
+            self.routePicker.isUserInteractionEnabled = showRoute && extrasProgress > 0.5
+            self.nextButton.isUserInteractionEnabled = showNext && extrasProgress > 0.5
+        }
+
+        if animated && lastAppliedCompact != compact {
+            lastAppliedCompact = compact
+            UIView.animate(
+                withDuration: 0.22,
+                delay: 0,
+                options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]
+            ) {
+                applyChanges()
+                self.layoutIfNeeded()
+            }
+        } else {
+            lastAppliedCompact = compact
+            applyChanges()
+        }
     }
 
     @objc private func handlePlayPause() {
