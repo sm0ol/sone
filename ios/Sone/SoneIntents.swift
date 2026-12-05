@@ -70,7 +70,7 @@ final class SoneActionBus {
 
 struct ToggleSoneIntent: AppIntent {
     static var title: LocalizedStringResource = "Play or Pause Sone"
-    static var description = IntentDescription("Toggles Sone playback. Ideal for the iPhone Action Button or Control Center.")
+    static var description = IntentDescription("Plays or pauses Sone audio.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
