@@ -76,7 +76,10 @@ function sameMediaTimerSnapshot(
   );
 }
 
-function syncMediaPositionState(snapshot: MediaTimerSnapshot | null): void {
+function syncMediaPositionState(
+  snapshot: MediaTimerSnapshot | null,
+  isPlaying: boolean,
+): void {
   if (
     typeof navigator === 'undefined' ||
     !('mediaSession' in navigator) ||
@@ -86,12 +89,21 @@ function syncMediaPositionState(snapshot: MediaTimerSnapshot | null): void {
   }
 
   const mediaSession = navigator.mediaSession;
-  if (
+  const hasFiniteActiveTimer = Boolean(
     snapshot &&
-    snapshot.isRunning &&
-    snapshot.mode !== 'infinite' &&
-    snapshot.totalSec > 0
-  ) {
+      snapshot.isRunning &&
+      snapshot.mode !== 'infinite' &&
+      snapshot.totalSec > 0,
+  );
+  const hasPausedFiniteTimer = Boolean(
+    !isPlaying &&
+      snapshot &&
+      snapshot.mode !== 'infinite' &&
+      snapshot.totalSec > 0 &&
+      snapshot.remainingSec < snapshot.totalSec,
+  );
+
+  if (snapshot && (hasFiniteActiveTimer || hasPausedFiniteTimer)) {
     const duration = snapshot.totalSec;
     const position = Math.min(
       duration,
@@ -100,13 +112,24 @@ function syncMediaPositionState(snapshot: MediaTimerSnapshot | null): void {
     try {
       mediaSession.setPositionState({
         duration,
-        playbackRate: 1,
+        playbackRate: isPlaying && hasFiniteActiveTimer ? 1 : 0,
         position,
       });
     } catch {
       // Ignore browser-specific MediaSession position errors
     }
-  } else {
+    return;
+  }
+
+  // Infinite / Pure / held / paused stream: assert LIVE (`duration: Infinity`) so iOS Lock Screen
+  // & Dynamic Island never fall back to the underlying silent keep-alive WAV clip duration.
+  try {
+    mediaSession.setPositionState({
+      duration: Infinity,
+      playbackRate: isPlaying ? 1 : 0,
+      position: 0,
+    });
+  } catch {
     try {
       mediaSession.setPositionState();
     } catch {
@@ -357,7 +380,7 @@ export function useAudioEngine(
     });
     // Prevent Lock Screen scrubbing from skipping or affecting live synthesis
     setHandlerSafe('seekto', () => {
-      syncMediaPositionState(mediaTimerRef.current);
+      syncMediaPositionState(mediaTimerRef.current, isPlayingRef.current);
     });
     setHandlerSafe('seekbackward', null);
     setHandlerSafe('seekforward', null);
@@ -373,11 +396,6 @@ export function useAudioEngine(
       setHandlerSafe('seekforward', null);
     };
   }, [start, stop, nextVariation, applyMode]);
-
-  // Sync Lock Screen timer scrubber position whenever finite timer state or playback changes
-  useEffect(() => {
-    syncMediaPositionState(mediaTimer);
-  }, [mediaTimer, telemetry.isPlaying]);
 
   const activeArtworkUrl = artworkUrl ?? manualArtworkUrl;
   const activePomodoroPhase: 'work' | 'break' | null =
@@ -423,6 +441,33 @@ export function useAudioEngine(
     activePomodoroPhase,
     activeArtworkUrl,
   ]);
+
+  // Sync Lock Screen timer scrubber / LIVE state right after playbackState & metadata updates
+  useEffect(() => {
+    syncMediaPositionState(mediaTimer, telemetry.isPlaying);
+  }, [mediaTimer, telemetry.isPlaying, config.mode]);
+
+  // Re-assert LIVE / timer MediaSession position whenever keep-alive clip wraps or app returns to foreground
+  useEffect(() => {
+    const resync = (): void => {
+      syncMediaPositionState(mediaTimerRef.current, isPlayingRef.current);
+    };
+    const unsubscribeLoop = audioEngine.subscribeKeepAliveLoop(resync);
+    const handleVisibility = (): void => {
+      if (document.visibilityState === 'visible') {
+        resync();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    return () => {
+      unsubscribeLoop();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
+  }, []);
 
   return {
     config,

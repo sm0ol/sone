@@ -137,11 +137,12 @@ function captureFrozenWave(
   };
 }
 
+const GAUSSIAN_OFF_AXIS_PX = 16000;
+
 /**
- * Draws a closed organic variable-width ink ribbon tracing yCoords[0..N-1]
- * modulated along x by bleedMod so capillary wicking varies naturally across cotton fibers.
+ * Traces a closed organic variable-width ink ribbon along yCoords[0..N-1].
  */
-function fillOrganicBleedRibbon(
+function traceOrganicBleedRibbonPath(
   ctx: CanvasRenderingContext2D,
   padX: number,
   innerW: number,
@@ -151,7 +152,6 @@ function fillOrganicBleedRibbon(
   baseWidthPx: number,
   modStrength: number,
   driftScalePx: number,
-  fillStyle: string,
 ) {
   const n = yCoords.length;
   const baseHalf = baseWidthPx * 0.5;
@@ -181,8 +181,106 @@ function fillOrganicBleedRibbon(
     ctx.lineTo(x, y);
   }
   ctx.closePath();
-  ctx.fillStyle = fillStyle;
-  ctx.fill();
+}
+
+/**
+ * Hardware-accelerated off-axis Gaussian projection using Canvas 2D shadowBlur.
+ * Works identically on Apple WebKit (Safari & macOS WKWebView), Chrome, and Firefox
+ * (unlike ctx.filter = 'blur(...)' which WebKit ignores).
+ */
+function fillGaussianBleedRibbon(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  innerW: number,
+  yCoords: Float32Array,
+  bleedMod: Float32Array,
+  driftY: Float32Array,
+  baseWidthPx: number,
+  modStrength: number,
+  driftScalePx: number,
+  blurPx: number,
+  rgbStr: string,
+  alpha: number,
+) {
+  if (alpha <= 0.001) return;
+  ctx.save();
+  if (blurPx > 0.12) {
+    ctx.translate(0, -GAUSSIAN_OFF_AXIS_PX);
+    ctx.shadowColor = `rgba(${rgbStr}, ${alpha.toFixed(4)})`;
+    ctx.shadowBlur = blurPx * 1.65;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = GAUSSIAN_OFF_AXIS_PX;
+    traceOrganicBleedRibbonPath(
+      ctx,
+      padX,
+      innerW,
+      yCoords,
+      bleedMod,
+      driftY,
+      baseWidthPx,
+      modStrength,
+      driftScalePx,
+    );
+    ctx.fillStyle = `rgb(${rgbStr})`;
+    ctx.fill();
+  } else {
+    traceOrganicBleedRibbonPath(
+      ctx,
+      padX,
+      innerW,
+      yCoords,
+      bleedMod,
+      driftY,
+      baseWidthPx,
+      modStrength,
+      driftScalePx,
+    );
+    ctx.fillStyle = `rgba(${rgbStr}, ${alpha.toFixed(4)})`;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Strokes a softly Gaussian-blurred curve via off-axis shadowBlur projection
+ * so WebKit melts the paused core ink stroke seamlessly into cotton paper.
+ */
+function strokeGaussianWaveLine(
+  ctx: CanvasRenderingContext2D,
+  padX: number,
+  innerW: number,
+  yCoords: Float32Array,
+  lineWidth: number,
+  blurPx: number,
+  rgbStr: string,
+  alpha: number,
+) {
+  if (alpha <= 0.001) return;
+  const n = yCoords.length;
+  ctx.save();
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (blurPx > 0.12) {
+    ctx.translate(0, -GAUSSIAN_OFF_AXIS_PX);
+    ctx.shadowColor = `rgba(${rgbStr}, ${alpha.toFixed(4)})`;
+    ctx.shadowBlur = blurPx * 1.65;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = GAUSSIAN_OFF_AXIS_PX;
+    ctx.strokeStyle = `rgb(${rgbStr})`;
+  } else {
+    ctx.strokeStyle = `rgba(${rgbStr}, ${alpha.toFixed(4)})`;
+  }
+
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const x = padX + (i / (n - 1)) * innerW;
+    if (i === 0) ctx.moveTo(x, yCoords[i]);
+    else ctx.lineTo(x, yCoords[i]);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 export function BinauralVisualizer({
@@ -617,106 +715,106 @@ export function BinauralVisualizer({
         }
 
         // Multi-layer organic capillary bleed into cotton paper (back -> front)
-        try {
-          // Layer 4: Deep Paper Soak Halo (1px -> ~34px, blur 14px * soak, alpha 0 -> 0.045)
-          const l4Blur = 14 * soak * dpr;
-          const l4Width = (1 + 33 * soak) * dpr;
-          const l4Alpha = 0.048 * soak;
-          if (l4Alpha > 0.002) {
-            ctx.filter = `blur(${l4Blur.toFixed(2)}px)`;
-            fillOrganicBleedRibbon(
-              ctx,
-              padX,
-              innerW,
-              renderPrimaryY,
-              frozen.bleedMod,
-              frozen.driftY,
-              l4Width,
-              0.75 * soak,
-              1.0 * soak * dpr,
-              `rgba(${mixRgb(0.42)}, ${l4Alpha.toFixed(4)})`,
-            );
-          }
-
-          // Layer 3: Mid Capillary Bleed (1px -> ~20px, blur 8px * soak, alpha 0 -> 0.075)
-          const l3Blur = 8 * soak * dpr;
-          const l3Width = (1 + 19 * soak) * dpr;
-          const l3Alpha = 0.078 * soak;
-          if (l3Alpha > 0.002) {
-            ctx.filter = `blur(${l3Blur.toFixed(2)}px)`;
-            fillOrganicBleedRibbon(
-              ctx,
-              padX,
-              innerW,
-              renderPrimaryY,
-              frozen.bleedMod,
-              frozen.driftY,
-              l3Width,
-              0.68 * soak,
-              0.6 * soak * dpr,
-              `rgba(${mixRgb(0.58)}, ${l3Alpha.toFixed(4)})`,
-            );
-          }
-
-          // Secondary Harmonic Wave: gently wicks into paper (1px -> ~7px, blur 3.5px, alpha 0.20 -> 0.065)
-          const secBlur = 3.5 * soak * dpr;
-          const secWidth = (1 + 6 * soak) * dpr;
-          const secAlpha = 0.2 - 0.135 * soak;
-          ctx.filter = secBlur > 0.15 ? `blur(${secBlur.toFixed(2)}px)` : 'none';
-          fillOrganicBleedRibbon(
+        // Uses universal off-axis shadowBlur Gaussian projection (WebKit/Safari/WKWebView + Chrome/Firefox)
+        // Layer 4: Deep Paper Soak Halo (1px -> ~34px, blur 14px * soak, alpha 0 -> 0.048)
+        const l4Blur = 14 * soak * dpr;
+        const l4Width = (1 + 33 * soak) * dpr;
+        const l4Alpha = 0.048 * soak;
+        if (l4Alpha > 0.002) {
+          fillGaussianBleedRibbon(
             ctx,
             padX,
             innerW,
-            renderSecondaryY,
+            renderPrimaryY,
             frozen.bleedMod,
             frozen.driftY,
-            secWidth,
-            0.5 * soak,
-            0.35 * soak * dpr,
-            `rgba(${mixRgb(0.84)}, ${secAlpha.toFixed(4)})`,
+            l4Width,
+            0.75 * soak,
+            1.0 * soak * dpr,
+            l4Blur,
+            mixRgb(0.42),
+            l4Alpha,
           );
-
-          // Layer 2: Inner Paper-Tooth Wick (1px -> ~9px, blur 3.5px * soak, alpha peaks ~0.14 then dilutes to 0.10)
-          const l2Blur = 3.5 * soak * dpr;
-          const l2Width = (1 + 8 * soak) * dpr;
-          const l2Alpha =
-            soak < 0.45
-              ? (soak / 0.45) * 0.14
-              : 0.14 - ((soak - 0.45) / 0.55) * 0.04;
-          if (l2Alpha > 0.002) {
-            ctx.filter = `blur(${l2Blur.toFixed(2)}px)`;
-            fillOrganicBleedRibbon(
-              ctx,
-              padX,
-              innerW,
-              renderPrimaryY,
-              frozen.bleedMod,
-              frozen.driftY,
-              l2Width,
-              0.58 * soak,
-              0.25 * soak * dpr,
-              `rgba(${mixRgb(0.75)}, ${l2Alpha.toFixed(4)})`,
-            );
-          }
-
-          // Layer 1: Core Soaked Line (crisp 1px accent alpha 0.92 -> softened 2.4px blur 1.4px alpha 0.24)
-          const l1Blur = 1.4 * soak * dpr;
-          const l1Width = (1 + 1.4 * soak) * dpr;
-          const l1Alpha = 0.92 - 0.68 * Math.pow(soak, 0.85);
-          ctx.filter = l1Blur > 0.12 ? `blur(${l1Blur.toFixed(2)}px)` : 'none';
-          ctx.beginPath();
-          for (let i = 0; i < WAVE_SAMPLES; i++) {
-            const x = padX + (i / (WAVE_SAMPLES - 1)) * innerW;
-            if (i === 0) ctx.moveTo(x, renderPrimaryY[i]);
-            else ctx.lineTo(x, renderPrimaryY[i]);
-          }
-          ctx.strokeStyle = `rgba(${accentStr}, ${l1Alpha.toFixed(4)})`;
-          ctx.lineWidth = l1Width;
-          ctx.lineCap = 'round';
-          ctx.stroke();
-        } finally {
-          ctx.filter = 'none';
         }
+
+        // Layer 3: Mid Capillary Bleed (1px -> ~20px, blur 8px * soak, alpha 0 -> 0.078)
+        const l3Blur = 8 * soak * dpr;
+        const l3Width = (1 + 19 * soak) * dpr;
+        const l3Alpha = 0.078 * soak;
+        if (l3Alpha > 0.002) {
+          fillGaussianBleedRibbon(
+            ctx,
+            padX,
+            innerW,
+            renderPrimaryY,
+            frozen.bleedMod,
+            frozen.driftY,
+            l3Width,
+            0.68 * soak,
+            0.6 * soak * dpr,
+            l3Blur,
+            mixRgb(0.58),
+            l3Alpha,
+          );
+        }
+
+        // Secondary Harmonic Wave: gently wicks into paper (1px -> ~7px, blur 3.5px, alpha 0.20 -> 0.065)
+        const secBlur = 3.5 * soak * dpr;
+        const secWidth = (1 + 6 * soak) * dpr;
+        const secAlpha = 0.2 - 0.135 * soak;
+        fillGaussianBleedRibbon(
+          ctx,
+          padX,
+          innerW,
+          renderSecondaryY,
+          frozen.bleedMod,
+          frozen.driftY,
+          secWidth,
+          0.5 * soak,
+          0.35 * soak * dpr,
+          secBlur,
+          mixRgb(0.84),
+          secAlpha,
+        );
+
+        // Layer 2: Inner Paper-Tooth Wick (1px -> ~9px, blur 3.5px * soak, alpha peaks ~0.14 then dilutes to 0.10)
+        const l2Blur = 3.5 * soak * dpr;
+        const l2Width = (1 + 8 * soak) * dpr;
+        const l2Alpha =
+          soak < 0.45
+            ? (soak / 0.45) * 0.14
+            : 0.14 - ((soak - 0.45) / 0.55) * 0.04;
+        if (l2Alpha > 0.002) {
+          fillGaussianBleedRibbon(
+            ctx,
+            padX,
+            innerW,
+            renderPrimaryY,
+            frozen.bleedMod,
+            frozen.driftY,
+            l2Width,
+            0.58 * soak,
+            0.25 * soak * dpr,
+            l2Blur,
+            mixRgb(0.75),
+            l2Alpha,
+          );
+        }
+
+        // Layer 1: Core Soaked Line (crisp 1px accent alpha 0.92 -> softened 2.4px Gaussian melt alpha 0.24)
+        const l1Blur = 1.4 * soak * dpr;
+        const l1Width = (1 + 1.4 * soak) * dpr;
+        const l1Alpha = 0.92 - 0.68 * Math.pow(soak, 0.85);
+        strokeGaussianWaveLine(
+          ctx,
+          padX,
+          innerW,
+          renderPrimaryY,
+          l1Width,
+          l1Blur,
+          accentStr,
+          l1Alpha,
+        );
 
         // Stop rAF completely once Sanctuary wave is paused & fully soaked into cotton paper (0% idle GPU/CPU)
         const isSettledFrozen =

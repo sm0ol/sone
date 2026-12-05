@@ -27,6 +27,11 @@ const GRADUATION_TICKS = Array.from({ length: 9 }, (_, idx) => ({
   isMajor: idx === 0 || idx === 4 || idx === 8,
 }));
 
+const IOS_HOME_GUARD_PX = 32;
+const CAP_GRAB_RADIUS_PX = 22;
+const TOUCH_HOLD_ARM_MS = 160;
+const TOUCH_STATIONARY_MAX_PX = 6;
+
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
@@ -49,12 +54,23 @@ export function VerticalInkFader({
   const clampedValue = clamp(value, 0, 1);
   const [displayVal, setDisplayVal] = useState<number>(clampedValue);
 
+  const trackRef = useRef<HTMLDivElement | null>(null);
   const targetValRef = useRef<number>(clampedValue);
   const displayValRef = useRef<number>(clampedValue);
   const isDraggingRef = useRef<boolean>(false);
+  const touchArmedRef = useRef<boolean>(false);
   const rafIdRef = useRef<number>(0);
   const lastFrameMsRef = useRef<number>(0);
   const activePointerIdRef = useRef<number | null>(null);
+  const touchPendingRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastY: number;
+    holdTimerId: number | null;
+  } | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   targetValRef.current = clampedValue;
 
@@ -111,14 +127,44 @@ export function VerticalInkFader({
     }
   }, [clampedValue]);
 
+  // Prevent iOS Safari scroll ONLY while touch fader drag is armed (direct cap grab or 160ms hold)
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const onTouchMove = (event: TouchEvent) => {
+      if (touchArmedRef.current) {
+        event.preventDefault();
+      }
+    };
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      el.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
+
   useEffect(() => {
     return () => {
       if (rafIdRef.current !== 0) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = 0;
       }
+      if (
+        touchPendingRef.current?.holdTimerId !== null &&
+        touchPendingRef.current?.holdTimerId !== undefined
+      ) {
+        window.clearTimeout(touchPendingRef.current.holdTimerId);
+      }
+      touchArmedRef.current = false;
     };
   }, []);
+
+  const clearPendingTouch = () => {
+    const pending = touchPendingRef.current;
+    if (pending && pending.holdTimerId !== null) {
+      window.clearTimeout(pending.holdTimerId);
+    }
+    touchPendingRef.current = null;
+  };
 
   const updateFromClientY = (el: HTMLDivElement, clientY: number) => {
     const rect = el.getBoundingClientRect();
@@ -126,12 +172,69 @@ export function VerticalInkFader({
     let next = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
     // Clean snap to mute when dragging all the way to the bottom stop
     if (next < 0.015) next = 0;
-    onChange(next);
+    onChangeRef.current(next);
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const el = event.currentTarget;
+
+    if (event.pointerType === 'touch') {
+      // Ignore touches starting in the bottom 32px iOS Home Indicator zone
+      if (
+        typeof window !== 'undefined' &&
+        window.innerHeight - event.clientY < IOS_HOME_GUARD_PX
+      ) {
+        return;
+      }
+
+      clearPendingTouch();
+      const rect = el.getBoundingClientRect();
+      const capY = rect.bottom - displayValRef.current * rect.height;
+      const grabbedCap = Math.abs(event.clientY - capY) <= CAP_GRAB_RADIUS_PX;
+
+      if (grabbedCap) {
+        // Direct cap grab: arm immediately for crisp vertical slide
+        touchArmedRef.current = true;
+        activePointerIdRef.current = event.pointerId;
+        isDraggingRef.current = true;
+        try {
+          el.setPointerCapture(event.pointerId);
+        } catch {
+          // Ignore if capture unsupported
+        }
+        updateFromClientY(el, event.clientY);
+        return;
+      }
+
+      // Touched elsewhere on track: require deliberate 160ms stationary hold so page scrolls freely!
+      const pointerId = event.pointerId;
+      const pending: NonNullable<typeof touchPendingRef.current> = {
+        pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastY: event.clientY,
+        holdTimerId: null,
+      };
+      pending.holdTimerId = window.setTimeout(() => {
+        if (touchPendingRef.current !== pending) return;
+        pending.holdTimerId = null;
+        touchPendingRef.current = null;
+        touchArmedRef.current = true;
+        activePointerIdRef.current = pointerId;
+        isDraggingRef.current = true;
+        try {
+          el.setPointerCapture(pointerId);
+        } catch {
+          // Ignore if pointer ended
+        }
+        updateFromClientY(el, pending.lastY);
+      }, TOUCH_HOLD_ARM_MS);
+      touchPendingRef.current = pending;
+      return;
+    }
+
+    // Desktop mouse / pen: instant click-and-drag anywhere on the track
     el.setPointerCapture(event.pointerId);
     activePointerIdRef.current = event.pointerId;
     isDraggingRef.current = true;
@@ -139,14 +242,33 @@ export function VerticalInkFader({
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const pending = touchPendingRef.current;
+    if (pending && pending.pointerId === event.pointerId) {
+      pending.lastY = event.clientY;
+      const drift = Math.hypot(
+        event.clientX - pending.startX,
+        event.clientY - pending.startY,
+      );
+      if (drift >= TOUCH_STATIONARY_MAX_PX) {
+        // Finger moved before 160ms hold -> let iOS Safari scroll page with 0 fader change
+        clearPendingTouch();
+        touchArmedRef.current = false;
+      }
+      return;
+    }
+
     if (activePointerIdRef.current !== event.pointerId) return;
     updateFromClientY(event.currentTarget, event.clientY);
   };
 
   const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (touchPendingRef.current?.pointerId === event.pointerId) {
+      clearPendingTouch();
+    }
     if (activePointerIdRef.current !== event.pointerId) return;
     activePointerIdRef.current = null;
     isDraggingRef.current = false;
+    touchArmedRef.current = false;
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
     } catch {
@@ -183,6 +305,7 @@ export function VerticalInkFader({
     <div className={`flex flex-col items-center select-none ${className}`}>
       {/* Vertical Fader Track (112px tall, generous 44px touch target) */}
       <div
+        ref={trackRef}
         role="slider"
         tabIndex={0}
         aria-orientation="vertical"
@@ -195,7 +318,7 @@ export function VerticalInkFader({
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
         onKeyDown={handleKeyDown}
-        style={{ touchAction: 'none' }}
+        style={{ touchAction: 'pan-y' }}
         className="relative w-[44px] h-[112px] cursor-ns-resize outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
       >
         {/* 9 Horizontal Graduation Ticks (0%..100%) */}

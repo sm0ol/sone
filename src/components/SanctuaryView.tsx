@@ -356,7 +356,7 @@ export function SanctuaryView({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 pb-6 sm:pb-8 flex flex-col justify-between gap-6 sm:gap-8">
+    <main className="mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 pb-10 sm:pb-8 flex flex-col justify-between gap-6 sm:gap-8">
       {/* Top Focus Block */}
       <div className="flex flex-col gap-5 sm:gap-7">
         {/* 1. Wordless Frequency-Ordered Micro-Wave Selector (Pure -> Drift -> Steady -> Pulse -> Lucid) */}

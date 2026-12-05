@@ -35,6 +35,8 @@ const TICK_COUNT = 11;
 const DETENT_ANGLE_DEG = 5;
 const BOTTOM_GAP_ANGLE_DEG = 145;
 const ANTI_WRAP_JUMP_DEG = 165;
+const IOS_HOME_GUARD_PX = 32;
+const TOUCH_HOLD_ARM_MS = 160;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -178,16 +180,34 @@ export function RotaryInkDial({
   const clampedValue = clamp(value, 0, 1);
   const [displayVal, setDisplayVal] = useState<number>(clampedValue);
 
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const targetValRef = useRef<number>(clampedValue);
   const displayValRef = useRef<number>(clampedValue);
   const isDraggingRef = useRef<boolean>(false);
+  const touchArmedRef = useRef<boolean>(false);
   const rafIdRef = useRef<number>(0);
   const lastFrameMsRef = useRef<number>(0);
 
   const dragRef = useRef<{
     pointerId: number;
+    pointerType: string;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
     lastTheta: number;
+    armed: boolean;
+    holdTimerId: number | null;
   } | null>(null);
+
+  const labelTapRef = useRef<{
+    x: number;
+    y: number;
+    cancelled: boolean;
+  } | null>(null);
+
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   targetValRef.current = clampedValue;
 
@@ -244,12 +264,31 @@ export function RotaryInkDial({
     }
   }, [clampedValue]);
 
+  // Prevent iOS Safari scroll ONLY while touch turning is actively armed
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
+    const onTouchMove = (event: TouchEvent) => {
+      if (touchArmedRef.current) {
+        event.preventDefault();
+      }
+    };
+    svgEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      svgEl.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
+
   useEffect(() => {
     return () => {
       if (rafIdRef.current !== 0) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = 0;
       }
+      if (dragRef.current?.holdTimerId !== null && dragRef.current?.holdTimerId !== undefined) {
+        window.clearTimeout(dragRef.current.holdTimerId);
+      }
+      touchArmedRef.current = false;
     };
   }, []);
 
@@ -272,43 +311,22 @@ export function RotaryInkDial({
   const needleStart = toXY(theta, NEEDLE_INNER_R);
   const needleEnd = toXY(theta, RAIL_R);
 
-  const handleDialPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.button !== 0) return;
-    const svgEl = event.currentTarget;
-    svgEl.setPointerCapture(event.pointerId);
-    isDraggingRef.current = true;
-
-    const currentTheta = (clampedValue - 0.5) * 2 * MAX_ANGLE_DEG;
-    const { rawTheta, dist } = getPointerPolar(
-      svgEl,
-      event.clientX,
-      event.clientY,
-    );
-
-    if (dist >= 14 && Math.abs(rawTheta) <= BOTTOM_GAP_ANGLE_DEG) {
-      const nextTheta = snapTheta(rawTheta);
-      dragRef.current = {
-        pointerId: event.pointerId,
-        lastTheta: nextTheta,
-      };
-      onChange(thetaToValue(nextTheta));
-    } else {
-      dragRef.current = {
-        pointerId: event.pointerId,
-        lastTheta: currentTheta,
-      };
+  const clearDragHoldTimer = (
+    drag: NonNullable<typeof dragRef.current>,
+  ) => {
+    if (drag.holdTimerId !== null) {
+      window.clearTimeout(drag.holdTimerId);
+      drag.holdTimerId = null;
     }
   };
 
-  const handleDialPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-
-    const { rawTheta, dist } = getPointerPolar(
-      event.currentTarget,
-      event.clientX,
-      event.clientY,
-    );
+  const applyDialPolar = (
+    svgEl: SVGSVGElement,
+    drag: NonNullable<typeof dragRef.current>,
+    clientX: number,
+    clientY: number,
+  ) => {
+    const { rawTheta, dist } = getPointerPolar(svgEl, clientX, clientY);
 
     // Ignore angular jitter right over the center pin
     if (dist < 10) return;
@@ -322,26 +340,192 @@ export function RotaryInkDial({
       const sideTheta = drag.lastTheta < 0 ? -MAX_ANGLE_DEG : MAX_ANGLE_DEG;
       if (drag.lastTheta !== sideTheta) {
         drag.lastTheta = sideTheta;
-        onChange(thetaToValue(sideTheta));
+        onChangeRef.current(thetaToValue(sideTheta));
       }
       return;
     }
 
     const nextTheta = snapTheta(rawTheta);
     drag.lastTheta = nextTheta;
-    onChange(thetaToValue(nextTheta));
+    onChangeRef.current(thetaToValue(nextTheta));
+  };
+
+  const handleDialPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0) return;
+    const svgEl = event.currentTarget;
+    const currentTheta = (clampedValue - 0.5) * 2 * MAX_ANGLE_DEG;
+
+    if (event.pointerType === 'touch') {
+      // Ignore touches originating in the bottom iOS Home Indicator swipe zone
+      if (
+        typeof window !== 'undefined' &&
+        window.innerHeight - event.clientY < IOS_HOME_GUARD_PX
+      ) {
+        return;
+      }
+
+      if (dragRef.current) {
+        clearDragHoldTimer(dragRef.current);
+      }
+
+      const pointerId = event.pointerId;
+      const pending: NonNullable<typeof dragRef.current> = {
+        pointerId,
+        pointerType: 'touch',
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        lastTheta: currentTheta,
+        armed: false,
+        holdTimerId: null,
+      };
+
+      pending.holdTimerId = window.setTimeout(() => {
+        if (dragRef.current !== pending || pending.armed) return;
+        pending.holdTimerId = null;
+        pending.armed = true;
+        touchArmedRef.current = true;
+        isDraggingRef.current = true;
+        try {
+          svgEl.setPointerCapture(pointerId);
+        } catch {
+          // Ignore if pointer already ended
+        }
+        applyDialPolar(svgEl, pending, pending.lastX, pending.lastY);
+      }, TOUCH_HOLD_ARM_MS);
+
+      dragRef.current = pending;
+      return;
+    }
+
+    // Desktop mouse / pen: instant tactile click-and-drag
+    svgEl.setPointerCapture(event.pointerId);
+    isDraggingRef.current = true;
+
+    const { rawTheta, dist } = getPointerPolar(
+      svgEl,
+      event.clientX,
+      event.clientY,
+    );
+
+    if (dist >= 14 && Math.abs(rawTheta) <= BOTTOM_GAP_ANGLE_DEG) {
+      const nextTheta = snapTheta(rawTheta);
+      dragRef.current = {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        lastTheta: nextTheta,
+        armed: true,
+        holdTimerId: null,
+      };
+      onChange(thetaToValue(nextTheta));
+    } else {
+      dragRef.current = {
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        lastTheta: currentTheta,
+        armed: true,
+        holdTimerId: null,
+      };
+    }
+  };
+
+  const handleDialPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+
+    if (!drag.armed) {
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      // Vertical scroll intent -> cancel arming immediately so page scrolls freely with 0 dial jump
+      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx) * 1.05) {
+        clearDragHoldTimer(drag);
+        dragRef.current = null;
+        touchArmedRef.current = false;
+        isDraggingRef.current = false;
+        return;
+      }
+      // Clear horizontal turn intent -> arm dial immediately
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        clearDragHoldTimer(drag);
+        drag.armed = true;
+        touchArmedRef.current = true;
+        isDraggingRef.current = true;
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Ignore if capture unsupported
+        }
+        applyDialPolar(event.currentTarget, drag, event.clientX, event.clientY);
+      }
+      return;
+    }
+
+    applyDialPolar(event.currentTarget, drag, event.clientX, event.clientY);
   };
 
   const endDialDrag = (event: ReactPointerEvent<SVGSVGElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    clearDragHoldTimer(drag);
+    const wasArmed = drag.armed;
     dragRef.current = null;
+    touchArmedRef.current = false;
     isDraggingRef.current = false;
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // Ignore if capture already released
+    if (wasArmed) {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore if capture already released
+      }
     }
+  };
+
+  const handleLabelPointerDown = (event: ReactPointerEvent<SVGGElement>) => {
+    event.stopPropagation();
+    if (
+      event.pointerType === 'touch' &&
+      typeof window !== 'undefined' &&
+      window.innerHeight - event.clientY < IOS_HOME_GUARD_PX
+    ) {
+      labelTapRef.current = { x: event.clientX, y: event.clientY, cancelled: true };
+      return;
+    }
+    labelTapRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      cancelled: false,
+    };
+  };
+
+  const handleLabelPointerMove = (event: ReactPointerEvent<SVGGElement>) => {
+    const tap = labelTapRef.current;
+    if (!tap || tap.cancelled) return;
+    if (Math.hypot(event.clientX - tap.x, event.clientY - tap.y) >= 6) {
+      tap.cancelled = true;
+    }
+  };
+
+  const handleLabelClick = (
+    event: React.MouseEvent<SVGGElement>,
+    targetValue: number,
+  ) => {
+    event.stopPropagation();
+    const tap = labelTapRef.current;
+    labelTapRef.current = null;
+    if (tap?.cancelled) return;
+    onChange(targetValue);
   };
 
   const handleKeyDown = (event: KeyboardEvent<SVGSVGElement>) => {
@@ -381,6 +565,7 @@ export function RotaryInkDial({
       </span>
 
       <svg
+        ref={svgRef}
         role="slider"
         tabIndex={0}
         aria-label={ariaLabel ?? `${label} dial from ${leftLabel} to ${rightLabel}`}
@@ -396,7 +581,7 @@ export function RotaryInkDial({
         onPointerCancel={endDialDrag}
         onDoubleClick={() => onChange(0.5)}
         onKeyDown={handleKeyDown}
-        style={{ touchAction: 'none' }}
+        style={{ touchAction: 'pan-y' }}
         className="ink-multiply w-full max-w-[216px] h-auto overflow-visible cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
       >
         {/* 11 Calibrated Outer Hairline Ticks (-130deg .. +130deg) */}
@@ -506,11 +691,9 @@ export function RotaryInkDial({
         {/* Left Curved Word (bottom-to-top, top of letters pointing LEFT outward) */}
         <g
           className="cursor-pointer"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onChange(0);
-          }}
+          onPointerDown={handleLabelPointerDown}
+          onPointerMove={handleLabelPointerMove}
+          onClick={(e) => handleLabelClick(e, 0)}
         >
           <title>Set {label} to {leftLabel}</title>
           <path
@@ -579,11 +762,9 @@ export function RotaryInkDial({
         {/* Right Curved Word (top-to-bottom, top of letters pointing RIGHT outward) */}
         <g
           className="cursor-pointer"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onChange(1);
-          }}
+          onPointerDown={handleLabelPointerDown}
+          onPointerMove={handleLabelPointerMove}
+          onClick={(e) => handleLabelClick(e, 1)}
         >
           <title>Set {label} to {rightLabel}</title>
           <path

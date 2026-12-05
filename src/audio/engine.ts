@@ -71,10 +71,10 @@ function createAudioContext(): AudioContext {
 }
 
 /**
- * Generates a 100% valid 10s silent 8 kHz 16-bit mono RIFF/WAVE PCM Blob URL (160 KB).
- * Playing this unmuted silent <audio> loop on a user gesture forces iOS Safari/PWA into the
+ * Generates a 100% valid 60s silent 8 kHz 8-bit unsigned mono RIFF/WAVE PCM Blob URL (480 KB).
+ * Playing this unmuted silent <audio> track on a user gesture forces iOS Safari/PWA into the
  * hardware `playback` audio session so Web Audio plays even with the Silent/Mute switch ON,
- * while avoiding rapid loop wraps that could interfere with MediaSession position state.
+ * while minimizing end-of-track restarts (60s window) so MediaSession stays serenely `LIVE`.
  */
 function createSilentWavBlobUrl(): string | null {
   if (
@@ -87,8 +87,8 @@ function createSilentWavBlobUrl(): string | null {
 
   const sampleRate = 8000;
   const numChannels = 1;
-  const bitsPerSample = 16;
-  const numSamples = 80000; // 10 seconds at 8 kHz (160 KB)
+  const bitsPerSample = 8;
+  const numSamples = 480000; // 60 seconds at 8 kHz (480 KB)
   const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
   const blockAlign = numChannels * (bitsPerSample / 8);
   const dataSize = numSamples * blockAlign;
@@ -114,7 +114,8 @@ function createSilentWavBlobUrl(): string | null {
   view.setUint16(34, bitsPerSample, true);
   writeAscii(36, 'data');
   view.setUint32(40, dataSize, true);
-  // PCM data bytes remain 0 (digital silence)
+  // 8-bit unsigned PCM midpoint (0x80 = 128) is exact digital silence
+  new Uint8Array(buffer, 44).fill(0x80);
 
   const blob = new Blob([buffer], { type: 'audio/wav' });
   return URL.createObjectURL(blob);
@@ -275,6 +276,13 @@ export class OpenBrainAudioEngine {
   };
 
   private readonly telemetrySubscribers = new Set<(t: AudioTelemetry) => void>();
+  private readonly keepAliveLoopSubscribers = new Set<() => void>();
+
+  private emitKeepAliveLoop(): void {
+    for (const cb of this.keepAliveLoopSubscribers) {
+      cb();
+    }
+  }
 
   private readonly handleCtxStateChange = (): void => {
     const keepAliveActive = !this.keepAliveAudio || !this.keepAliveAudio.paused;
@@ -287,6 +295,16 @@ export class OpenBrainAudioEngine {
 
   private readonly handleKeepAlivePause = (): void => {
     if (performance.now() < this.ignoreKeepAlivePauseUntil) return;
+    // Natural end of the 60s silent clip fires 'pause' right before 'ended' restarts it
+    if (
+      this.keepAliveAudio &&
+      (this.keepAliveAudio.ended ||
+        (Number.isFinite(this.keepAliveAudio.duration) &&
+          this.keepAliveAudio.duration > 0 &&
+          this.keepAliveAudio.currentTime >= this.keepAliveAudio.duration - 0.05))
+    ) {
+      return;
+    }
     if (this.isPlaying) {
       this.stop();
     }
@@ -296,6 +314,29 @@ export class OpenBrainAudioEngine {
     if (performance.now() < this.ignoreKeepAlivePlayUntil) return;
     if (!this.isPlaying) {
       void this.start(this.config);
+    }
+  };
+
+  private readonly handleKeepAliveEnded = (): void => {
+    if (!this.isPlaying || !this.keepAliveAudio) return;
+    try {
+      this.ignoreKeepAlivePlayUntil = performance.now() + 300;
+      this.keepAliveAudio.currentTime = 0;
+      const playPromise = this.keepAliveAudio.play();
+      this.emitKeepAliveLoop();
+      if (playPromise && typeof playPromise.then === 'function') {
+        void playPromise
+          .then(() => {
+            if (this.isPlaying) {
+              this.emitKeepAliveLoop();
+            }
+          })
+          .catch(() => {
+            // Ignore transient background play rejections
+          });
+      }
+    } catch {
+      // Ignore
     }
   };
 
@@ -315,12 +356,13 @@ export class OpenBrainAudioEngine {
     audio.playsInline = true;
     audio.setAttribute('playsinline', '');
     audio.setAttribute('webkit-playsinline', '');
-    audio.loop = true;
+    audio.loop = false;
     audio.preload = 'auto';
     audio.muted = false;
     audio.volume = 1;
     audio.addEventListener('pause', this.handleKeepAlivePause);
     audio.addEventListener('play', this.handleKeepAlivePlay);
+    audio.addEventListener('ended', this.handleKeepAliveEnded);
 
     this.keepAliveBlobUrl = url;
     this.keepAliveAudio = audio;
@@ -1215,6 +1257,13 @@ export class OpenBrainAudioEngine {
     };
   }
 
+  subscribeKeepAliveLoop(cb: () => void): () => void {
+    this.keepAliveLoopSubscribers.add(cb);
+    return () => {
+      this.keepAliveLoopSubscribers.delete(cb);
+    };
+  }
+
   private emitTelemetry(): void {
     if (this.telemetrySubscribers.size === 0) return;
     const snapshot = this.getTelemetry();
@@ -1286,6 +1335,7 @@ export class OpenBrainAudioEngine {
         this.ignoreKeepAlivePauseUntil = performance.now() + 300;
         this.keepAliveAudio.removeEventListener('pause', this.handleKeepAlivePause);
         this.keepAliveAudio.removeEventListener('play', this.handleKeepAlivePlay);
+        this.keepAliveAudio.removeEventListener('ended', this.handleKeepAliveEnded);
         this.keepAliveAudio.pause();
         this.keepAliveAudio.removeAttribute('src');
         this.keepAliveAudio.load();
@@ -1308,6 +1358,7 @@ export class OpenBrainAudioEngine {
 
     this.emitTelemetry();
     this.telemetrySubscribers.clear();
+    this.keepAliveLoopSubscribers.clear();
   }
 }
 
