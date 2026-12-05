@@ -125,6 +125,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(labItem)
 
         appMenu.addItem(.separator())
+
+        let callItem = NSMenuItem(title: "Auto-Pause on Calls", action: #selector(menuToggleCallAutoPause(_:)), keyEquivalent: "")
+        callItem.target = self
+        callItem.state = state.autoPauseOnCalls ? .on : .off
+        appMenu.addItem(callItem)
+
+        let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(menuToggleLaunchAtLogin(_:)), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = state.launchAtLogin ? .on : .off
+        appMenu.addItem(loginItem)
+
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Sone", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
@@ -189,6 +201,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuOpenLab() {
         windowController.showAndFocus()
         engine.openLab()
+    }
+
+    @objc private func menuToggleCallAutoPause(_ sender: NSMenuItem) {
+        state.autoPauseOnCalls.toggle()
+        sender.state = state.autoPauseOnCalls ? .on : .off
+    }
+
+    @objc private func menuToggleLaunchAtLogin(_ sender: NSMenuItem) {
+        state.setLaunchAtLogin(!state.launchAtLogin)
+        sender.state = state.launchAtLogin ? .on : .off
     }
 
     @objc private func menuTogglePlay() {

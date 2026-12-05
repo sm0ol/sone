@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 
 /// Living macOS Menu Bar icon (`NSStatusItem`) + tactile Acoustic Print `NSPopover`.
-/// Draws a crisp Retina template damped-sine wave that animates smoothly ONLY while playing
-/// (0% idle CPU) and displays live monospaced timer digits beside the wave when timed.
+/// Opens silently over any Space WITHOUT popping up the main window, and dismisses
+/// immediately on any click outside or Escape press.
 @MainActor
-final class StatusBarController: NSObject {
+final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
     private let state: SoneState
@@ -17,6 +17,8 @@ final class StatusBarController: NSObject {
     private var animTimer: Timer?
     private var phase: Double = 0
     private var lastTitle: String = ""
+    private var globalClickMonitor: Any?
+    private var localKeyMonitor: Any?
 
     init(
         state: SoneState,
@@ -56,15 +58,18 @@ final class StatusBarController: NSObject {
 
         popover.behavior = .transient
         popover.animates = true
-        popover.contentSize = NSSize(width: 316, height: 392)
-        popover.contentViewController = NSHostingController(rootView: contentView)
+        popover.delegate = self
+
+        let hosting = NSHostingController(rootView: contentView)
+        hosting.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = hosting
 
         if let button = statusItem.button {
             button.target = self
             button.action = #selector(handleStatusClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.imagePosition = .imageLeading
-            button.toolTip = "Sone — Click for quick controls, right-click for menu"
+            button.toolTip = "Sone — Click for quick controls, right-click for preferences"
         }
 
         refreshAppearance()
@@ -77,8 +82,55 @@ final class StatusBarController: NSObject {
     }
 
     func closePopover() {
+        removeDismissMonitors()
         if popover.isShown {
             popover.performClose(nil)
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        removeDismissMonitors()
+    }
+
+    private func installDismissMonitors() {
+        removeDismissMonitors()
+
+        // Reliable click-outside dismissal across ALL other apps & Spaces without activating NSApp
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.closePopover()
+            }
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown, .leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self, self.popover.isShown else { return event }
+            if event.type == .keyDown && event.keyCode == 53 { // Escape
+                self.closePopover()
+                return nil
+            }
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                let popWin = self.popover.contentViewController?.view.window
+                let btnWin = self.statusItem.button?.window
+                if event.window != popWin && event.window != btnWin {
+                    self.closePopover()
+                }
+            }
+            return event
+        }
+    }
+
+    private func removeDismissMonitors() {
+        if let monitor = globalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalClickMonitor = nil
+        }
+        if let monitor = localKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            localKeyMonitor = nil
         }
     }
 
@@ -198,11 +250,11 @@ final class StatusBarController: NSObject {
 
     private func togglePopover(_ sender: NSStatusBarButton) {
         if popover.isShown {
-            popover.performClose(sender)
+            closePopover()
         } else {
-            NSApp.activate(ignoringOtherApps: true)
+            // Do NOT call NSApp.activate here — keeps the main Sone window undisturbed until "Open" is clicked!
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
-            popover.contentViewController?.view.window?.makeKey()
+            installDismissMonitors()
         }
     }
 
@@ -211,7 +263,7 @@ final class StatusBarController: NSObject {
         let menu = NSMenu()
 
         let playItem = NSMenuItem(
-            title: state.isPlaying ? "Pause Sone" : "Play Sone",
+            title: state.isPlaying ? "Pause Sone  (⌥⌘Space)" : "Play Sone  (⌥⌘Space)",
             action: #selector(menuTogglePlay),
             keyEquivalent: ""
         )
@@ -244,6 +296,27 @@ final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
+        let callItem = NSMenuItem(
+            title: "Auto-Pause on Calls",
+            action: #selector(menuToggleCallAutoPause),
+            keyEquivalent: ""
+        )
+        callItem.target = self
+        callItem.state = state.autoPauseOnCalls ? .on : .off
+        menu.addItem(callItem)
+
+        state.refreshLaunchAtLoginStatus()
+        let loginItem = NSMenuItem(
+            title: "Launch at Login",
+            action: #selector(menuToggleLaunchAtLogin),
+            keyEquivalent: ""
+        )
+        loginItem.target = self
+        loginItem.state = state.launchAtLogin ? .on : .off
+        menu.addItem(loginItem)
+
+        menu.addItem(.separator())
+
         let openItem = NSMenuItem(title: "Open Sone Window", action: #selector(menuOpenWindow), keyEquivalent: "")
         openItem.target = self
         menu.addItem(openItem)
@@ -268,6 +341,14 @@ final class StatusBarController: NSObject {
     @objc private func menuOpenWindow() { onOpenWindow() }
     @objc private func menuOpenLab() { onOpenWindow(); onOpenLab() }
     @objc private func menuQuit() { onQuit() }
+
+    @objc private func menuToggleCallAutoPause() {
+        state.autoPauseOnCalls.toggle()
+    }
+
+    @objc private func menuToggleLaunchAtLogin() {
+        state.setLaunchAtLogin(!state.launchAtLogin)
+    }
 
     @objc private func menuSelectMode(_ sender: NSMenuItem) {
         if let raw = sender.representedObject as? String, let mode = SoneMode(rawValue: raw) {

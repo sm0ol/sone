@@ -1,6 +1,9 @@
 import SwiftUI
 
-/// Native SwiftUI Menu Bar Popover styled in Sone's live Circadian Acoustic Print palette.
+/// Refined, slimmed-down Acoustic Print Menu Bar Remote.
+/// Mirrors Sone's exact Sanctuary craft: subtle cotton-paper fibers, tapered hairline rules,
+/// wordless 5 micro-waves, sculptural Play Seal, custom letterpress volume fader,
+/// and a clean Open escape hatch — zero system white toggles or settings clutter.
 struct SonePopoverView: View {
     @ObservedObject var state: SoneState
 
@@ -13,278 +16,484 @@ struct SonePopoverView: View {
     let onOpenLab: () -> Void
     let onQuit: () -> Void
 
+    @State private var hoveredMode: SoneMode?
+
+    private var captionMode: SoneMode {
+        hoveredMode ?? state.mode
+    }
+
     var body: some View {
-        VStack(spacing: 14) {
-            // 1. Header: Brand + Live Sky + Open Window
-            HStack(alignment: .center) {
-                HStack(spacing: 7) {
-                    Text("Sone")
-                        .font(.custom("Georgia", size: 20))
-                        .foregroundColor(state.inkColor)
-                    Text(state.skyPhase)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(state.inkColor.opacity(0.55))
-                        .padding(.top, 2)
-                }
+        ZStack {
+            // Tactile circadian cotton rag paper + delicate ink-speck fibers
+            CottonPaperBackdrop(paper: state.paperColor, ink: state.inkColor)
 
-                Spacer()
+            VStack(spacing: 13) {
+                // 1. Quiet Editorial Header: Brand + Clean Open Escape Hatch
+                HStack(alignment: .center) {
+                    HStack(spacing: 7) {
+                        SoneMiniMark(playing: state.isPlaying, accent: state.accentColor, ink: state.inkColor)
+                            .frame(width: 20, height: 14)
 
-                HStack(spacing: 8) {
-                    Button(action: onOpenLab) {
-                        Image(systemName: "flask")
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(state.inkColor.opacity(0.75))
-                            .frame(width: 24, height: 24)
+                        Text("Sone")
+                            .font(.custom("Georgia", size: 17.5))
+                            .foregroundColor(state.inkColor)
                     }
-                    .buttonStyle(.plain)
-                    .help("Open The Lab")
+
+                    Spacer()
 
                     Button(action: onOpenWindow) {
-                        Text("Open")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(state.inkColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 2)
-                                    .stroke(state.inkColor.opacity(0.26), lineWidth: 1)
-                            )
+                        HStack(spacing: 4) {
+                            Text("Open")
+                                .font(.system(size: 11, design: .monospaced))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9.5, weight: .regular))
+                        }
+                        .foregroundColor(state.inkColor.opacity(0.76))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 2)
+                                .stroke(state.inkColor.opacity(0.22), lineWidth: 0.9)
+                        )
                     }
                     .buttonStyle(.plain)
+                    .help("Open Sone window")
                 }
-            }
 
-            hairline
+                taperedRule
 
-            // 2. Call Auto-Pause Live Banner (only when active)
-            if state.pausedForCall {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(state.rustColor)
-                        .frame(width: 6, height: 6)
-                    Text("Paused while microphone is active")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(state.rustColor)
-                    Spacer()
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 2)
-                        .stroke(state.rustColor.opacity(0.4), lineWidth: 1)
-                )
-            }
-
-            // 3. 5 Frequency-Ordered Micro-Wave Mode Selector
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    ForEach(SoneMode.allCases) { mode in
-                        let selected = state.mode == mode
-                        Button(action: { onSelectMode(mode) }) {
-                            VStack(spacing: 4) {
-                                ModeMicroWave(mode: mode)
-                                    .stroke(
-                                        selected ? state.accentColor : state.inkColor.opacity(0.45),
-                                        style: StrokeStyle(
-                                            lineWidth: selected ? 1.65 : 1.15,
-                                            lineCap: .round,
-                                            lineJoin: .round
-                                        )
-                                    )
-                                    .frame(width: 40, height: 18)
-
-                                Text(mode.displayName)
-                                    .font(.system(size: 9.5, weight: selected ? .bold : .regular, design: .monospaced))
-                                    .foregroundColor(selected ? state.accentColor : state.inkColor.opacity(0.58))
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(selected ? state.accentColor.opacity(0.09) : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 2)
-                                    .stroke(selected ? state.accentColor.opacity(0.42) : Color.clear, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
+                // Optional live call-pause status whisper
+                if state.pausedForCall {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(state.rustColor)
+                            .frame(width: 5, height: 5)
+                        Text("Paused for active call")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(state.rustColor)
+                        Spacer()
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 2)
+                            .stroke(state.rustColor.opacity(0.35), lineWidth: 0.85)
+                    )
                 }
 
-                Text("\(state.modeName) — \(state.modeCue)")
-                    .font(.custom("Georgia-Italic", size: 12.5))
-                    .foregroundColor(state.inkColor.opacity(0.68))
-            }
+                // 2. Wordless 5 Micro-Waves (Zero boxes, zero sub-labels — pure Acoustic Print)
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        ForEach(SoneMode.allCases) { mode in
+                            let selected = state.mode == mode
+                            let hovered = hoveredMode == mode
+                            Button(action: { onSelectMode(mode) }) {
+                                ZStack {
+                                    // Subtle capillary ink soak halo on active wave
+                                    if selected {
+                                        ModeMicroWave(mode: mode)
+                                            .stroke(
+                                                state.accentColor.opacity(0.18),
+                                                style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round)
+                                            )
+                                            .frame(width: 38, height: 18)
+                                    }
 
-            // 4. Sculptural Concentric Play Seal + Skip + Pomodoro Quick Toggle
-            HStack(spacing: 22) {
-                // Left balance slot: Pomodoro toggle (hidden in Pure mode)
-                Group {
-                    if state.mode != .pure {
-                        Button(action: onTogglePomodoro) {
-                            VStack(spacing: 3) {
-                                HStack(spacing: 4) {
+                                    ModeMicroWave(mode: mode)
+                                        .stroke(
+                                            selected
+                                                ? state.accentColor
+                                                : state.inkColor.opacity(hovered ? 0.78 : 0.36),
+                                            style: StrokeStyle(
+                                                lineWidth: selected ? 1.55 : 1.15,
+                                                lineCap: .round,
+                                                lineJoin: .round
+                                            )
+                                        )
+                                        .frame(width: 38, height: 18)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { inside in
+                                hoveredMode = inside ? mode : (hoveredMode == mode ? nil : hoveredMode)
+                            }
+                            .help("\(mode.displayName) — \(mode.shortCue)")
+                        }
+                    }
+
+                    // Single quiet editorial caption
+                    HStack(spacing: 5) {
+                        Text(captionMode.displayName)
+                            .font(.custom("Georgia", size: 13))
+                            .foregroundColor(hoveredMode != nil && hoveredMode != state.mode ? state.inkColor : state.accentColor)
+                        Text("—")
+                            .font(.custom("Georgia", size: 11.5))
+                            .foregroundColor(state.inkColor.opacity(0.38))
+                        Text(captionMode.shortCue)
+                            .font(.custom("Georgia-Italic", size: 12))
+                            .foregroundColor(state.inkColor.opacity(0.62))
+                    }
+                    .lineLimit(1)
+                }
+
+                // 3. Sculptural Center Play Seal + Quiet Flanking Actions
+                HStack(spacing: 16) {
+                    // Left slot: minimal Pomodoro toggle / live readout (hidden in Pure)
+                    Group {
+                        if state.mode != .pure {
+                            Button(action: onTogglePomodoro) {
+                                HStack(spacing: 5) {
                                     Circle()
                                         .fill(state.timerMode == "pomodoro" ? state.rustColor : Color.clear)
                                         .overlay(
                                             Circle().stroke(
-                                                state.timerMode == "pomodoro" ? state.rustColor : state.inkColor.opacity(0.45),
+                                                state.timerMode == "pomodoro" ? state.rustColor : state.inkColor.opacity(0.4),
                                                 lineWidth: 1
                                             )
                                         )
-                                        .frame(width: 6, height: 6)
+                                        .frame(width: 5.5, height: 5.5)
                                     Text(state.isTimedActive ? state.formattedTime : "25m")
                                         .font(.system(size: 11, weight: state.timerMode == "pomodoro" ? .bold : .regular, design: .monospaced))
-                                        .foregroundColor(state.timerMode == "pomodoro" ? state.rustColor : state.inkColor.opacity(0.65))
+                                        .foregroundColor(
+                                            state.timerMode == "pomodoro"
+                                                ? state.rustColor
+                                                : state.inkColor.opacity(0.58)
+                                        )
                                 }
-                                Text(state.timerMode == "pomodoro" ? state.timerPhase.uppercased() : "POMO")
-                                    .font(.system(size: 8.5, design: .monospaced))
-                                    .foregroundColor(state.inkColor.opacity(0.48))
+                                .frame(width: 64, alignment: .trailing)
+                                .contentShape(Rectangle())
                             }
-                            .frame(width: 62)
+                            .buttonStyle(.plain)
+                            .help(state.timerMode == "pomodoro" ? "Stop Pomodoro" : "Start 25m Pomodoro")
+                        } else {
+                            Color.clear.frame(width: 64, height: 22)
                         }
-                        .buttonStyle(.plain)
-                        .help("Toggle Pomodoro timer")
-                    } else {
-                        Color.clear.frame(width: 62, height: 24)
                     }
-                }
 
-                // Center Play Seal
-                Button(action: onTogglePlay) {
-                    ZStack {
-                        Circle()
-                            .stroke(
-                                state.isPlaying ? state.accentColor.opacity(0.24) : state.inkColor.opacity(0.18),
-                                style: StrokeStyle(lineWidth: 0.9, dash: [2, 3.5])
-                            )
-                            .frame(width: 58, height: 58)
-
-                        Circle()
-                            .stroke(
-                                state.isPlaying ? state.accentColor : state.inkColor.opacity(0.72),
-                                lineWidth: 1.5
-                            )
-                            .frame(width: 48, height: 48)
-
-                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundColor(state.isPlaying ? state.accentColor : state.inkColor)
-                            .offset(x: state.isPlaying ? 0 : 1.5)
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("Play / Pause (⌥⌘Space)")
-
-                // Right slot: Next Variation (hidden in Pure or when paused)
-                Group {
-                    if state.mode != .pure && state.isPlaying {
-                        Button(action: onNextVariation) {
-                            VStack(spacing: 3) {
-                                Image(systemName: "forward.fill")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(state.accentColor.opacity(0.85))
-                                Text("SKIP")
-                                    .font(.system(size: 8.5, design: .monospaced))
-                                    .foregroundColor(state.inkColor.opacity(0.48))
+                    // Center Closed Woodblock Play Seal + Dotted Halo
+                    Button(action: onTogglePlay) {
+                        ZStack {
+                            if state.isTimedActive {
+                                Circle()
+                                    .stroke(
+                                        (state.timerMode == "pomodoro" && state.timerPhase == "work"
+                                            ? state.rustColor
+                                            : state.accentColor).opacity(0.55),
+                                        lineWidth: 1.15
+                                    )
+                                    .frame(width: 62, height: 62)
+                            } else {
+                                Circle()
+                                    .stroke(
+                                        state.inkColor.opacity(0.22),
+                                        style: StrokeStyle(lineWidth: 0.85, dash: [1.8, 3.8])
+                                    )
+                                    .frame(width: 58, height: 58)
                             }
-                            .frame(width: 62)
+
+                            Circle()
+                                .stroke(
+                                    (state.isPlaying ? state.accentColor : state.inkColor).opacity(state.isPlaying ? 0.14 : 0.08),
+                                    lineWidth: 4
+                                )
+                                .frame(width: 48, height: 48)
+
+                            Circle()
+                                .stroke(
+                                    (state.isPlaying ? state.accentColor : state.inkColor).opacity(state.isPlaying ? 0.92 : 0.68),
+                                    lineWidth: 1.4
+                                )
+                                .frame(width: 48, height: 48)
+
+                            Circle()
+                                .stroke(
+                                    (state.isPlaying ? state.accentColor : state.inkColor).opacity(0.22),
+                                    style: StrokeStyle(lineWidth: 0.8, dash: [1.6, 2.8])
+                                )
+                                .frame(width: 39, height: 39)
+
+                            if state.isPlaying {
+                                HStack(spacing: 4) {
+                                    RoundedRectangle(cornerRadius: 0.8)
+                                        .fill(state.accentColor.opacity(0.92))
+                                        .frame(width: 3.4, height: 13.5)
+                                    RoundedRectangle(cornerRadius: 0.8)
+                                        .fill(state.accentColor.opacity(0.92))
+                                        .frame(width: 3.4, height: 13.5)
+                                }
+                            } else {
+                                PlayTriangle()
+                                    .fill(state.inkColor.opacity(0.9))
+                                    .frame(width: 12, height: 14)
+                                    .offset(x: 1.4)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help("Next musical variation")
-                    } else {
-                        Color.clear.frame(width: 62, height: 24)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Play / Pause (⌥⌘Space)")
+
+                    // Right slot: delicate hand-inked >> skip (only when playing & not Pure)
+                    Group {
+                        if state.mode != .pure && state.isPlaying {
+                            Button(action: onNextVariation) {
+                                SkipDoubleChevron()
+                                    .fill(state.accentColor.opacity(0.76))
+                                    .frame(width: 17, height: 13)
+                                    .frame(width: 64, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Next variation")
+                        } else {
+                            Color.clear.frame(width: 64, height: 22)
+                        }
                     }
                 }
-            }
-            .padding(.vertical, 2)
+                .padding(.vertical, 2)
 
-            // 5. Master Volume Hairline Control
-            VStack(spacing: 5) {
-                HStack {
-                    Text("VOLUME")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .tracking(1.4)
-                        .foregroundColor(state.inkColor.opacity(0.55))
-                    Spacer()
-                    Text("\(Int(round(state.masterVolume * 100)))%")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundColor(state.inkColor.opacity(0.75))
-                }
-                Slider(
+                // 4. Custom Acoustic Print Hairline Volume Fader (zero native white knob, zero %)
+                AcousticVolumeFader(
                     value: Binding(
                         get: { state.masterVolume },
-                        set: { newVal in
-                            state.masterVolume = newVal
-                            onVolumeChange(newVal)
+                        set: { next in
+                            state.masterVolume = next
+                            onVolumeChange(next)
                         }
                     ),
-                    in: 0...1
+                    paper: state.paperColor,
+                    ink: state.inkColor
                 )
-                .tint(state.accentColor)
-                .controlSize(.small)
-            }
+                .padding(.horizontal, 4)
 
-            hairline
+                taperedRule
 
-            // 6. Native Mac Preferences & Quit
-            VStack(spacing: 8) {
+                // 5. Whisper-Quiet Footer: The Lab + Quit (preferences live cleanly in right-click menu)
                 HStack {
-                    Text("Auto-pause on calls")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(state.inkColor.opacity(0.82))
-                    Spacer()
-                    Toggle("", isOn: $state.autoPauseOnCalls)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .tint(state.accentColor)
-                }
+                    Button(action: onOpenLab) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "flask")
+                                .font(.system(size: 10.5, weight: .regular))
+                            Text("The Lab")
+                                .font(.system(size: 10.5, design: .monospaced))
+                        }
+                        .foregroundColor(state.inkColor.opacity(0.62))
+                    }
+                    .buttonStyle(.plain)
 
-                HStack {
-                    Text("Launch at login")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(state.inkColor.opacity(0.82))
                     Spacer()
-                    Toggle(
-                        "",
-                        isOn: Binding(
-                            get: { state.launchAtLogin },
-                            set: { state.setLaunchAtLogin($0) }
-                        )
-                    )
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .tint(state.accentColor)
-                }
 
-                HStack {
-                    Text("Global toggle  ⌥⌘Space")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(state.inkColor.opacity(0.48))
-                    Spacer()
                     Button(action: onQuit) {
                         Text("Quit")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundColor(state.inkColor.opacity(0.62))
+                            .foregroundColor(state.inkColor.opacity(0.48))
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.top, 2)
             }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 15)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
-        .frame(width: 316)
-        .background(state.paperColor)
+        .frame(width: 288)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var hairline: some View {
+    private var taperedRule: some View {
         Rectangle()
-            .fill(state.inkColor.opacity(0.16))
+            .fill(
+                LinearGradient(
+                    colors: [
+                        state.inkColor.opacity(0),
+                        state.inkColor.opacity(0.18),
+                        state.inkColor.opacity(0.18),
+                        state.inkColor.opacity(0),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
             .frame(height: 1)
+    }
+}
+
+/// Subtle procedural cotton rag grain painted behind the popover so it feels like real Sone paper.
+private struct CottonPaperBackdrop: View {
+    let paper: Color
+    let ink: Color
+
+    var body: some View {
+        ZStack {
+            paper
+            Canvas { ctx, size in
+                var seed: UInt64 = 133742
+                func nextRand() -> Double {
+                    seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                    return Double((seed >> 33) & 0xFFFFFFFF) / Double(0xFFFFFFFF)
+                }
+
+                // Soft mineral grain specks
+                for _ in 0..<240 {
+                    let x = nextRand() * size.width
+                    let y = nextRand() * size.height
+                    let rect = CGRect(x: x, y: y, width: 1.1, height: 1.1)
+                    ctx.fill(Path(rect), with: .color(ink.opacity(0.032)))
+                }
+
+                // Delicate cotton fibers
+                for _ in 0..<46 {
+                    let x0 = nextRand() * size.width
+                    let y0 = nextRand() * size.height
+                    let len = 5.0 + nextRand() * 9.0
+                    let ang = nextRand() * Double.pi * 2.0
+                    let x1 = x0 + cos(ang) * len
+                    let y1 = y0 + sin(ang) * len
+                    var p = Path()
+                    p.move(to: CGPoint(x: x0, y: y0))
+                    p.addQuadCurve(
+                        to: CGPoint(x: x1, y: y1),
+                        control: CGPoint(
+                            x: (x0 + x1) * 0.5 + (nextRand() - 0.5) * 4.0,
+                            y: (y0 + y1) * 0.5 + (nextRand() - 0.5) * 4.0
+                        )
+                    )
+                    ctx.stroke(p, with: .color(ink.opacity(0.055)), lineWidth: 0.6)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Custom Acoustic Print horizontal letterpress volume fader (zero white macOS thumb, zero %).
+private struct AcousticVolumeFader: View {
+    @Binding var value: Double
+    let paper: Color
+    let ink: Color
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("VOL")
+                .font(.system(size: 9.5, design: .monospaced))
+                .tracking(1.4)
+                .foregroundColor(ink.opacity(0.5))
+
+            GeometryReader { geo in
+                let width = max(1, geo.size.width)
+                let clamped = max(0, min(1, value))
+                let knobX = clamped * width
+
+                ZStack(alignment: .leading) {
+                    // 9 graduated letterpress tick marks
+                    HStack(spacing: 0) {
+                        ForEach(0..<9, id: \.self) { idx in
+                            Rectangle()
+                                .fill(ink.opacity(idx % 4 == 0 ? 0.30 : 0.16))
+                                .frame(width: 0.85, height: idx % 4 == 0 ? 10 : 6)
+                            if idx < 8 { Spacer(minLength: 0) }
+                        }
+                    }
+
+                    // 1px hairline track
+                    Rectangle()
+                        .fill(ink.opacity(0.22))
+                        .frame(height: 1)
+
+                    // Capillary ink fill from left
+                    if clamped > 0.005 {
+                        Rectangle()
+                            .fill(ink.opacity(0.14))
+                            .frame(width: knobX, height: 4)
+                        Rectangle()
+                            .fill(ink.opacity(0.8))
+                            .frame(width: knobX, height: 1.6)
+                    }
+
+                    // Letterpress rectangular cotton-paper fader shoe with center notch
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(paper)
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .stroke(ink.opacity(clamped > 0.005 ? 0.88 : 0.45), lineWidth: 1.15)
+                        Rectangle()
+                            .fill(ink.opacity(0.65))
+                            .frame(width: 1, height: 7)
+                    }
+                    .frame(width: 8, height: 15)
+                    .position(x: max(4, min(width - 4, knobX)), y: geo.size.height * 0.5)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            let raw = drag.location.x / width
+                            let next = raw < 0.02 ? 0.0 : max(0.0, min(1.0, raw))
+                            value = next
+                        }
+                )
+            }
+            .frame(height: 22)
+        }
+    }
+}
+
+private struct SoneMiniMark: View {
+    let playing: Bool
+    let accent: Color
+    let ink: Color
+
+    var body: some View {
+        Path { path in
+            let pts: [(CGFloat, CGFloat)] = [
+                (0.5, 7), (3.0, 2.2), (6.2, 7), (9.0, 11.4), (12.0, 7), (14.6, 4.4), (17.2, 7), (19.5, 7),
+            ]
+            path.move(to: CGPoint(x: pts[0].0, y: pts[0].1))
+            for i in 1..<pts.count {
+                let prev = pts[i - 1]
+                let cur = pts[i]
+                let midX = (prev.0 + cur.0) * 0.5
+                path.addCurve(
+                    to: CGPoint(x: cur.0, y: cur.1),
+                    control1: CGPoint(x: midX, y: prev.1),
+                    control2: CGPoint(x: midX, y: cur.1)
+                )
+            }
+        }
+        .stroke(
+            playing ? accent : ink.opacity(0.75),
+            style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+        )
+    }
+}
+
+private struct PlayTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct SkipDoubleChevron: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let midX = rect.width * 0.48
+        p.move(to: CGPoint(x: 0, y: rect.height * 0.1))
+        p.addLine(to: CGPoint(x: midX, y: rect.midY))
+        p.addLine(to: CGPoint(x: 0, y: rect.height * 0.9))
+        p.closeSubpath()
+
+        p.move(to: CGPoint(x: midX, y: rect.height * 0.1))
+        p.addLine(to: CGPoint(x: rect.width, y: rect.midY))
+        p.addLine(to: CGPoint(x: midX, y: rect.height * 0.9))
+        p.closeSubpath()
+        return p
     }
 }
 
