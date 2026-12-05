@@ -153,8 +153,8 @@ export function SoneHeader({
     let celActive = target === 1;
 
     // Clamped launch coordinates (relative to CSS `top: env(safe-area-inset-top, 0px)`)
-    const PINNED_LOGO_Y = 14;
-    const PINNED_LAB_Y = 15.5; // 15.5+8.5 === 24px optical center matching Logo (14+10) and Celestial (17+7)
+    const PINNED_LOGO_Y = 10; // 10+14 === 24px optical center matching Lab (15.5+8.5) and Celestial (17+7)
+    const PINNED_LAB_Y = 15.5;
     const PINNED_CEL_Y = 17;
     const LAB_CEL_OFFSET_X = 34; // crisp breathing room left of floating Sun/Moon on mobile & desktop
     let launchLogoY = PINNED_LOGO_Y;
@@ -675,7 +675,7 @@ export function SoneHeader({
           top: 'calc(env(safe-area-inset-top, 0px) + var(--mac-titlebar-inset, 0px))',
           visibility: logoOverlayActive ? 'visible' : 'hidden',
         }}
-        className={`fixed left-0 z-30 w-[28px] h-[20px] will-change-transform ${
+        className={`fixed left-0 z-30 w-[28px] h-[28px] will-change-transform ${
           isFloating ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
@@ -686,7 +686,7 @@ export function SoneHeader({
           title="Scroll to top"
           tabIndex={isFloating ? 0 : -1}
           disabled={!isFloating}
-          className="relative w-[28px] h-[20px] inline-flex items-center justify-center appearance-none bg-transparent border-0 p-0 cursor-pointer before:content-[''] before:absolute before:-inset-2.5"
+          className="relative w-[28px] h-[28px] inline-flex items-center justify-center appearance-none bg-transparent border-0 p-0 cursor-pointer before:content-[''] before:absolute before:-inset-2.5"
         >
           <SoneMark isPlaying={isPlaying} compact />
         </button>

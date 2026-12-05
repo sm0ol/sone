@@ -31,8 +31,13 @@ struct SonePopoverView: View {
                 // 1. Quiet Editorial Header: Brand + Clean Open Escape Hatch
                 HStack(alignment: .center) {
                     HStack(spacing: 7) {
-                        SoneMiniMark(playing: state.isPlaying, accent: state.accentColor, ink: state.inkColor)
-                            .frame(width: 20, height: 14)
+                        SoneMiniMark(
+                            playing: state.isPlaying,
+                            accent: state.accentColor,
+                            ink: state.inkColor,
+                            rust: state.rustColor
+                        )
+                        .frame(width: 24, height: 24)
 
                         Text("Sone")
                             .font(.custom("Georgia", size: 17.5))
@@ -444,28 +449,72 @@ private struct SoneMiniMark: View {
     let playing: Bool
     let accent: Color
     let ink: Color
+    let rust: Color
 
     var body: some View {
-        Path { path in
-            let pts: [(CGFloat, CGFloat)] = [
-                (0.5, 7), (3.0, 2.2), (6.2, 7), (9.0, 11.4), (12.0, 7), (14.6, 4.4), (17.2, 7), (19.5, 7),
-            ]
-            path.move(to: CGPoint(x: pts[0].0, y: pts[0].1))
-            for i in 1..<pts.count {
-                let prev = pts[i - 1]
-                let cur = pts[i]
-                let midX = (prev.0 + cur.0) * 0.5
+        let waveColor = playing ? accent : ink
+        ZStack {
+            // Outer faint timepiece circle
+            Circle()
+                .stroke(ink.opacity(playing ? 0.28 : 0.20), lineWidth: 0.75)
+                .frame(width: 20, height: 20)
+
+            // Inner dotted seal ring
+            Circle()
+                .stroke(
+                    waveColor.opacity(playing ? 0.34 : 0.22),
+                    style: StrokeStyle(lineWidth: 0.65, dash: [1.0, 2.0])
+                )
+                .frame(width: 16.5, height: 16.5)
+
+            // Vermilion 12-o'clock bead
+            Circle()
+                .fill(rust.opacity(playing ? 0.92 : 0.78))
+                .frame(width: 2.2, height: 2.2)
+                .offset(y: -10)
+
+            // Secondary harmonic ghost wave
+            Path { path in
+                path.move(to: CGPoint(x: 2.6, y: 12))
                 path.addCurve(
-                    to: CGPoint(x: cur.0, y: cur.1),
-                    control1: CGPoint(x: midX, y: prev.1),
-                    control2: CGPoint(x: midX, y: cur.1)
+                    to: CGPoint(x: 12, y: 12),
+                    control1: CGPoint(x: 5.8, y: 9.2),
+                    control2: CGPoint(x: 8.8, y: 9.2)
+                )
+                path.addCurve(
+                    to: CGPoint(x: 21.4, y: 12),
+                    control1: CGPoint(x: 15.2, y: 14.8),
+                    control2: CGPoint(x: 18.2, y: 14.8)
                 )
             }
+            .stroke(waveColor.opacity(playing ? 0.28 : 0.20), style: StrokeStyle(lineWidth: 0.65, lineCap: .round))
+
+            // Primary damped capillary sine wave
+            Path { path in
+                path.move(to: CGPoint(x: 2.2, y: 12))
+                path.addCurve(
+                    to: CGPoint(x: 7.4, y: 12),
+                    control1: CGPoint(x: 3.7, y: 6.8),
+                    control2: CGPoint(x: 5.6, y: 6.8)
+                )
+                path.addCurve(
+                    to: CGPoint(x: 12.6, y: 12),
+                    control1: CGPoint(x: 9.2, y: 17.0),
+                    control2: CGPoint(x: 10.9, y: 17.0)
+                )
+                path.addCurve(
+                    to: CGPoint(x: 17.6, y: 12),
+                    control1: CGPoint(x: 14.3, y: 7.8),
+                    control2: CGPoint(x: 16.0, y: 7.8)
+                )
+                path.addCurve(
+                    to: CGPoint(x: 21.8, y: 12),
+                    control1: CGPoint(x: 19.0, y: 14.8),
+                    control2: CGPoint(x: 20.4, y: 14.4)
+                )
+            }
+            .stroke(waveColor.opacity(playing ? 0.94 : 0.78), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
         }
-        .stroke(
-            playing ? accent : ink.opacity(0.75),
-            style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
-        )
     }
 }
 

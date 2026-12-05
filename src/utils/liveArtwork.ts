@@ -149,41 +149,83 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function drawDampedSineMark(
+/**
+ * Draws Sone's unified circular timepiece-sine emblem (outer faint circle,
+ * inner dotted ring, vermilion 12-o'clock origin bead, secondary ghost wave,
+ * and dual-pass capillary damped-sine wave) centered at (cx, cy).
+ */
+function drawSoneEmblemMark(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  scale: number,
-  arcColor: string,
+  cx: number,
+  cy: number,
+  radius: number,
+  ink: string,
   waveColor: string,
-  waveAlpha: number,
-  waveLineWidth: number,
+  rust: string,
+  isPlaying: boolean,
 ): void {
+  const scale = radius / 14.5;
   ctx.save();
-  ctx.translate(x, y);
+  ctx.translate(cx - 18 * scale, cy - 18 * scale);
   ctx.scale(scale, scale);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Open calligraphic resonance arc
+  // Outer faint timepiece circle
   ctx.beginPath();
-  ctx.moveTo(10.6, 2.5);
-  ctx.bezierCurveTo(6.4, 6.1, 6.4, 13.9, 10.6, 17.5);
-  ctx.strokeStyle = arcColor;
-  ctx.globalAlpha = 0.28;
-  ctx.lineWidth = 0.95;
+  ctx.arc(18, 18, 14.5, 0, Math.PI * 2);
+  ctx.strokeStyle = ink;
+  ctx.globalAlpha = isPlaying ? 0.28 : 0.2;
+  ctx.lineWidth = 0.78;
   ctx.stroke();
 
-  // Asymmetric damped sine curve
+  // Inner dotted alignment ring
   ctx.beginPath();
-  ctx.moveTo(1.5, 10);
-  ctx.bezierCurveTo(4.2, 2.4, 7.6, 2.4, 10.6, 10);
-  ctx.bezierCurveTo(13.0, 16.0, 15.8, 16.0, 18.2, 10);
-  ctx.bezierCurveTo(20.0, 6.2, 22.0, 6.2, 23.6, 10);
-  ctx.bezierCurveTo(24.7, 11.9, 25.8, 11.7, 26.8, 10);
+  ctx.setLineDash([1.15, 2.25]);
+  ctx.arc(18, 18, 12.2, 0, Math.PI * 2);
   ctx.strokeStyle = waveColor;
-  ctx.globalAlpha = waveAlpha;
-  ctx.lineWidth = waveLineWidth;
+  ctx.globalAlpha = isPlaying ? 0.34 : 0.22;
+  ctx.lineWidth = 0.65;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Vermilion 12-o'clock origin bead
+  ctx.beginPath();
+  ctx.arc(18, 3.5, 1.25, 0, Math.PI * 2);
+  ctx.fillStyle = rust;
+  ctx.globalAlpha = isPlaying ? 0.92 : 0.78;
+  ctx.fill();
+
+  // Secondary harmonic ghost wave
+  ctx.beginPath();
+  ctx.moveTo(4.4, 18);
+  ctx.bezierCurveTo(9.2, 14.0, 13.4, 14.0, 18.0, 18);
+  ctx.bezierCurveTo(22.4, 21.6, 26.8, 21.6, 31.6, 18);
+  ctx.strokeStyle = waveColor;
+  ctx.globalAlpha = isPlaying ? 0.3 : 0.22;
+  ctx.lineWidth = 0.72;
+  ctx.stroke();
+
+  // Primary capillary damped-sine wave (soft capillary soak + crisp core)
+  const tracePrimary = () => {
+    ctx.beginPath();
+    ctx.moveTo(3.6, 18);
+    ctx.bezierCurveTo(5.8, 10.2, 8.6, 10.2, 11.2, 18);
+    ctx.bezierCurveTo(13.8, 25.4, 16.4, 25.4, 19.0, 18);
+    ctx.bezierCurveTo(21.4, 11.8, 23.8, 11.8, 26.2, 18);
+    ctx.bezierCurveTo(28.2, 22.2, 30.2, 21.6, 32.4, 18);
+  };
+
+  tracePrimary();
+  ctx.strokeStyle = waveColor;
+  ctx.globalAlpha = isPlaying ? 0.14 : 0.16;
+  ctx.lineWidth = 2.9;
+  ctx.stroke();
+
+  tracePrimary();
+  ctx.strokeStyle = waveColor;
+  ctx.globalAlpha = isPlaying ? 0.96 : 0.78;
+  ctx.lineWidth = 1.45;
   ctx.stroke();
 
   ctx.restore();
@@ -443,15 +485,15 @@ export function updateDynamicFavicon({
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    drawDampedSineMark(
+    drawSoneEmblemMark(
       ctx,
-      6,
-      13,
-      1.9,
+      size * 0.5,
+      size * 0.5,
+      23,
       celestial.ink,
       isPlaying ? celestial.accent : celestial.ink,
-      isPlaying ? 0.96 : 0.65,
-      1.4,
+      celestial.rust,
+      isPlaying,
     );
 
     try {
@@ -529,18 +571,18 @@ export function updateDynamicFavicon({
     tCtx.stroke();
   }
 
-  // Centered damped-sine Sone mark (28x20 scaled x4.6 = 128.8x92 -> x=25.6, y=44)
+  // Centered unified circular timepiece-sine Sone emblem
   tCtx.save();
   tCtx.globalCompositeOperation = 'multiply';
-  drawDampedSineMark(
+  drawSoneEmblemMark(
     tCtx,
-    25.6,
-    44,
-    4.6,
+    touchSize * 0.5,
+    touchSize * 0.5,
+    60,
     celestial.ink,
     isPlaying ? celestial.accent : celestial.ink,
-    isPlaying ? 0.96 : 0.72,
-    1.35,
+    celestial.rust,
+    isPlaying,
   );
   tCtx.restore();
 
