@@ -1,0 +1,179 @@
+import UIKit
+import WebKit
+
+/// Lightweight container VC for each native tab (`Home`, `Lab`, `Seals`).
+/// The shared persistent `WKWebView` is seamlessly mounted into whichever tab is active,
+/// giving zero audio interruption AND full iOS 26/27 Liquid Glass refraction over the live canvas.
+@MainActor
+final class SoneTabHostViewController: UIViewController {
+    let tabSlug: String
+
+    init(tabSlug: String, title: String, systemImage: String, selectedImage: String) {
+        self.tabSlug = tabSlug
+        super.init(nibName: nil, bundle: nil)
+        self.title = title
+        let img = UIImage(systemName: systemImage)
+        let selImg = UIImage(systemName: selectedImage) ?? img
+        self.tabBarItem = UITabBarItem(title: title, image: img, selectedImage: selImg)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(soneHex: "#F1EDE4")
+    }
+
+    func attachWebView(_ webView: WKWebView) {
+        if webView.superview !== view {
+            webView.removeFromSuperview()
+            webView.frame = view.bounds
+            webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(webView)
+        }
+    }
+}
+
+/// Native iOS 26/27 Liquid Glass UITabBarController (`Home` -> `Lab` -> `Seals`).
+/// Automatically renders Apple's floating refractive Liquid Glass tab bar,
+/// docks a Liquid Glass Now-Playing + AirPlay UITabAccessory on Lab & Seals tabs,
+/// and surfaces native Liquid Glass toast capsules below the Dynamic Island.
+@MainActor
+final class SoneRootTabBarController: UITabBarController, UITabBarControllerDelegate {
+    private let webEngine = SoneWebViewController()
+    private let homeVC = SoneTabHostViewController(
+        tabSlug: "home",
+        title: "Home",
+        systemImage: "waveform.path",
+        selectedImage: "waveform.path"
+    )
+    private let labVC = SoneTabHostViewController(
+        tabSlug: "lab",
+        title: "Lab",
+        systemImage: "flask",
+        selectedImage: "flask.fill"
+    )
+    private let sealsVC = SoneTabHostViewController(
+        tabSlug: "seals",
+        title: "Seals",
+        systemImage: "seal",
+        selectedImage: "seal.fill"
+    )
+
+    private lazy var miniPlayerView: GlassMiniPlayerView = {
+        let v = GlassMiniPlayerView()
+        v.onTogglePlay = { [weak self] in
+            self?.webEngine.triggerHaptic("seal")
+            self?.webEngine.togglePlay()
+        }
+        v.onNextVariation = { [weak self] in
+            self?.webEngine.triggerHaptic("tap")
+            self?.webEngine.nextVariation()
+        }
+        return v
+    }()
+
+    private var toastBanner: GlassToastBanner?
+    private var currentPaperHex: String = "#F1EDE4"
+    private var isDarkSky: Bool = false
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        isDarkSky ? .lightContent : .darkContent
+    }
+
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+        [.bottom]
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        delegate = self
+
+        let initialPaper = UIColor(soneHex: currentPaperHex)
+        view.backgroundColor = initialPaper
+        tabBar.tintColor = UIColor(soneHex: "#2A4B3A")
+
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior = .onScrollDown
+        }
+
+        // Load the single persistent WKWebView engine (never destroyed across tab switches)
+        webEngine.loadViewIfNeeded()
+
+        viewControllers = [homeVC, labVC, sealsVC]
+        selectedIndex = 0
+        homeVC.loadViewIfNeeded()
+        homeVC.attachWebView(webEngine.webView)
+
+        toastBanner = GlassToastBanner(hostView: view)
+
+        webEngine.onStateUpdated = { [weak self] state in
+            self?.applyLiveState(state)
+        }
+        webEngine.onToastRequested = { [weak self] message, inkHex, rustHex in
+            self?.toastBanner?.show(message: message, inkHex: inkHex, rustHex: rustHex)
+        }
+        webEngine.onBridgeReady = { [weak self] in
+            guard let self else { return }
+            self.syncSelectedTabToWeb()
+        }
+    }
+
+    // MARK: - UITabBarControllerDelegate
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        guard let hostVC = viewController as? SoneTabHostViewController else { return }
+        hostVC.loadViewIfNeeded()
+        hostVC.attachWebView(webEngine.webView)
+        webEngine.triggerHaptic("tap")
+        webEngine.selectTab(hostVC.tabSlug)
+        updateBottomAccessory(for: hostVC.tabSlug, animated: true)
+    }
+
+    private func syncSelectedTabToWeb() {
+        guard let hostVC = selectedViewController as? SoneTabHostViewController else { return }
+        webEngine.selectTab(hostVC.tabSlug)
+        updateBottomAccessory(for: hostVC.tabSlug, animated: false)
+    }
+
+    private func updateBottomAccessory(for tabSlug: String, animated: Bool) {
+        guard #available(iOS 26.0, *) else { return }
+        if tabSlug == "home" {
+            if bottomAccessory != nil {
+                setBottomAccessory(nil, animated: animated)
+            }
+        } else {
+            if bottomAccessory == nil {
+                let accessory = UITabAccessory(contentView: miniPlayerView)
+                setBottomAccessory(accessory, animated: animated)
+            }
+        }
+    }
+
+    private func applyLiveState(_ state: SoneState) {
+        miniPlayerView.update(state: state)
+
+        let accentColor = UIColor(soneHex: state.accentHex)
+        tabBar.tintColor = accentColor
+
+        if state.paperBase != currentPaperHex {
+            currentPaperHex = state.paperBase
+            let targetPaper = UIColor(soneHex: currentPaperHex)
+            UIView.animate(withDuration: 0.45) {
+                self.view.backgroundColor = targetPaper
+                self.homeVC.viewIfLoaded?.backgroundColor = targetPaper
+                self.labVC.viewIfLoaded?.backgroundColor = targetPaper
+                self.sealsVC.viewIfLoaded?.backgroundColor = targetPaper
+            }
+        }
+
+        if state.isDarkSky != isDarkSky {
+            isDarkSky = state.isDarkSky
+            overrideUserInterfaceStyle = isDarkSky ? .dark : .light
+            setNeedsStatusBarAppearanceUpdate()
+        }
+    }
+}

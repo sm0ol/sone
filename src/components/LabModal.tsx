@@ -51,6 +51,7 @@ type LabTabId = 'atmosphere' | 'music' | 'neural';
 interface LabModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  inlinePage?: boolean;
   config: AudioMixConfig;
   telemetry: AudioTelemetry;
   isPlaying: boolean;
@@ -469,6 +470,7 @@ function InkRange({
 export function LabModal({
   open,
   onOpenChange,
+  inlinePage = false,
   config,
   telemetry,
   isPlaying,
@@ -524,9 +526,9 @@ export function LabModal({
     }
   }
 
-  // Escape to close + lock body scroll while open
+  // Escape to close + lock body scroll while modal is open (skipped in inline iOS tab page mode)
   useEffect(() => {
-    if (!open) return;
+    if (!open || inlinePage) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
@@ -541,7 +543,7 @@ export function LabModal({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onOpenChange]);
+  }, [open, inlinePage, onOpenChange]);
 
   if (!open) return null;
 
@@ -645,164 +647,207 @@ export function LabModal({
     }
   };
 
-  const modalContent = (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3"
-      style={{
-        backgroundColor: 'rgba(22, 24, 29, 0.36)',
-        backdropFilter: 'blur(3px)',
-        WebkitBackdropFilter: 'blur(3px)',
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onOpenChange(false);
-        }
-      }}
+  const labTabsRow = (
+    <nav
+      role="tablist"
+      aria-label="The Lab Sections"
+      className="flex items-center gap-5 sm:gap-7"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="lab-modal-title"
-        className="w-full max-w-[760px] max-h-[min(86svh,760px)] flex flex-col rounded-[3px] border border-[var(--rule-strong)] text-[var(--ink)] overflow-hidden"
-        style={{ backgroundColor: 'var(--paper)' }}
-      >
-        {/* Fixed Header */}
-        <header className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-3 border-b border-[var(--rule)]">
-          <div className="flex items-center gap-3 min-w-0">
-            <LabFlaskGlyph isPlaying={isPlaying} active size={21} />
-            <div className="flex flex-col min-w-0">
-              <h2
-                id="lab-modal-title"
-                className="ink-multiply font-display text-[24px] font-normal leading-none text-[var(--ink)] m-0"
-              >
-                The Lab
-              </h2>
-              <p className="font-display italic text-[13.5px] leading-snug text-[var(--ink-muted)] m-0 mt-0.5 truncate">
-                Acoustic tuning, textures &amp; saved mixes
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onTogglePlay}
-              aria-label={isPlaying ? 'Pause live audio' : 'Play live audio'}
-              aria-pressed={isPlaying}
-              className={`appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-[11px] uppercase tracking-[0.06em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
-                isPlaying
-                  ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
-                  : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
-              }`}
-            >
-              {isPlaying ? (
-                <Pause className="h-3 w-3 fill-current" aria-hidden="true" />
-              ) : (
-                <Play
-                  className="h-3 w-3 fill-current translate-x-[0.5px]"
-                  aria-hidden="true"
-                />
-              )}
-              <span className="hidden sm:inline">
-                {isPlaying ? 'Playing' : 'Listen'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              aria-label="Close The Lab"
-              title="Close (Esc)"
-              className="appearance-none inline-flex items-center justify-center h-8 w-8 rounded-[2px] border border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </header>
-
-        {/* 3 Expressive Architectural Tabs + Quiet Current-Mode Reset Action */}
-        <div
-          className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 border-b border-[var(--rule)]"
-          style={{ backgroundColor: 'var(--paper-elevated)' }}
-        >
-          <nav
-            role="tablist"
-            aria-label="The Lab Sections"
-            className="flex items-center gap-5 sm:gap-7"
+      {(
+        [
+          {
+            id: 'atmosphere' as const,
+            label: 'Atmosphere',
+            badge: activeAtmoCount > 0 ? String(activeAtmoCount) : null,
+          },
+          {
+            id: 'music' as const,
+            label: 'Music',
+            badge: null,
+          },
+          {
+            id: 'neural' as const,
+            label: 'Neural',
+            badge: config.binaural.enabled ? `${config.binaural.beatHz}Hz` : null,
+          },
+        ] as const
+      ).map((tab) => {
+        const selected = activeTab === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`lab-tab-${tab.id}`}
+            aria-selected={selected}
+            aria-controls={`lab-panel-${tab.id}`}
+            onClick={() => setActiveTab(tab.id)}
+            className={`appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-[11px] uppercase tracking-[0.11em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors -mb-px ${
+              selected
+                ? 'border-[var(--accent)] text-[var(--accent)] font-bold'
+                : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+            }`}
           >
-            {(
-              [
-                {
-                  id: 'atmosphere' as const,
-                  label: 'Atmosphere',
-                  badge: activeAtmoCount > 0 ? String(activeAtmoCount) : null,
-                },
-                {
-                  id: 'music' as const,
-                  label: 'Music',
-                  badge: null,
-                },
-                {
-                  id: 'neural' as const,
-                  label: 'Neural',
-                  badge: config.binaural.enabled
-                    ? `${config.binaural.beatHz}Hz`
-                    : null,
-                },
-              ] as const
-            ).map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  id={`lab-tab-${tab.id}`}
-                  aria-selected={selected}
-                  aria-controls={`lab-panel-${tab.id}`}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-[11px] uppercase tracking-[0.11em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors -mb-px ${
-                    selected
-                      ? 'border-[var(--accent)] text-[var(--accent)] font-bold'
-                      : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  {tab.badge ? (
-                    <span
-                      className={`font-mono-tech text-[10px] normal-case tracking-normal px-1 py-px rounded-[2px] border ${
-                        selected
-                          ? 'border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)]'
-                          : 'border-[var(--rule)] text-[var(--ink-faint)]'
-                      }`}
-                    >
-                      {tab.badge}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </nav>
+            <span>{tab.label}</span>
+            {tab.badge ? (
+              <span
+                className={`font-mono-tech text-[10px] normal-case tracking-normal px-1 py-px rounded-[2px] border ${
+                  selected
+                    ? 'border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)]'
+                    : 'border-[var(--rule)] text-[var(--ink-faint)]'
+                }`}
+              >
+                {tab.badge}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </nav>
+  );
 
-          {onResetCurrentMode ? (
-            <button
-              type="button"
-              onClick={onResetCurrentMode}
-              title={`Reset ${MODE_META[config.mode].name} mode to factory defaults`}
-              className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-[10.5px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap shrink-0"
-            >
-              Reset {MODE_META[config.mode].name}
-            </button>
-          ) : null}
+  const labHeader = inlinePage ? (
+    <header className="flex items-start justify-between gap-3 pb-1">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <LabFlaskGlyph isPlaying={isPlaying} active size={20} />
+        <div className="flex flex-col min-w-0">
+          <h2
+            id="lab-modal-title"
+            className="ink-multiply font-display text-[26px] font-normal leading-none text-[var(--ink)] m-0"
+          >
+            The Lab
+          </h2>
+          <p className="font-display italic text-[13.5px] leading-snug text-[var(--ink-muted)] m-0 mt-0.5 truncate">
+            Acoustic tuning, textures &amp; saved mixes
+          </p>
         </div>
+      </div>
 
-        {/* Scrollable Body */}
-        <div
-          id={`lab-panel-${activeTab}`}
-          role="tabpanel"
-          aria-labelledby={`lab-tab-${activeTab}`}
-          className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5"
+      <div className="flex items-center gap-2.5 shrink-0 pt-0.5">
+        {onResetCurrentMode ? (
+          <button
+            type="button"
+            onClick={onResetCurrentMode}
+            title={`Reset ${MODE_META[config.mode].name} mode to factory defaults`}
+            className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+          >
+            Reset {MODE_META[config.mode].name}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={onShareUrl}
+          aria-label="Copy shareable mix URL"
+          title="Share Mix URL"
+          className={`appearance-none inline-flex items-center justify-center h-8 w-8 rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+            shareCopied
+              ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
+              : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+          }`}
         >
+          {shareCopied ? (
+            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+          ) : (
+            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+    </header>
+  ) : (
+    <header className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 pt-3.5 pb-2.5 sm:pt-4 sm:pb-3 border-b border-[var(--rule)]">
+      <div className="flex items-center gap-3 min-w-0">
+        <LabFlaskGlyph isPlaying={isPlaying} active size={21} />
+        <div className="flex flex-col min-w-0">
+          <h2
+            id="lab-modal-title"
+            className="ink-multiply font-display text-[22px] sm:text-[24px] font-normal leading-none text-[var(--ink)] m-0"
+          >
+            The Lab
+          </h2>
+          <p className="font-display italic text-[13px] sm:text-[13.5px] leading-snug text-[var(--ink-muted)] m-0 mt-0.5 truncate">
+            Acoustic tuning, textures &amp; saved mixes
+          </p>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pause live audio' : 'Play live audio'}
+          aria-pressed={isPlaying}
+          className={`appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-[11px] uppercase tracking-[0.06em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+            isPlaying
+              ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
+              : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+          }`}
+        >
+          {isPlaying ? (
+            <Pause className="h-3 w-3 fill-current" aria-hidden="true" />
+          ) : (
+            <Play
+              className="h-3 w-3 fill-current translate-x-[0.5px]"
+              aria-hidden="true"
+            />
+          )}
+          <span className="hidden sm:inline">
+            {isPlaying ? 'Playing' : 'Listen'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenChange(false)}
+          aria-label="Close The Lab"
+          title="Close (Esc)"
+          className="appearance-none inline-flex items-center justify-center h-8 w-8 rounded-[2px] border border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </header>
+  );
+
+  const labTabBar = inlinePage ? (
+    <div className="flex items-center justify-between gap-3 border-b border-[var(--rule)]">
+      {labTabsRow}
+    </div>
+  ) : (
+    <div
+      className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 border-b border-[var(--rule)]"
+      style={{ backgroundColor: 'var(--paper-elevated)' }}
+    >
+      {labTabsRow}
+
+      {onResetCurrentMode ? (
+        <button
+          type="button"
+          onClick={onResetCurrentMode}
+          title={`Reset ${MODE_META[config.mode].name} mode to factory defaults`}
+          className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-[10.5px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap shrink-0"
+        >
+          Reset {MODE_META[config.mode].name}
+        </button>
+      ) : null}
+    </div>
+  );
+
+  const labCore = (
+    <>
+      {labHeader}
+      {labTabBar}
+
+      {/* Scrollable Body (modal) or Natural Page Flow (inline iOS tab) */}
+      <div
+        id={`lab-panel-${activeTab}`}
+        role="tabpanel"
+        aria-labelledby={`lab-tab-${activeTab}`}
+        className={
+          inlinePage
+            ? 'flex flex-col'
+            : 'flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4 sm:py-5'
+        }
+      >
           {/* TAB 1: ATMOSPHERE (10 Procedural Stereo Textures + Unnumbered Max-3 Pinning) */}
           {activeTab === 'atmosphere' ? (
             <div className="flex flex-col gap-4">
@@ -1790,17 +1835,57 @@ export function LabModal({
           ) : null}
         </div>
 
-        {/* Expandable Saved Mixes Tray (directly above Fixed Footer) */}
-        {mixesOpen ? (
-          <div
+        {/* Expandable Saved Mixes Tray (always expanded inline on iOS, collapsible above footer in modal) */}
+        {inlinePage || mixesOpen ? (
+          <section
             aria-label="Saved Mixes"
-            className="shrink-0 max-h-[196px] overflow-y-auto border-t border-[var(--rule)] px-4 sm:px-6 py-3"
-            style={{ backgroundColor: 'var(--paper-elevated)' }}
+            className={
+              inlinePage
+                ? 'flex flex-col gap-3 pt-4 border-t border-[var(--rule)]'
+                : 'shrink-0 max-h-[196px] overflow-y-auto border-t border-[var(--rule)] px-4 sm:px-6 py-3'
+            }
+            style={
+              inlinePage ? undefined : { backgroundColor: 'var(--paper-elevated)' }
+            }
           >
+            {inlinePage ? (
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="font-mono-tech text-[11px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+                  Saved Mixes ({presets.length})
+                </span>
+              </div>
+            ) : null}
+
+            {inlinePage ? (
+              <form
+                onSubmit={(e) => {
+                  void handleSaveMixSubmit(e);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={mixName}
+                  onChange={(e) => setMixName(e.target.value)}
+                  placeholder="Name this mix..."
+                  aria-label="Name this mix"
+                  maxLength={48}
+                  className="flex-1 min-w-0 h-9 px-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/80 font-mono-tech text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:border-[var(--ink)] outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingMix}
+                  className="appearance-none h-9 px-3.5 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-[11px] text-[var(--paper)] hover:opacity-90 disabled:opacity-50 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-opacity whitespace-nowrap"
+                >
+                  Save Mix
+                </button>
+              </form>
+            ) : null}
+
             {presets.length === 0 ? (
               <p className="font-display italic text-[13.5px] text-[var(--ink-muted)] m-0 text-center py-2">
                 Save your current textures, drumless Lo-Fi, or neural tuning as a
-                reusable mix below.
+                reusable mix.
               </p>
             ) : (
               <ul className="flex flex-col gap-1.5 list-none m-0 p-0">
@@ -1813,7 +1898,7 @@ export function LabModal({
                   return (
                     <li
                       key={preset.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[var(--rule)]/70 bg-[var(--paper)]"
+                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[var(--rule)]/70 bg-[var(--paper-elevated)]/70"
                     >
                       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
                         <span className="font-mono-tech text-xs font-bold text-[var(--ink)] truncate">
@@ -1884,75 +1969,113 @@ export function LabModal({
                 })}
               </ul>
             )}
-          </div>
+          </section>
         ) : null}
 
-        {/* Fixed Quiet Footer: Saved Mixes Tray Toggle + Save Form + Share URL */}
-        <footer
-          className="shrink-0 border-t border-[var(--rule)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5"
-          style={{ backgroundColor: 'var(--paper-elevated)' }}
-        >
-          <button
-            type="button"
-            onClick={() => setMixesOpen((prev) => !prev)}
-            aria-expanded={mixesOpen}
-            className="appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border border-[var(--rule)] bg-transparent font-mono-tech text-[11px] text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+        {/* Fixed Quiet Footer (Modal Mode Only) */}
+        {!inlinePage ? (
+          <footer
+            className="shrink-0 border-t border-[var(--rule)] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2.5"
+            style={{ backgroundColor: 'var(--paper-elevated)' }}
           >
-            <span>Saved ({presets.length})</span>
-            {mixesOpen ? (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-          </button>
-
-          <form
-            onSubmit={(e) => {
-              void handleSaveMixSubmit(e);
-            }}
-            className="flex flex-1 min-w-[200px] items-center gap-1.5"
-          >
-            <input
-              type="text"
-              value={mixName}
-              onChange={(e) => setMixName(e.target.value)}
-              placeholder="Name this mix..."
-              aria-label="Name this mix"
-              maxLength={48}
-              className="flex-1 min-w-0 h-8 px-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper)] font-mono-tech text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:border-[var(--ink)] outline-none"
-            />
             <button
-              type="submit"
-              disabled={savingMix}
-              className="appearance-none h-8 px-3 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-[11px] text-[var(--paper)] hover:opacity-90 disabled:opacity-50 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-opacity whitespace-nowrap"
+              type="button"
+              onClick={() => setMixesOpen((prev) => !prev)}
+              aria-expanded={mixesOpen}
+              className="appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border border-[var(--rule)] bg-transparent font-mono-tech text-[11px] text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
             >
-              Save Mix
+              <span>Saved ({presets.length})</span>
+              {mixesOpen ? (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
             </button>
-          </form>
 
-          <button
-            type="button"
-            onClick={onShareUrl}
-            aria-label="Copy shareable mix URL"
-            className={`appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-[11px] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap ${
-              shareCopied
-                ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
-                : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
-            }`}
-          >
-            {shareCopied ? (
-              <>
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Share Mix</span>
-              </>
-            )}
-          </button>
-        </footer>
+            <form
+              onSubmit={(e) => {
+                void handleSaveMixSubmit(e);
+              }}
+              className="flex flex-1 min-w-[200px] items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={mixName}
+                onChange={(e) => setMixName(e.target.value)}
+                placeholder="Name this mix..."
+                aria-label="Name this mix"
+                maxLength={48}
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper)] font-mono-tech text-xs text-[var(--ink)] placeholder:text-[var(--ink-faint)] focus:border-[var(--ink)] outline-none"
+              />
+              <button
+                type="submit"
+                disabled={savingMix}
+                className="appearance-none h-8 px-3 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-[11px] text-[var(--paper)] hover:opacity-90 disabled:opacity-50 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-opacity whitespace-nowrap"
+              >
+                Save Mix
+              </button>
+            </form>
+
+            <button
+              type="button"
+              onClick={onShareUrl}
+              aria-label="Copy shareable mix URL"
+              className={`appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-[11px] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap ${
+                shareCopied
+                  ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
+                  : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+              }`}
+            >
+              {shareCopied ? (
+                <>
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Share Mix</span>
+                </>
+              )}
+            </button>
+          </footer>
+        ) : null}
+    </>
+  );
+
+  if (inlinePage) {
+    return (
+      <main
+        aria-label="The Lab"
+        className="w-full max-w-2xl mx-auto flex-1 px-4 pt-3 pb-44 flex flex-col gap-4 text-[var(--ink)]"
+      >
+        {labCore}
+      </main>
+    );
+  }
+
+  const modalContent = (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3"
+      style={{
+        backgroundColor: 'rgba(22, 24, 29, 0.36)',
+        backdropFilter: 'blur(3px)',
+        WebkitBackdropFilter: 'blur(3px)',
+      }}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onOpenChange(false);
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lab-modal-title"
+        className="w-full max-w-[760px] max-h-[82dvh] sm:max-h-[min(86vh,760px)] flex flex-col rounded-[3px] border border-[var(--rule-strong)] text-[var(--ink)] overflow-hidden"
+        style={{ backgroundColor: 'var(--paper)' }}
+      >
+        {labCore}
       </div>
     </div>
   );

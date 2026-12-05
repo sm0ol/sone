@@ -3,6 +3,7 @@ import type { MentalMode, TimerMode } from '../types/audio';
 
 export type NativePlatform = 'web' | 'macos' | 'ios';
 export type NativeHapticKind = 'tick' | 'tap' | 'seal' | 'success';
+export type NativeIOSTab = 'home' | 'lab' | 'seals';
 
 interface NativeWebKitWindow extends Window {
   __SONE_PLATFORM__?: NativePlatform;
@@ -22,6 +23,7 @@ interface NativeWebKitWindow extends Window {
     setMasterVolume: (volume: number) => void;
     togglePomodoro: () => void;
     openLab: () => void;
+    setTab: (tab: NativeIOSTab) => void;
   };
 }
 
@@ -32,6 +34,8 @@ const VALID_MODES: readonly MentalMode[] = [
   'adhd-beta',
   'adhd-gamma',
 ];
+
+const VALID_IOS_TABS: readonly NativeIOSTab[] = ['home', 'lab', 'seals'];
 
 export function getNativePlatform(): NativePlatform {
   if (typeof window === 'undefined') return 'web';
@@ -89,6 +93,7 @@ export interface MacBridgeActions {
   setMasterVolume: (volume: number) => void;
   togglePomodoro: () => void;
   openLab: () => void;
+  setTab?: (tab: NativeIOSTab) => void;
 }
 
 let lastPostedStateJson: string | null = null;
@@ -116,6 +121,12 @@ export function postMacState(snapshot: MacBridgeStateSnapshot): void {
 export function postNativeHaptic(kind: NativeHapticKind): void {
   if (!isIOSNativeApp()) return;
   postRawToSwift({ type: 'haptic', kind });
+}
+
+export function postNativeToast(message: string): boolean {
+  if (!isIOSNativeApp()) return false;
+  postRawToSwift({ type: 'toast', message });
+  return true;
 }
 
 export function registerMacBridgeActions(
@@ -163,6 +174,11 @@ export function registerMacBridgeActions(
     },
     openLab: () => {
       actions.openLab();
+    },
+    setTab: (tab: NativeIOSTab) => {
+      if ((VALID_IOS_TABS as readonly string[]).includes(tab)) {
+        actions.setTab?.(tab);
+      }
     },
   };
 

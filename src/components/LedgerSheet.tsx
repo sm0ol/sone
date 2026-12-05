@@ -15,6 +15,7 @@ interface LedgerSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   stats: WeeklyStats;
+  inlinePage?: boolean;
 }
 
 const SPECIMEN_SEALS: readonly {
@@ -99,10 +100,229 @@ function deriveFallbackSeed(session: FocusSessionRecord, index: number): number 
  * a vintage hairline Ledger Table, or 3 handcrafted Specimen Acoustic Seals
  * before the user's first timed session is completed.
  */
-export function LedgerSheet({ open, onOpenChange, stats }: LedgerSheetProps) {
+export function LedgerSheet({
+  open,
+  onOpenChange,
+  stats,
+  inlinePage = false,
+}: LedgerSheetProps) {
   const completed = stats.completedSessions;
   const totalCompleted = completed.length;
   const isSpecimenMode = totalCompleted === 0;
+
+  const ledgerBody = (
+    <>
+      {/* Quiet 3-Metric Hairline Summary Strip */}
+      <div className="grid grid-cols-3 border border-[var(--rule)] rounded-[2px] divide-x divide-[var(--rule)] bg-[var(--paper-elevated)]/70">
+        <div className="p-3.5 flex flex-col gap-0.5">
+          <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+            Today
+          </span>
+          <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
+            {stats.todayMinutes} min
+          </span>
+        </div>
+
+        <div className="p-3.5 flex flex-col gap-0.5">
+          <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+            7 Days
+          </span>
+          <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
+            {stats.weekMinutes} min
+          </span>
+        </div>
+
+        <div className="p-3.5 flex flex-col gap-0.5">
+          <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+            Completed
+          </span>
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="font-mono-tech text-lg font-bold text-[var(--accent)]">
+              {totalCompleted}
+            </span>
+            {stats.streakDays > 0 ? (
+              <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)]">
+                {stats.streakDays}d streak
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {/* Collected Acoustic Seals Gallery (or Specimen Preview when 0 real sessions) */}
+      <section aria-label="Collected Acoustic Seals" className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+            {isSpecimenMode
+              ? 'SPECIMEN SEALS — Complete a timed session to press your own'
+              : 'Collected Acoustic Seals'}
+          </span>
+          {!isSpecimenMode && stats.completedPomodoros > 0 ? (
+            <span className="font-mono-tech text-[0.65rem] text-[var(--rust)]">
+              {stats.completedPomodoros}{' '}
+              {stats.completedPomodoros === 1 ? 'Pomodoro' : 'Pomodoros'}
+            </span>
+          ) : null}
+        </div>
+
+        {isSpecimenMode ? (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {SPECIMEN_SEALS.map((specimen) => {
+              const mins = Math.round(specimen.durationSec / 60);
+              const isPomodoro = specimen.timerMode === 'pomodoro';
+              return (
+                <div
+                  key={specimen.id}
+                  className="rounded-[2px] border border-dashed border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-3 py-4 flex flex-col items-center text-center gap-2.5"
+                >
+                  <InkStamp
+                    seed={specimen.seed}
+                    waveSignature={specimen.waveSignature}
+                    mode={specimen.mode}
+                    durationSec={specimen.durationSec}
+                    timerMode={specimen.timerMode}
+                    cycleNumber={specimen.cycleNumber}
+                    size={54}
+                  />
+                  <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
+                    <span className="font-display text-base leading-tight text-[var(--ink)]">
+                      {MODE_META[specimen.mode].name}
+                    </span>
+                    <span
+                      className={`font-mono-tech text-[0.65rem] ${
+                        isPomodoro
+                          ? 'text-[var(--rust)]'
+                          : 'text-[var(--accent)]'
+                      }`}
+                    >
+                      {mins}m {isPomodoro ? 'Pomodoro' : 'Countdown'}
+                    </span>
+                    <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
+                      Specimen {String(specimen.cycleNumber).padStart(2, '0')}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+            {completed.map((session, idx) => {
+              const mins = Math.max(1, Math.round(session.durationSec / 60));
+              const seed = deriveFallbackSeed(session, idx);
+              const ordinal = session.cycleNumber ?? totalCompleted - idx;
+              return (
+                <div
+                  key={session.id ?? `${session.endedAt}-${idx}`}
+                  className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-2.5 py-3 flex flex-col items-center text-center gap-2"
+                >
+                  <InkStamp
+                    seed={seed}
+                    waveSignature={session.waveSignature}
+                    mode={session.mode}
+                    durationSec={session.durationSec}
+                    timerMode={session.timerMode}
+                    cycleNumber={ordinal}
+                    size={54}
+                  />
+                  <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
+                    <span className="font-display text-base leading-tight text-[var(--ink)] truncate max-w-full">
+                      {MODE_META[session.mode].name}
+                    </span>
+                    <span className="font-mono-tech text-[0.65rem] text-[var(--ink-muted)]">
+                      {mins}m
+                    </span>
+                    <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
+                      {formatShortDate(session.endedAt || session.startedAt)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Vintage Ledger Table */}
+      <section aria-label="Session History Table" className="flex flex-col gap-2">
+        <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+          Ledger Entries
+        </span>
+
+        {isSpecimenMode ? (
+          <div className="border-t border-b border-[var(--ink)] py-5 text-center font-mono-tech text-xs text-[var(--ink-faint)]">
+            Complete a timed session to record your first entry. Each finished block etches its live wave into a permanent seal.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-t border-b border-[var(--ink)] font-mono-tech text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                  <th className="py-2 pr-3 font-normal">Mode</th>
+                  <th className="py-2 px-3 font-normal">Seal</th>
+                  <th className="py-2 px-3 font-normal text-right">Duration</th>
+                  <th className="py-2 pl-3 font-normal text-right">Recorded</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--rule)]">
+                {completed.map((session, idx) => {
+                  const mins = Math.max(1, Math.round(session.durationSec / 60));
+                  const isPomodoro = session.timerMode === 'pomodoro';
+                  return (
+                    <tr key={session.id ?? `row-${session.endedAt}-${idx}`}>
+                      <td className="py-2 pr-3 font-display text-base text-[var(--ink)]">
+                        {MODE_META[session.mode].name}
+                      </td>
+                      <td className="py-2 px-3 font-mono-tech text-xs">
+                        <span
+                          className={
+                            isPomodoro
+                              ? 'text-[var(--rust)]'
+                              : 'text-[var(--accent)]'
+                          }
+                        >
+                          {isPomodoro ? 'Pomodoro' : 'Countdown'}
+                        </span>
+                      </td>
+                      <td className="py-2 px-3 font-mono-tech text-xs font-bold text-[var(--ink)] text-right">
+                        {mins} min
+                      </td>
+                      <td className="py-2 pl-3 font-mono-tech text-xs text-[var(--ink-faint)] text-right whitespace-nowrap">
+                        {formatLedgerTimestamp(
+                          session.endedAt || session.startedAt,
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+
+  if (inlinePage) {
+    if (!open) return null;
+    return (
+      <main
+        aria-label="Session Ledger"
+        className="w-full max-w-2xl mx-auto flex-1 px-4 pt-3 pb-44 flex flex-col gap-6 text-[var(--ink)]"
+      >
+        <header className="flex flex-col gap-1 border-b border-[var(--rule)] pb-3">
+          <h2 className="ink-multiply font-display text-[26px] font-normal text-[var(--ink)] leading-none m-0">
+            Session Ledger
+          </h2>
+          <p className="font-display italic text-[14px] text-[var(--ink-muted)] m-0">
+            Collected acoustic wave seals pressed from completed focus blocks.
+          </p>
+        </header>
+
+        {ledgerBody}
+      </main>
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -130,194 +350,7 @@ export function LedgerSheet({ open, onOpenChange, stats }: LedgerSheetProps) {
         </div>
 
         <div className="px-6 py-5 flex flex-col gap-6 max-h-[78vh] overflow-y-auto">
-          {/* Quiet 3-Metric Hairline Summary Strip */}
-          <div className="grid grid-cols-3 border border-[var(--rule)] rounded-[2px] divide-x divide-[var(--rule)] bg-[var(--paper)]">
-            <div className="p-3.5 flex flex-col gap-0.5">
-              <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
-                Today
-              </span>
-              <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
-                {stats.todayMinutes} min
-              </span>
-            </div>
-
-            <div className="p-3.5 flex flex-col gap-0.5">
-              <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
-                7 Days
-              </span>
-              <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
-                {stats.weekMinutes} min
-              </span>
-            </div>
-
-            <div className="p-3.5 flex flex-col gap-0.5">
-              <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
-                Completed
-              </span>
-              <div className="flex items-baseline gap-2 flex-wrap">
-                <span className="font-mono-tech text-lg font-bold text-[var(--accent)]">
-                  {totalCompleted}
-                </span>
-                {stats.streakDays > 0 ? (
-                  <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)]">
-                    {stats.streakDays}d streak
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          </div>
-
-          {/* Collected Acoustic Seals Gallery (or Specimen Preview when 0 real sessions) */}
-          <section aria-label="Collected Acoustic Seals" className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--ink-muted)]">
-                {isSpecimenMode
-                  ? 'SPECIMEN SEALS — Complete a timed session to press your own'
-                  : 'Collected Acoustic Seals'}
-              </span>
-              {!isSpecimenMode && stats.completedPomodoros > 0 ? (
-                <span className="font-mono-tech text-[0.65rem] text-[var(--rust)]">
-                  {stats.completedPomodoros}{' '}
-                  {stats.completedPomodoros === 1 ? 'Pomodoro' : 'Pomodoros'}
-                </span>
-              ) : null}
-            </div>
-
-            {isSpecimenMode ? (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {SPECIMEN_SEALS.map((specimen) => {
-                  const mins = Math.round(specimen.durationSec / 60);
-                  const isPomodoro = specimen.timerMode === 'pomodoro';
-                  return (
-                    <div
-                      key={specimen.id}
-                      className="rounded-[2px] border border-dashed border-[var(--rule)] bg-[var(--paper)] px-3 py-4 flex flex-col items-center text-center gap-2.5"
-                    >
-                      <InkStamp
-                        seed={specimen.seed}
-                        waveSignature={specimen.waveSignature}
-                        mode={specimen.mode}
-                        durationSec={specimen.durationSec}
-                        timerMode={specimen.timerMode}
-                        cycleNumber={specimen.cycleNumber}
-                        size={54}
-                      />
-                      <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
-                        <span className="font-display text-base leading-tight text-[var(--ink)]">
-                          {MODE_META[specimen.mode].name}
-                        </span>
-                        <span
-                          className={`font-mono-tech text-[0.65rem] ${
-                            isPomodoro
-                              ? 'text-[var(--rust)]'
-                              : 'text-[var(--accent)]'
-                          }`}
-                        >
-                          {mins}m {isPomodoro ? 'Pomodoro' : 'Countdown'}
-                        </span>
-                        <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
-                          Specimen {String(specimen.cycleNumber).padStart(2, '0')}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
-                {completed.map((session, idx) => {
-                  const mins = Math.max(1, Math.round(session.durationSec / 60));
-                  const seed = deriveFallbackSeed(session, idx);
-                  const ordinal = session.cycleNumber ?? totalCompleted - idx;
-                  return (
-                    <div
-                      key={session.id ?? `${session.endedAt}-${idx}`}
-                      className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper)] px-2.5 py-3 flex flex-col items-center text-center gap-2"
-                    >
-                      <InkStamp
-                        seed={seed}
-                        waveSignature={session.waveSignature}
-                        mode={session.mode}
-                        durationSec={session.durationSec}
-                        timerMode={session.timerMode}
-                        cycleNumber={ordinal}
-                        size={54}
-                      />
-                      <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
-                        <span className="font-display text-base leading-tight text-[var(--ink)] truncate max-w-full">
-                          {MODE_META[session.mode].name}
-                        </span>
-                        <span className="font-mono-tech text-[0.65rem] text-[var(--ink-muted)]">
-                          {mins}m
-                        </span>
-                        <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
-                          {formatShortDate(session.endedAt || session.startedAt)}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Vintage Ledger Table */}
-          <section aria-label="Session History Table" className="flex flex-col gap-2">
-            <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-              Ledger Entries
-            </span>
-
-            {isSpecimenMode ? (
-              <div className="border-t border-b border-[var(--ink)] py-5 text-center font-mono-tech text-xs text-[var(--ink-faint)]">
-                Complete a timed session to record your first entry. Each finished block etches its live wave into a permanent seal.
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
-                  <thead>
-                    <tr className="border-t border-b border-[var(--ink)] font-mono-tech text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
-                      <th className="py-2 pr-3 font-normal">Mode</th>
-                      <th className="py-2 px-3 font-normal">Seal</th>
-                      <th className="py-2 px-3 font-normal text-right">Duration</th>
-                      <th className="py-2 pl-3 font-normal text-right">Recorded</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--rule)]">
-                    {completed.map((session, idx) => {
-                      const mins = Math.max(1, Math.round(session.durationSec / 60));
-                      const isPomodoro = session.timerMode === 'pomodoro';
-                      return (
-                        <tr key={session.id ?? `row-${session.endedAt}-${idx}`}>
-                          <td className="py-2 pr-3 font-display text-base text-[var(--ink)]">
-                            {MODE_META[session.mode].name}
-                          </td>
-                          <td className="py-2 px-3 font-mono-tech text-xs">
-                            <span
-                              className={
-                                isPomodoro
-                                  ? 'text-[var(--rust)]'
-                                  : 'text-[var(--accent)]'
-                              }
-                            >
-                              {isPomodoro ? 'Pomodoro' : 'Countdown'}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 font-mono-tech text-xs font-bold text-[var(--ink)] text-right">
-                            {mins} min
-                          </td>
-                          <td className="py-2 pl-3 font-mono-tech text-xs text-[var(--ink-faint)] text-right whitespace-nowrap">
-                            {formatLedgerTimestamp(
-                              session.endedAt || session.startedAt,
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          {ledgerBody}
         </div>
       </DialogContent>
     </Dialog>

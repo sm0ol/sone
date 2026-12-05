@@ -28,10 +28,13 @@ import {
   getCurrentLocalMinutes,
 } from './lighting/celestial';
 import {
+  isIOSNativeApp,
   isNativeApp,
   postMacState,
   postNativeHaptic,
+  postNativeToast,
   registerMacBridgeActions,
+  type NativeIOSTab,
 } from './native/macBridge';
 import { encodeMixToHash } from './storage/durability';
 import {
@@ -118,6 +121,7 @@ export function App() {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [labOpen, setLabOpen] = useState(false);
+  const [iosTab, setIosTab] = useState<NativeIOSTab>('home');
   const [freshStampKey, setFreshStampKey] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const [momentCopied, setMomentCopied] = useState(false);
@@ -149,6 +153,7 @@ export function App() {
     notifPermission === 'granted' && notifPrefEnabled;
 
   const isNative = useMemo(() => isNativeApp(), []);
+  const isIOSNative = useMemo(() => isIOSNativeApp(), []);
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
 
   useEffect(() => {
@@ -224,6 +229,9 @@ export function App() {
   }, []);
 
   const showToast = useCallback((message: string) => {
+    if (postNativeToast(message)) {
+      return;
+    }
     setToastMessage(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -998,7 +1006,7 @@ export function App() {
     window.setTimeout(() => setShareCopied(false), 2000);
   }, [audio.config, showToast]);
 
-  // Register native macOS WKWebView bridge actions (window.__soneBridge)
+  // Register native macOS & iOS WKWebView bridge actions (window.__soneBridge)
   const macActionsRef = useRef<{
     togglePlay: () => void;
     play: () => void;
@@ -1008,6 +1016,7 @@ export function App() {
     setMasterVolume: (volume: number) => void;
     togglePomodoro: () => void;
     openLab: () => void;
+    setTab: (tab: NativeIOSTab) => void;
   }>({
     togglePlay: () => {},
     play: () => {},
@@ -1017,6 +1026,7 @@ export function App() {
     setMasterVolume: () => {},
     togglePomodoro: () => {},
     openLab: () => {},
+    setTab: () => {},
   });
 
   macActionsRef.current = {
@@ -1040,7 +1050,19 @@ export function App() {
       );
     },
     openLab: () => {
-      setLabOpen(true);
+      if (isIOSNative) {
+        setIosTab('lab');
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      } else {
+        setLabOpen(true);
+      }
+    },
+    setTab: (tab: NativeIOSTab) => {
+      setIosTab(tab);
+      setLabOpen(false);
+      setLedgerOpen(false);
+      setVaultOpen(false);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     },
   };
 
@@ -1054,6 +1076,7 @@ export function App() {
       setMasterVolume: (volume) => macActionsRef.current.setMasterVolume(volume),
       togglePomodoro: () => macActionsRef.current.togglePomodoro(),
       openLab: () => macActionsRef.current.openLab(),
+      setTab: (tab) => macActionsRef.current.setTab(tab),
     });
   }, []);
 
@@ -1151,6 +1174,7 @@ export function App() {
           presetCount={persistence.presets.length}
           onOpenVault={() => setVaultOpen(true)}
           onOpenLab={() => setLabOpen((prev) => !prev)}
+          hideLabTrigger={isIOSNative}
           labOpen={labOpen}
           activeLabCustomCount={activeLabCustomCount}
           onShareUrl={() => {
@@ -1173,7 +1197,53 @@ export function App() {
           momentCopied={momentCopied}
         />
 
-      {activeView === 'sanctuary' ? (
+      {isIOSNative && iosTab === 'lab' ? (
+        <LabModal
+          open={true}
+          inlinePage={true}
+          onOpenChange={() => setIosTab('home')}
+          config={audio.config}
+          telemetry={audio.telemetry}
+          isPlaying={audio.isPlaying}
+          onTogglePlay={handleTogglePlay}
+          onSelectMode={handleSelectMode}
+          onResetCurrentMode={handleResetCurrentMode}
+          onNoiseChange={handleNoiseChange}
+          onNoiseWarmthChange={handleNoiseWarmthChange}
+          onNoiseMotionChange={handleNoiseMotionChange}
+          onPerSoundSculptChange={handlePerSoundSculptChange}
+          onResetPerSoundSculpt={handleResetPerSoundSculpt}
+          onMusicChange={handleMusicChange}
+          onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
+          onBinauralChange={handleBinauralChange}
+          onNeuralChange={handleNeuralChange}
+          autoRelaxOnBreak={autoRelaxOnBreak}
+          onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
+          pinnedAtmospheres={persistence.pinnedAtmospheres}
+          onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
+          presets={persistence.presets}
+          onLoadPreset={(cfg, name) => {
+            audio.setConfig(cfg);
+            showToast(`Loaded "${name}"`);
+          }}
+          onSavePreset={persistence.savePreset}
+          onToggleFavorite={persistence.toggleFavorite}
+          onDeletePreset={persistence.deletePreset}
+          onShareUrl={() => {
+            void handleShareUrl();
+          }}
+          shareCopied={shareCopied}
+          onNotify={showToast}
+          onTriggerFoley={triggerUiFoley}
+        />
+      ) : isIOSNative && iosTab === 'seals' ? (
+        <LedgerSheet
+          open={true}
+          inlinePage={true}
+          onOpenChange={() => setIosTab('home')}
+          stats={persistence.stats}
+        />
+      ) : activeView === 'sanctuary' ? (
         <SanctuaryView
           config={audio.config}
           telemetry={audio.telemetry}
@@ -1196,8 +1266,15 @@ export function App() {
           onTimerToggle={handleTimerToggle}
           onTimerReset={handleTimerReset}
           onSkipPhase={handleSkipPhase}
-          onOpenLab={() => setLabOpen(true)}
+          onOpenLab={() => {
+            if (isIOSNative) {
+              setIosTab('lab');
+            } else {
+              setLabOpen(true);
+            }
+          }}
           showLabLink={SHOW_EXTENDED_UI}
+          hideSealsLink={isIOSNative}
           completedSessions={persistence.stats.completedSessions}
           completedPomodoros={persistence.stats.completedPomodoros}
           freshStampKey={freshStampKey}
@@ -1308,49 +1385,53 @@ export function App() {
             )
           : null}
 
-      <LabModal
-        open={labOpen}
-        onOpenChange={setLabOpen}
-        config={audio.config}
-        telemetry={audio.telemetry}
-        isPlaying={audio.isPlaying}
-        onTogglePlay={handleTogglePlay}
-        onSelectMode={handleSelectMode}
-        onResetCurrentMode={handleResetCurrentMode}
-        onNoiseChange={handleNoiseChange}
-        onNoiseWarmthChange={handleNoiseWarmthChange}
-        onNoiseMotionChange={handleNoiseMotionChange}
-        onPerSoundSculptChange={handlePerSoundSculptChange}
-        onResetPerSoundSculpt={handleResetPerSoundSculpt}
-        onMusicChange={handleMusicChange}
-        onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
-        onBinauralChange={handleBinauralChange}
-        onNeuralChange={handleNeuralChange}
-        autoRelaxOnBreak={autoRelaxOnBreak}
-        onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
-        pinnedAtmospheres={persistence.pinnedAtmospheres}
-        onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
-        presets={persistence.presets}
-        onLoadPreset={(cfg, name) => {
-          audio.setConfig(cfg);
-          showToast(`Loaded "${name}"`);
-        }}
-        onSavePreset={persistence.savePreset}
-        onToggleFavorite={persistence.toggleFavorite}
-        onDeletePreset={persistence.deletePreset}
-        onShareUrl={() => {
-          void handleShareUrl();
-        }}
-        shareCopied={shareCopied}
-        onNotify={showToast}
-        onTriggerFoley={triggerUiFoley}
-      />
+      {!isIOSNative ? (
+        <>
+          <LabModal
+            open={labOpen}
+            onOpenChange={setLabOpen}
+            config={audio.config}
+            telemetry={audio.telemetry}
+            isPlaying={audio.isPlaying}
+            onTogglePlay={handleTogglePlay}
+            onSelectMode={handleSelectMode}
+            onResetCurrentMode={handleResetCurrentMode}
+            onNoiseChange={handleNoiseChange}
+            onNoiseWarmthChange={handleNoiseWarmthChange}
+            onNoiseMotionChange={handleNoiseMotionChange}
+            onPerSoundSculptChange={handlePerSoundSculptChange}
+            onResetPerSoundSculpt={handleResetPerSoundSculpt}
+            onMusicChange={handleMusicChange}
+            onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
+            onBinauralChange={handleBinauralChange}
+            onNeuralChange={handleNeuralChange}
+            autoRelaxOnBreak={autoRelaxOnBreak}
+            onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
+            pinnedAtmospheres={persistence.pinnedAtmospheres}
+            onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
+            presets={persistence.presets}
+            onLoadPreset={(cfg, name) => {
+              audio.setConfig(cfg);
+              showToast(`Loaded "${name}"`);
+            }}
+            onSavePreset={persistence.savePreset}
+            onToggleFavorite={persistence.toggleFavorite}
+            onDeletePreset={persistence.deletePreset}
+            onShareUrl={() => {
+              void handleShareUrl();
+            }}
+            shareCopied={shareCopied}
+            onNotify={showToast}
+            onTriggerFoley={triggerUiFoley}
+          />
 
-      <LedgerSheet
-        open={ledgerOpen}
-        onOpenChange={setLedgerOpen}
-        stats={persistence.stats}
-      />
+          <LedgerSheet
+            open={ledgerOpen}
+            onOpenChange={setLedgerOpen}
+            stats={persistence.stats}
+          />
+        </>
+      ) : null}
 
       {pip.isOpen && pip.container
         ? createPortal(

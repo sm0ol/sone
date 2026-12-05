@@ -46,6 +46,7 @@ interface SanctuaryViewProps {
   onSkipPhase: () => void;
   onOpenLab: () => void;
   showLabLink?: boolean;
+  hideSealsLink?: boolean;
   completedSessions: FocusSessionRecord[];
   completedPomodoros: number;
   freshStampKey?: number | null;
@@ -218,6 +219,7 @@ export function SanctuaryView({
   onSkipPhase,
   onOpenLab,
   showLabLink = true,
+  hideSealsLink = false,
   completedSessions,
   completedPomodoros,
   freshStampKey = null,
@@ -356,7 +358,11 @@ export function SanctuaryView({
   };
 
   return (
-    <main className="mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 pb-10 sm:pb-8 flex flex-col justify-between gap-6 sm:gap-8">
+    <main
+      className={`mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 flex flex-col justify-between gap-6 sm:gap-8 ${
+        hideSealsLink ? 'pb-28 sm:pb-8' : 'pb-10 sm:pb-8'
+      }`}
+    >
       {/* Top Focus Block */}
       <div className="flex flex-col gap-5 sm:gap-7">
         {/* 1. Wordless Frequency-Ordered Micro-Wave Selector (Pure -> Drift -> Steady -> Pulse -> Lucid) */}
@@ -868,7 +874,7 @@ export function SanctuaryView({
 
       {/* 5. Quiet Colophon Stamp Margin + Subtle Editorial Footer */}
       <footer className="flex flex-col gap-4 pt-2">
-        {completedSessions.length > 0 ? (
+        {!hideSealsLink && completedSessions.length > 0 ? (
           <div className="flex justify-center">
             <button
               type="button"
@@ -935,7 +941,7 @@ export function SanctuaryView({
           <span className="text-[var(--ink-faint)]">
             Headphones recommended for binaural audio
           </span>
-          {completedSessions.length === 0 ? (
+          {!hideSealsLink && completedSessions.length === 0 ? (
             <button
               type="button"
               onClick={onOpenLedger}

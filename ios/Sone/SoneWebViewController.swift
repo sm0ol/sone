@@ -1,31 +1,24 @@
 import UIKit
 import WebKit
 
+/// Persistent single WKWebView engine + native iOS bridge (AudioSession + Haptics + State/Toast events).
+/// Hosted inside `SoneRootTabBarController` so switching `Home` <-> `Lab` <-> `Seals` never interrupts audio.
 @MainActor
 final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate {
-    private let state = SoneState()
+    let state = SoneState()
     private let audioSession = AudioSessionCoordinator()
     private let haptics = HapticBridge()
 
-    private var webView: WKWebView!
-    private var currentPaperHex: String = "#F1EDE4"
-    private var isDarkSky: Bool = false
-
-    override var preferredStatusBarStyle: UIStatusBarStyle {
-        isDarkSky ? .lightContent : .darkContent
-    }
-
-    /// Defer the bottom Home Indicator gesture so dragging atmosphere faders near the bottom
-    /// requires an intentional second swipe to return to the iOS Home Screen.
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
-        [.bottom]
-    }
-
+    private(set) var webView: WKWebView!
     private var terminateObserver: NSObjectProtocol?
+
+    var onStateUpdated: ((SoneState) -> Void)?
+    var onToastRequested: ((String, String, String) -> Void)?
+    var onBridgeReady: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(soneHex: currentPaperHex)
+        view.backgroundColor = UIColor(soneHex: state.paperBase)
 
         configureBridges()
         configureWebView()
@@ -40,6 +33,29 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
                 self?.audioSession.shutdown()
             }
         }
+    }
+
+    func togglePlay() {
+        callBridge("togglePlay()")
+    }
+
+    func nextVariation() {
+        callBridge("nextVariation()")
+    }
+
+    func selectTab(_ tab: String) {
+        let safeTab: String
+        switch tab {
+        case "lab", "seals":
+            safeTab = tab
+        default:
+            safeTab = "home"
+        }
+        callBridge("setTab('\(safeTab)')")
+    }
+
+    func triggerHaptic(_ kind: String) {
+        haptics.trigger(kind)
     }
 
     private func configureBridges() {
@@ -87,7 +103,6 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
         #endif
 
-        view.addSubview(wv)
         self.webView = wv
     }
 
@@ -143,8 +158,13 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
                 haptics.trigger(kind)
             }
 
+        case "toast":
+            if let text = dict["message"] as? String, !text.isEmpty {
+                onToastRequested?(text, state.inkHex, state.rustHex)
+            }
+
         case "ready":
-            break
+            onBridgeReady?()
 
         default:
             break
@@ -153,22 +173,8 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     private func applyState(_ payload: SoneStatePayload) {
         state.apply(payload)
-
         audioSession.updatePlayback(isPlaying: state.isPlaying)
-
-        if payload.paperBase != currentPaperHex {
-            currentPaperHex = payload.paperBase
-            let targetColor = UIColor(soneHex: currentPaperHex)
-            UIView.animate(withDuration: 0.45) {
-                self.view.backgroundColor = targetColor
-            }
-        }
-
-        let nextDarkSky = state.isDarkSky
-        if nextDarkSky != isDarkSky {
-            isDarkSky = nextDarkSky
-            setNeedsStatusBarAppearanceUpdate()
-        }
+        onStateUpdated?(state)
     }
 
     // MARK: - WKNavigationDelegate

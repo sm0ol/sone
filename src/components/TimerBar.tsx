@@ -47,6 +47,7 @@ interface SoneHeaderProps {
   presetCount: number;
   onOpenVault: () => void;
   onOpenLab?: () => void;
+  hideLabTrigger?: boolean;
   labOpen?: boolean;
   activeLabCustomCount?: number;
   onShareUrl: () => void;
@@ -95,6 +96,7 @@ export function SoneHeader({
   presetCount,
   onOpenVault,
   onOpenLab,
+  hideLabTrigger = false,
   labOpen = false,
   activeLabCustomCount = 0,
   onShareUrl,
@@ -522,7 +524,7 @@ export function SoneHeader({
               </>
             ) : null}
 
-            {onOpenLab ? (
+            {onOpenLab && !hideLabTrigger ? (
               <LabTriggerIcon
                 isPlaying={isPlaying}
                 labOpen={labOpen}

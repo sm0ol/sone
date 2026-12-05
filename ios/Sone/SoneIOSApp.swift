@@ -31,7 +31,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: windowScene)
         window.backgroundColor = UIColor(soneHex: "#F1EDE4")
-        window.rootViewController = SoneWebViewController()
+        window.rootViewController = SoneRootTabBarController()
         window.makeKeyAndVisible()
         self.window = window
     }
