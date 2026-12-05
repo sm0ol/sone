@@ -7,6 +7,8 @@ dist/
 dist-ssr/
 dist-mac/
 macos/.build/
+ios/Sone/WebDist/
+ios/Sone.xcodeproj/xcuserdata/
 *.local
 
 # Logs

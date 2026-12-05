@@ -1,7 +1,11 @@
 import type { TimerPhase } from '../hooks/useTimer';
 import type { MentalMode, TimerMode } from '../types/audio';
 
-interface MacWebKitWindow extends Window {
+export type NativePlatform = 'web' | 'macos' | 'ios';
+export type NativeHapticKind = 'tick' | 'tap' | 'seal' | 'success';
+
+interface NativeWebKitWindow extends Window {
+  __SONE_PLATFORM__?: NativePlatform;
   webkit?: {
     messageHandlers?: {
       sone?: {
@@ -29,13 +33,31 @@ const VALID_MODES: readonly MentalMode[] = [
   'adhd-gamma',
 ];
 
-export function isMacNativeApp(): boolean {
-  if (typeof window === 'undefined') return false;
-  const w = window as unknown as MacWebKitWindow;
-  return (
+export function getNativePlatform(): NativePlatform {
+  if (typeof window === 'undefined') return 'web';
+  const w = window as unknown as NativeWebKitWindow;
+  if (w.__SONE_PLATFORM__ === 'ios') return 'ios';
+  if (w.__SONE_PLATFORM__ === 'macos') return 'macos';
+
+  const hasNativeBridge =
     Boolean(w.webkit?.messageHandlers?.sone) ||
-    window.location.protocol === 'sone:'
-  );
+    window.location.protocol === 'sone:';
+  if (!hasNativeBridge) return 'web';
+
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return /iPhone|iPad|iPod/i.test(ua) ? 'ios' : 'macos';
+}
+
+export function isMacNativeApp(): boolean {
+  return getNativePlatform() === 'macos';
+}
+
+export function isIOSNativeApp(): boolean {
+  return getNativePlatform() === 'ios';
+}
+
+export function isNativeApp(): boolean {
+  return getNativePlatform() !== 'web';
 }
 
 export interface MacBridgeStateSnapshot {
@@ -48,7 +70,10 @@ export interface MacBridgeStateSnapshot {
   timerPhase: TimerPhase;
   timerRunning: boolean;
   formattedTime: string;
+  timerTotalSec?: number;
+  timerRemainingSec?: number;
   skyPhase: string;
+  isDarkSky?: boolean;
   paperBase: string;
   inkHex: string;
   accentHex: string;
@@ -70,7 +95,7 @@ let lastPostedStateJson: string | null = null;
 
 function postRawToSwift(message: unknown): void {
   if (typeof window === 'undefined') return;
-  const w = window as unknown as MacWebKitWindow;
+  const w = window as unknown as NativeWebKitWindow;
   const handler = w.webkit?.messageHandlers?.sone;
   if (!handler || typeof handler.postMessage !== 'function') return;
   try {
@@ -81,11 +106,16 @@ function postRawToSwift(message: unknown): void {
 }
 
 export function postMacState(snapshot: MacBridgeStateSnapshot): void {
-  if (!isMacNativeApp()) return;
+  if (!isNativeApp()) return;
   const serialized = JSON.stringify(snapshot);
   if (serialized === lastPostedStateJson) return;
   lastPostedStateJson = serialized;
   postRawToSwift({ type: 'state', payload: snapshot });
+}
+
+export function postNativeHaptic(kind: NativeHapticKind): void {
+  if (!isIOSNativeApp()) return;
+  postRawToSwift({ type: 'haptic', kind });
 }
 
 export function registerMacBridgeActions(
@@ -95,12 +125,16 @@ export function registerMacBridgeActions(
     return () => {};
   }
 
-  const native = isMacNativeApp();
-  if (native && typeof document !== 'undefined') {
-    document.documentElement.classList.add('is-macos-app');
+  const platform = getNativePlatform();
+  if (typeof document !== 'undefined') {
+    if (platform === 'macos') {
+      document.documentElement.classList.add('is-macos-app');
+    } else if (platform === 'ios') {
+      document.documentElement.classList.add('is-ios-app');
+    }
   }
 
-  const w = window as unknown as MacWebKitWindow;
+  const w = window as unknown as NativeWebKitWindow;
   w.__soneBridge = {
     togglePlay: () => {
       actions.togglePlay();
@@ -132,7 +166,7 @@ export function registerMacBridgeActions(
     },
   };
 
-  if (native) {
+  if (platform !== 'web') {
     lastPostedStateJson = null;
     postRawToSwift({ type: 'ready' });
   }

@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { postNativeHaptic } from '../native/macBridge';
 
 export interface VerticalInkFaderProps {
   label: string;
@@ -71,6 +72,7 @@ export function VerticalInkFader({
   } | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const lastHapticDetentRef = useRef<number>(Math.round(clampedValue * 20));
 
   targetValRef.current = clampedValue;
 
@@ -172,12 +174,18 @@ export function VerticalInkFader({
     let next = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
     // Clean snap to mute when dragging all the way to the bottom stop
     if (next < 0.015) next = 0;
+    const detent = Math.round(next * 20);
+    if (detent !== lastHapticDetentRef.current) {
+      lastHapticDetentRef.current = detent;
+      postNativeHaptic('tick');
+    }
     onChangeRef.current(next);
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const el = event.currentTarget;
+    lastHapticDetentRef.current = Math.round(clampedValue * 20);
 
     if (event.pointerType === 'touch') {
       // Ignore touches starting in the bottom 32px iOS Home Indicator zone

@@ -28,8 +28,9 @@ import {
   getCurrentLocalMinutes,
 } from './lighting/celestial';
 import {
-  isMacNativeApp,
+  isNativeApp,
   postMacState,
+  postNativeHaptic,
   registerMacBridgeActions,
 } from './native/macBridge';
 import { encodeMixToHash } from './storage/durability';
@@ -147,7 +148,7 @@ export function App() {
   const notificationsEnabled =
     notifPermission === 'granted' && notifPrefEnabled;
 
-  const isMacApp = useMemo(() => isMacNativeApp(), []);
+  const isNative = useMemo(() => isNativeApp(), []);
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
 
   useEffect(() => {
@@ -246,6 +247,7 @@ export function App() {
 
   const handleTimerComplete = useCallback(
     (info: TimerCompletionInfo) => {
+      postNativeHaptic('success');
       if (info.mode !== 'pomodoro') {
         triggerChimeRef.current(
           info.phase === 'work' ? 'focus-end' : 'break-end',
@@ -289,6 +291,7 @@ export function App() {
   );
 
   const handlePomodoroPhaseChange = useCallback((nextPhase: TimerPhase) => {
+    postNativeHaptic('success');
     triggerChimeRef.current(nextPhase === 'break' ? 'focus-end' : 'break-end');
 
     let nextMode: MentalMode = configRef.current.mode;
@@ -358,6 +361,7 @@ export function App() {
   const timerSetDuration = timer.setDurationMinutes;
 
   const handleTogglePlay = useCallback(() => {
+    postNativeHaptic('seal');
     if (!isPlayingRef.current) {
       void audioTogglePlay();
       if (timerStateRef.current.mode !== 'infinite' && !timerHeldRef.current) {
@@ -741,6 +745,7 @@ export function App() {
 
   const handleSelectMode = useCallback(
     (mode: MentalMode) => {
+      postNativeHaptic('tap');
       if (mode !== configRef.current.mode) {
         triggerUiFoley('mode');
       }
@@ -788,6 +793,7 @@ export function App() {
 
   const handleTimerModeChange = useCallback(
     (mode: TimerMode) => {
+      postNativeHaptic('tap');
       triggerUiFoley('toggle');
       setTimerHeld(false);
       timerSetMode(mode);
@@ -800,6 +806,7 @@ export function App() {
 
   const handleDurationChange = useCallback(
     (minutes: number) => {
+      postNativeHaptic('tap');
       triggerUiFoley('toggle');
       setTimerHeld(false);
       if (timerStateRef.current.mode === 'infinite') {
@@ -1050,7 +1057,7 @@ export function App() {
     });
   }, []);
 
-  // Sync live playback, mode, timer & circadian palette snapshot to Swift Mac Menu Bar shell
+  // Sync live playback, mode, timer & circadian palette snapshot to Swift native shell (macOS & iOS)
   useEffect(() => {
     const modeMeta = MODE_META[audio.config.mode];
     postMacState({
@@ -1063,7 +1070,10 @@ export function App() {
       timerPhase: timer.state.phase,
       timerRunning: timer.state.isRunning,
       formattedTime: timer.state.formattedTime,
+      timerTotalSec: timer.state.totalSec,
+      timerRemainingSec: timer.state.remainingSec,
       skyPhase: celestial.phaseLabel,
+      isDarkSky: celestial.body === 'moon',
       paperBase: celestial.paperBase,
       inkHex: celestial.ink,
       accentHex: celestial.accent,
@@ -1077,7 +1087,10 @@ export function App() {
     timer.state.phase,
     timer.state.isRunning,
     timer.state.formattedTime,
+    timer.state.totalSec,
+    timer.state.remainingSec,
     celestial.phaseLabel,
+    celestial.body,
     celestial.paperBase,
     celestial.ink,
     celestial.accent,
@@ -1149,7 +1162,7 @@ export function App() {
           liveClock={liveClock}
           onLiveClockChange={setLiveClock}
           onMinutesChange={setMinutesOfDay}
-          pipSupported={!isMacApp && pip.isSupported}
+          pipSupported={!isNative && pip.isSupported}
           pipOpen={pip.isOpen}
           onTogglePiP={() => {
             void pip.togglePiP({ width: 364, height: 116 });

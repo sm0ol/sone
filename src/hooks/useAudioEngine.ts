@@ -6,6 +6,7 @@ import {
   type SetStateAction,
 } from 'react';
 import { audioEngine } from '../audio/engine';
+import { isIOSNativeApp } from '../native/macBridge';
 import { cloneMixConfig, type ModeConfigMap } from '../storage/db';
 import {
   MODE_META,
@@ -81,6 +82,7 @@ function syncMediaPositionState(
   isPlaying: boolean,
 ): void {
   if (
+    isIOSNativeApp() ||
     typeof navigator === 'undefined' ||
     !('mediaSession' in navigator) ||
     typeof navigator.mediaSession.setPositionState !== 'function'
@@ -405,7 +407,11 @@ export function useAudioEngine(
 
   // Keep MediaMetadata calm & stable (no chord-change flashing on Lock Screen)
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+    if (
+      isIOSNativeApp() ||
+      typeof navigator === 'undefined' ||
+      !('mediaSession' in navigator)
+    ) {
       return;
     }
 

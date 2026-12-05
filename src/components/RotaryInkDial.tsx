@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { postNativeHaptic } from '../native/macBridge';
 
 export interface RotaryInkDialProps {
   label: string;
@@ -208,6 +209,16 @@ export function RotaryInkDial({
 
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const lastHapticDetentRef = useRef<number>(Math.round(clampedValue * 20));
+
+  const emitDragValue = (nextValue: number) => {
+    const detent = Math.round(nextValue * 20);
+    if (detent !== lastHapticDetentRef.current) {
+      lastHapticDetentRef.current = detent;
+      postNativeHaptic('tick');
+    }
+    onChangeRef.current(nextValue);
+  };
 
   targetValRef.current = clampedValue;
 
@@ -340,20 +351,21 @@ export function RotaryInkDial({
       const sideTheta = drag.lastTheta < 0 ? -MAX_ANGLE_DEG : MAX_ANGLE_DEG;
       if (drag.lastTheta !== sideTheta) {
         drag.lastTheta = sideTheta;
-        onChangeRef.current(thetaToValue(sideTheta));
+        emitDragValue(thetaToValue(sideTheta));
       }
       return;
     }
 
     const nextTheta = snapTheta(rawTheta);
     drag.lastTheta = nextTheta;
-    onChangeRef.current(thetaToValue(nextTheta));
+    emitDragValue(thetaToValue(nextTheta));
   };
 
   const handleDialPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
     const svgEl = event.currentTarget;
     const currentTheta = (clampedValue - 0.5) * 2 * MAX_ANGLE_DEG;
+    lastHapticDetentRef.current = Math.round(clampedValue * 20);
 
     if (event.pointerType === 'touch') {
       // Ignore touches originating in the bottom iOS Home Indicator swipe zone

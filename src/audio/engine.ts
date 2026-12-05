@@ -11,6 +11,7 @@ import {
   type SoundSourceMode,
   type UiFoleyKind,
 } from '../types/audio';
+import { isIOSNativeApp } from '../native/macBridge';
 import { AmbientSynth, type HarmonyInfo } from './ambientSynth';
 import { BinauralEngine } from './binaural';
 import { SchedulerClock } from './clockWorker';
@@ -341,6 +342,10 @@ export class OpenBrainAudioEngine {
   };
 
   private ensureKeepAliveAudio(): HTMLAudioElement | null {
+    // Native iOS Swift owns AVAudioSession.Category.playback + MPNowPlayingInfoCenter directly
+    if (isIOSNativeApp()) {
+      return null;
+    }
     if (this.keepAliveAudio) {
       return this.keepAliveAudio;
     }
