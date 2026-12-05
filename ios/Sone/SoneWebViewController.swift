@@ -5,7 +5,6 @@ import WebKit
 final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate {
     private let state = SoneState()
     private let audioSession = AudioSessionCoordinator()
-    private let nowPlaying = NowPlayingBridge()
     private let haptics = HapticBridge()
 
     private var webView: WKWebView!
@@ -39,7 +38,6 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.audioSession.shutdown()
-                self?.nowPlaying.clear()
             }
         }
     }
@@ -50,19 +48,6 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
         audioSession.onRequestPause = { [weak self] in
             self?.callBridge("pause()")
-        }
-
-        nowPlaying.onPlay = { [weak self] in
-            self?.callBridge("play()")
-        }
-        nowPlaying.onPause = { [weak self] in
-            self?.callBridge("pause()")
-        }
-        nowPlaying.onTogglePlay = { [weak self] in
-            self?.callBridge("togglePlay()")
-        }
-        nowPlaying.onNextVariation = { [weak self] in
-            self?.callBridge("nextVariation()")
         }
     }
 
@@ -159,7 +144,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             }
 
         case "ready":
-            nowPlaying.update(state: state)
+            break
 
         default:
             break
@@ -170,7 +155,6 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         state.apply(payload)
 
         audioSession.updatePlayback(isPlaying: state.isPlaying)
-        nowPlaying.update(state: state)
 
         if payload.paperBase != currentPaperHex {
             currentPaperHex = payload.paperBase
