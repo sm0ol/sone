@@ -66,7 +66,13 @@ interface VaultDialogProps {
 
 type VaultTab = 'presets' | 'stats' | 'storage';
 
-const MODE_ORDER: MentalMode[] = ['focus', 'adhd-beta', 'adhd-gamma', 'relax'];
+const MODE_ORDER: MentalMode[] = [
+  'pure',
+  'relax',
+  'focus',
+  'adhd-beta',
+  'adhd-gamma',
+];
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 KB';

@@ -36,6 +36,23 @@ const ARTWORK_MODE_WAVES: Record<
   MentalMode,
   { primary: ModeWaveSpec; secondary: ModeWaveSpec }
 > = {
+  // Pure: serene whisper-flat organic horizon curve
+  pure: {
+    primary: {
+      startX: 7,
+      startY: 14.4,
+      segments: [
+        { cp1x: 21, cp1y: 13.8, cp2x: 43, cp2y: 13.8, x: 57, y: 14.4 },
+      ],
+    },
+    secondary: {
+      startX: 12,
+      startY: 16.6,
+      segments: [
+        { cp1x: 24, cp1y: 16.3, cp2x: 40, cp2y: 16.3, x: 52, y: 16.6 },
+      ],
+    },
+  },
   // Drift: wide, unhurried horizon swell
   relax: {
     primary: {

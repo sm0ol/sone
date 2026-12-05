@@ -1,5 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from 'react';
 import {
+  DEFAULT_NOISE_TONE,
   type AudioMixConfig,
   type AudioTelemetry,
   getBinauralBand,
@@ -239,6 +240,8 @@ export function BinauralVisualizer({
     config.mode,
     config.binaural.beatHz,
     config.binaural.enabled,
+    config.noiseTone?.warmth,
+    config.noiseTone?.motion,
     variant,
   ]);
 
@@ -272,6 +275,8 @@ export function BinauralVisualizer({
     let lastTimeMs = performance.now();
     let leftData = new Float32Array(256);
     let rightData = new Float32Array(256);
+    let masterData = new Float32Array(256);
+    let smoothedPureEnergy = 0.22;
 
     // Preallocated render coordinate arrays for zero per-frame GC churn
     const renderPrimaryY = new Float32Array(WAVE_SAMPLES);
@@ -366,12 +371,34 @@ export function BinauralVisualizer({
       const modeVariant = variantRef.current;
       const reducedMotion = reducedMotionQuery.matches;
 
-      // Read live stereo analysers before transition detection so Pause captures exact live wave
+      // Read live stereo/master analysers before transition detection so Pause captures exact live wave
+      const isPureMode = cfg.mode === 'pure';
       let hasLiveAudio = false;
       const leftAnalyser = tel.leftAnalyser;
       const rightAnalyser = tel.rightAnalyser;
+      const masterAnalyser = tel.masterAnalyser;
 
-      if (leftAnalyser && rightAnalyser && (active || prevActive)) {
+      if (isPureMode && masterAnalyser && (active || prevActive)) {
+        const mLen = Math.min(masterAnalyser.fftSize, 512);
+        if (masterData.length !== mLen) {
+          masterData = new Float32Array(mLen);
+        }
+        masterAnalyser.getFloatTimeDomainData(masterData);
+        let sumSq = 0;
+        let count = 0;
+        for (let i = 0; i < mLen; i += 2) {
+          const s = masterData[i];
+          sumSq += s * s;
+          count += 1;
+        }
+        const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+        const targetEnergy = clamp(rms * 5.2, 0.08, 1);
+        smoothedPureEnergy += (targetEnergy - smoothedPureEnergy) * 0.08;
+      } else if (isPureMode) {
+        smoothedPureEnergy += (0.22 - smoothedPureEnergy) * 0.06;
+      }
+
+      if (!isPureMode && leftAnalyser && rightAnalyser && (active || prevActive)) {
         const len = Math.min(leftAnalyser.fftSize, rightAnalyser.fftSize, 512);
         if (leftData.length !== len) {
           leftData = new Float32Array(len);
@@ -387,6 +414,9 @@ export function BinauralVisualizer({
         hasLiveAudio = energy > 0.004;
       }
 
+      const noiseTone = cfg.noiseTone ?? DEFAULT_NOISE_TONE;
+      const pureWarmth = clamp01(noiseTone.warmth);
+      const pureMotion = clamp01(noiseTone.motion);
       const beatHzSanctuary = cfg.binaural.enabled ? cfg.binaural.beatHz : 8;
       const carrierCyclesSanctuary = 3.2;
       const beatCyclesSanctuary = Math.max(
@@ -395,6 +425,34 @@ export function BinauralVisualizer({
       );
 
       const evalPrimaryYNorm = (u: number): number => {
+        if (isPureMode) {
+          // Tranquil, slowly breathing organic cotton-ink horizon ribbon
+          const taper = Math.pow(Math.sin(u * Math.PI), 0.72);
+          const breathSpeed = 0.24 + pureMotion * 0.42;
+          const swaySpeed = 0.14 + pureMotion * 0.48;
+          const breath = 0.76 + 0.24 * Math.sin(t * breathSpeed);
+          const energyLift = 0.72 + smoothedPureEnergy * 0.56;
+
+          // Warmer -> wider softer low swell; brighter -> finer airy ripple layered cleanly on top
+          const lowSwellCycles = 0.75 + pureWarmth * 0.45;
+          const lowSwell =
+            Math.sin(u * Math.PI * 2 * lowSwellCycles - t * swaySpeed) *
+            (0.68 - pureWarmth * 0.16);
+          const gentleArch =
+            0.34 * Math.sin(u * Math.PI) * Math.cos(t * breathSpeed * 0.7);
+          const driftSway =
+            pureMotion *
+            0.3 *
+            Math.sin(u * Math.PI * 2 * 1.45 + t * (0.28 + pureMotion * 0.35));
+          const airyRipple =
+            Math.pow(pureWarmth, 1.15) *
+            0.22 *
+            Math.sin(u * Math.PI * 2 * (4.2 + pureWarmth * 2.2) - t * (0.55 + pureMotion * 0.55));
+
+          const amp = (0.095 + pureMotion * 0.055) * breath * energyLift;
+          return -(lowSwell + gentleArch + driftSway + airyRipple) * amp * taper;
+        }
+
         const taper = Math.pow(Math.sin(u * Math.PI), 0.62);
         const beatEnv =
           0.55 +
@@ -417,6 +475,16 @@ export function BinauralVisualizer({
       };
 
       const evalSecondaryYNorm = (u: number): number => {
+        if (isPureMode) {
+          const taper = Math.pow(Math.sin(u * Math.PI), 0.88);
+          const mistSpeed = 0.18 + pureMotion * 0.3;
+          const mist =
+            Math.sin(u * Math.PI * 1.6 + t * mistSpeed + 0.9) *
+            (0.045 + pureMotion * 0.025) *
+            (0.8 + smoothedPureEnergy * 0.35);
+          return -(mist - 0.03) * taper;
+        }
+
         const taper = Math.pow(Math.sin(u * Math.PI), 0.78);
         const phase =
           u * (carrierCyclesSanctuary * 0.5) * Math.PI * 2 - t * 0.85;

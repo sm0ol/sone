@@ -27,6 +27,7 @@ export function computeSessionArc(
   const roundedTarget = roundTenth(safeTarget);
 
   if (
+    mode === 'pure' ||
     progress === null ||
     !Number.isFinite(progress) ||
     !Number.isFinite(totalDurationSec) ||

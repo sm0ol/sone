@@ -40,13 +40,15 @@ function buildSmoothSvgPath(points: { x: number; y: number }[]): string {
 function synthesizeFallbackWave(seed: number, mode: MentalMode): number[] {
   const rand = mulberry32(seed ^ 0x9e3779b9);
   const baseFreq =
-    mode === 'adhd-gamma'
-      ? 3.4
-      : mode === 'adhd-beta'
-        ? 2.6
-        : mode === 'relax'
-          ? 1.5
-          : 2.1;
+    mode === 'pure'
+      ? 0.9
+      : mode === 'adhd-gamma'
+        ? 3.4
+        : mode === 'adhd-beta'
+          ? 2.6
+          : mode === 'relax'
+            ? 1.5
+            : 2.1;
   const p1 = rand() * Math.PI * 2;
   const p2 = rand() * Math.PI * 2;
   const harmonic = 0.25 + rand() * 0.35;

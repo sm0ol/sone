@@ -1,8 +1,11 @@
 import {
+  ATMOSPHERE_KEYS,
+  DEFAULT_NOISE_TONE,
   MODE_PRESETS,
   type AudioMixConfig,
   type AudioTelemetry,
   type BinauralConfig,
+  type NoiseToneConfig,
   type PressingTrack,
   type SessionArcState,
   type SoundSourceMode,
@@ -117,6 +120,31 @@ function createSilentWavBlobUrl(): string | null {
   return URL.createObjectURL(blob);
 }
 
+function cloneNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
+  const perSound: NoiseToneConfig['perSound'] = {};
+  if (raw?.perSound) {
+    for (const key of ATMOSPHERE_KEYS) {
+      const entry = raw.perSound[key];
+      if (!entry) continue;
+      const cloned: { tone?: number; motion?: number } = {};
+      if (typeof entry.tone === 'number' && Number.isFinite(entry.tone)) {
+        cloned.tone = clamp(entry.tone, 0, 1);
+      }
+      if (typeof entry.motion === 'number' && Number.isFinite(entry.motion)) {
+        cloned.motion = clamp(entry.motion, 0, 1);
+      }
+      if (cloned.tone !== undefined || cloned.motion !== undefined) {
+        perSound[key] = cloned;
+      }
+    }
+  }
+  return {
+    warmth: clamp(raw?.warmth ?? DEFAULT_NOISE_TONE.warmth, 0, 1),
+    motion: clamp(raw?.motion ?? DEFAULT_NOISE_TONE.motion, 0, 1),
+    perSound,
+  };
+}
+
 function cloneConfig(config: AudioMixConfig): AudioMixConfig {
   return {
     mode: config.mode,
@@ -143,6 +171,7 @@ function cloneConfig(config: AudioMixConfig): AudioMixConfig {
       thunder: config.noise.thunder ?? 0,
       bowl: config.noise.bowl ?? 0,
     },
+    noiseTone: cloneNoiseTone(config.noiseTone),
   };
 }
 
@@ -588,6 +617,78 @@ export class OpenBrainAudioEngine {
     }
   }
 
+  private isPureMode(): boolean {
+    return this.config.mode === 'pure';
+  }
+
+  private startMusicSubsystems(now: number): void {
+    const { music, neural } = this.config;
+    const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
+    const harmony = this.getActiveHarmony();
+
+    this.ambientSynth?.start(
+      music.keyIndex,
+      music.brightness,
+      ambientGain,
+      music.ambientChapter,
+      music.melodyEnabled
+    );
+    this.lofiSynth?.start(music.keyIndex, music.bpm, music.brightness, lofiGain, {
+      drumsEnabled: music.drumsEnabled,
+      lofiGroove: music.lofiGroove,
+      lofiTimbre: music.lofiTimbre,
+      melodyEnabled: music.melodyEnabled,
+    });
+    this.neuralDsp?.start(neural);
+    this.neuralDsp?.setBypass(this.neuralBypass);
+    this.binaural?.start(
+      this.getEffectiveBinauralConfig(),
+      harmony.rootHz,
+      shouldAutoTuckBinaural(this.config)
+    );
+
+    if (this.activePressingId) {
+      this.applyActivePressing();
+    }
+
+    if (this.musicBusGain) {
+      smoothParam(
+        this.musicBusGain.gain,
+        Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88,
+        now,
+        0.06
+      );
+    }
+
+    // Prime Macro-Director immediately on start
+    this.lastMacroTickMs = performance.now();
+    this.lastMacroApplyMs = 0;
+    this.stepMacroDirector(this.lastMacroTickMs);
+
+    this.clock?.start(() => {
+      if (!this.isPlaying || this.isPureMode()) return;
+      const gains = this.getEffectiveSourceMixGains();
+      this.ambientSynth?.tick(gains.ambientGain > 0.01);
+      this.lofiSynth?.tick(gains.lofiGain > 0.01);
+      this.stepMacroDirector(performance.now());
+    });
+  }
+
+  private stopMusicSubsystems(now: number): void {
+    this.clearSkipTimer();
+    this.clock?.stop();
+    this.lastMacroTickMs = 0;
+    this.pressingStreaming = false;
+    this.pressingsPlayer?.stop(0.22);
+    this.ambientSynth?.stop();
+    this.lofiSynth?.stop();
+    this.binaural?.stop();
+    this.neuralDsp?.stop();
+    if (this.musicBusGain) {
+      smoothParam(this.musicBusGain.gain, 0, now, 0.045);
+    }
+  }
+
   async start(config: AudioMixConfig): Promise<void> {
     this.config = cloneConfig(config);
     const seq = ++this.startSequence;
@@ -608,44 +709,16 @@ export class OpenBrainAudioEngine {
 
     this.isPlaying = true;
     const now = ctx.currentTime;
-    const { music, neural, noise, masterVolume } = this.config;
-    const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
-    const harmony = this.getActiveHarmony();
+    const { noise, noiseTone, masterVolume } = this.config;
     this.refreshSessionArc();
 
-    this.ambientSynth?.start(
-      music.keyIndex,
-      music.brightness,
-      ambientGain,
-      music.ambientChapter,
-      music.melodyEnabled
-    );
-    this.lofiSynth?.start(music.keyIndex, music.bpm, music.brightness, lofiGain, {
-      drumsEnabled: music.drumsEnabled,
-      lofiGroove: music.lofiGroove,
-      lofiTimbre: music.lofiTimbre,
-      melodyEnabled: music.melodyEnabled,
-    });
-    this.neuralDsp?.start(neural);
-    this.neuralDsp?.setBypass(this.neuralBypass);
-    this.noiseMixer?.start(noise);
-    this.binaural?.start(
-      this.getEffectiveBinauralConfig(),
-      harmony.rootHz,
-      shouldAutoTuckBinaural(this.config)
-    );
+    this.noiseMixer?.start(noise, noiseTone ?? DEFAULT_NOISE_TONE);
 
-    if (this.activePressingId) {
-      this.applyActivePressing();
-    }
-
-    if (this.musicBusGain) {
-      smoothParam(
-        this.musicBusGain.gain,
-        Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88,
-        now,
-        0.06
-      );
+    if (this.isPureMode()) {
+      // True Pure mode power-down: zero music/binaural/neural/clock activity overnight
+      this.stopMusicSubsystems(now);
+    } else {
+      this.startMusicSubsystems(now);
     }
 
     // Gentle 3-second ease-in glide when pressing Play instead of abrupt start
@@ -656,19 +729,6 @@ export class OpenBrainAudioEngine {
       this.mixMasterGain.gain.setTargetAtTime(targetMaster, now, 0.85);
       this.easeInUntilTime = now + 3.0;
     }
-
-    // Prime Macro-Director immediately on start
-    this.lastMacroTickMs = performance.now();
-    this.lastMacroApplyMs = 0;
-    this.stepMacroDirector(this.lastMacroTickMs);
-
-    this.clock?.start(() => {
-      if (!this.isPlaying) return;
-      const gains = this.getEffectiveSourceMixGains();
-      this.ambientSynth?.tick(gains.ambientGain > 0.01);
-      this.lofiSynth?.tick(gains.lofiGain > 0.01);
-      this.stepMacroDirector(performance.now());
-    });
 
     this.emitTelemetry();
   }
@@ -703,6 +763,7 @@ export class OpenBrainAudioEngine {
         // On a locked phone / backgrounded iOS PWA, setTimeout is throttled — silence & suspend immediately
         this.mixMasterGain.gain.setValueAtTime(0, now);
         this.binaural?.stop();
+        this.neuralDsp?.stop();
         this.noiseMixer?.stop();
         this.ambientSynth?.stop();
         this.lofiSynth?.stop();
@@ -715,6 +776,7 @@ export class OpenBrainAudioEngine {
         this.mixMasterGain.gain.setValueAtTime(this.mixMasterGain.gain.value, now);
         smoothParam(this.mixMasterGain.gain, 0, now, 0.05);
         this.binaural?.stop();
+        this.neuralDsp?.stop();
         this.noiseMixer?.stop();
         this.ambientSynth?.stop();
         this.lofiSynth?.stop();
@@ -733,11 +795,13 @@ export class OpenBrainAudioEngine {
   }
 
   updateConfig(config: AudioMixConfig): void {
+    const wasPure = this.isPureMode();
     const prevKeyIndex = this.config.music.keyIndex;
     const prevMasterVolume = this.config.masterVolume;
     this.config = cloneConfig(config);
 
-    const { music, neural, noise, masterVolume } = this.config;
+    const isNowPure = this.isPureMode();
+    const { music, neural, noise, noiseTone, masterVolume } = this.config;
     const keyDef = getKeyDefinition(music.keyIndex);
     this.refreshSessionArc();
 
@@ -748,37 +812,47 @@ export class OpenBrainAudioEngine {
 
     if (this.ctx) {
       const now = this.ctx.currentTime;
-      const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
-      const harmony = this.getActiveHarmony();
+      this.noiseMixer?.update(noise, this.isPlaying, noiseTone ?? DEFAULT_NOISE_TONE);
 
-      this.ambientSynth?.update(
-        music.keyIndex,
-        music.brightness,
-        ambientGain,
-        music.ambientChapter,
-        music.melodyEnabled
-      );
-      this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
-        drumsEnabled: music.drumsEnabled,
-        lofiGroove: music.lofiGroove,
-        lofiTimbre: music.lofiTimbre,
-        melodyEnabled: music.melodyEnabled,
-      });
-      this.neuralDsp?.update(neural);
-      this.noiseMixer?.update(noise, this.isPlaying);
-      this.binaural?.update(
-        this.getEffectiveBinauralConfig(),
-        harmony.rootHz,
-        shouldAutoTuckBinaural(this.config)
-      );
+      if (isNowPure) {
+        if (!wasPure) {
+          this.stopMusicSubsystems(now);
+        }
+      } else if (wasPure && this.isPlaying) {
+        // Switching from Pure back to a music/neural mode while playing: restart cleanly!
+        this.startMusicSubsystems(now);
+      } else {
+        const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
+        const harmony = this.getActiveHarmony();
 
-      if (this.musicBusGain) {
-        smoothParam(
-          this.musicBusGain.gain,
-          Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88,
-          now,
-          0.055
+        this.ambientSynth?.update(
+          music.keyIndex,
+          music.brightness,
+          ambientGain,
+          music.ambientChapter,
+          music.melodyEnabled
         );
+        this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
+          drumsEnabled: music.drumsEnabled,
+          lofiGroove: music.lofiGroove,
+          lofiTimbre: music.lofiTimbre,
+          melodyEnabled: music.melodyEnabled,
+        });
+        this.neuralDsp?.update(neural);
+        this.binaural?.update(
+          this.getEffectiveBinauralConfig(),
+          harmony.rootHz,
+          shouldAutoTuckBinaural(this.config)
+        );
+
+        if (this.musicBusGain) {
+          smoothParam(
+            this.musicBusGain.gain,
+            Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88,
+            now,
+            0.055
+          );
+        }
       }
 
       if (this.mixMasterGain && this.isPlaying) {
@@ -834,7 +908,13 @@ export class OpenBrainAudioEngine {
     const phaseChanged = next.phase !== prev.phase || next.active !== prev.active;
     const progressChanged = Math.abs(next.progress - prev.progress) >= 0.002;
 
-    if (this.ctx && this.isPlaying && this.binaural && (beatChanged || phaseChanged)) {
+    if (
+      this.ctx &&
+      this.isPlaying &&
+      !this.isPureMode() &&
+      this.binaural &&
+      (beatChanged || phaseChanged)
+    ) {
       const keyDef = getKeyDefinition(this.config.music.keyIndex);
       this.binaural.update(
         this.getEffectiveBinauralConfig(),
@@ -980,7 +1060,7 @@ export class OpenBrainAudioEngine {
       return;
     }
 
-    if (!this.isPlaying || !this.pressingsPlayer) {
+    if (!this.isPlaying || !this.pressingsPlayer || this.isPureMode()) {
       return;
     }
 
@@ -993,7 +1073,7 @@ export class OpenBrainAudioEngine {
     }
 
     void this.pressingsPlayer.play(track, 0.55).then((ok) => {
-      if (this.activePressingId !== id || !this.isPlaying) return;
+      if (this.activePressingId !== id || !this.isPlaying || this.isPureMode()) return;
       this.pressingStreaming = ok;
       this.syncSourceGainsAndHarmony();
     });
@@ -1032,6 +1112,7 @@ export class OpenBrainAudioEngine {
    * over 260 ms while keeping Velvet Binaural Beats and Atmosphere 100% uninterrupted.
    */
   nextVariation(): void {
+    if (this.isPureMode()) return;
     this.clearSkipTimer();
 
     if (this.ctx && this.isPlaying && this.musicBusGain) {

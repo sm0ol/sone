@@ -86,6 +86,7 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
   let todaySec = 0;
   let weekSec = 0;
   const byModeSec: Record<MentalMode, number> = {
+    pure: 0,
     focus: 0,
     'adhd-beta': 0,
     'adhd-gamma': 0,
@@ -139,6 +140,7 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
     totalSessions: sessions.length,
     streakDays,
     byMode: {
+      pure: Math.round(byModeSec.pure / 60),
       focus: Math.round(byModeSec.focus / 60),
       'adhd-beta': Math.round(byModeSec['adhd-beta'] / 60),
       'adhd-gamma': Math.round(byModeSec['adhd-gamma'] / 60),

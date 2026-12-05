@@ -48,6 +48,13 @@ export default defineConfig(({ mode }) => {
           ],
           shortcuts: [
             {
+              name: 'Pure — Atmosphere Only',
+              short_name: 'Pure',
+              description: 'Atmosphere and noise only for quiet rest',
+              url: `${base}?mode=pure`,
+              icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
               name: 'Drift',
               short_name: 'Drift',
               description: 'Soft alpha rest and ease',

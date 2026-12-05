@@ -40,10 +40,11 @@ const MODE_CARDS: {
   id: MentalMode;
   hzTag: string;
 }[] = [
+  { id: 'pure', hzTag: '0 Hz' },
+  { id: 'relax', hzTag: '8 Hz α' },
   { id: 'focus', hzTag: '14 Hz β' },
   { id: 'adhd-beta', hzTag: '18 Hz β' },
   { id: 'adhd-gamma', hzTag: '40 Hz γ' },
-  { id: 'relax', hzTag: '8 Hz α' },
 ];
 
 const KEY_OPTIONS = [

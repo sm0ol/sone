@@ -3,6 +3,7 @@ import type { FocusSessionRecord, MentalMode } from '../types/audio';
 const NOTIFICATIONS_ENABLED_KEY = 'sone:notifications-enabled';
 
 const VALID_LAUNCH_MODES: readonly MentalMode[] = [
+  'pure',
   'relax',
   'focus',
   'adhd-beta',

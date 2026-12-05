@@ -6,13 +6,15 @@ import {
   type SetStateAction,
 } from 'react';
 import { audioEngine } from '../audio/engine';
-import { cloneMixConfig } from '../storage/db';
+import { cloneMixConfig, cloneNoiseTone } from '../storage/db';
 import {
+  ATMOSPHERE_KEYS,
   MODE_META,
   MODE_PRESETS,
   type AudioMixConfig,
   type AudioTelemetry,
   type MentalMode,
+  type NoiseToneConfig,
   type SoundSourceMode,
   type TimerMode,
 } from '../types/audio';
@@ -24,11 +26,31 @@ const SOURCE_LABELS: Record<SoundSourceMode, string> = {
 };
 
 const MODE_CYCLE_ORDER: readonly MentalMode[] = [
+  'pure',
   'relax',
   'focus',
   'adhd-beta',
   'adhd-gamma',
 ];
+
+function hasCustomNoiseTone(raw?: NoiseToneConfig): boolean {
+  if (!raw) return false;
+  if (Math.abs(raw.warmth - 0.5) > 0.005 || Math.abs(raw.motion - 0.5) > 0.005) {
+    return true;
+  }
+  if (!raw.perSound) return false;
+  for (const key of ATMOSPHERE_KEYS) {
+    const entry = raw.perSound[key];
+    if (!entry) continue;
+    if (
+      (entry.tone !== undefined && Math.abs(entry.tone - 0.5) > 0.005) ||
+      (entry.motion !== undefined && Math.abs(entry.motion - 0.5) > 0.005)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export interface MediaTimerSnapshot {
   mode: TimerMode;
@@ -195,8 +217,24 @@ export function useAudioEngine(
 
   const applyMode = useCallback(
     (mode: MentalMode) => {
+      const prev = configRef.current;
       const preset = cloneMixConfig(MODE_PRESETS[mode]);
-      preset.masterVolume = configRef.current.masterVolume;
+      preset.masterVolume = prev.masterVolume;
+
+      if (mode === 'pure') {
+        const hasActiveNoise = ATMOSPHERE_KEYS.some(
+          (key) => (prev.noise[key] ?? 0) > 0.01,
+        );
+        if (hasActiveNoise) {
+          preset.noise = { ...prev.noise };
+        }
+        preset.noiseTone = hasCustomNoiseTone(prev.noiseTone)
+          ? cloneNoiseTone(prev.noiseTone)
+          : cloneNoiseTone(MODE_PRESETS.pure.noiseTone);
+      } else {
+        preset.noiseTone = cloneNoiseTone(prev.noiseTone);
+      }
+
       setConfig(preset);
     },
     [setConfig],
@@ -348,7 +386,10 @@ export function useAudioEngine(
 
     if (typeof MediaMetadata !== 'undefined') {
       const modeLabel = MODE_META[config.mode].name;
-      const sourceLabel = SOURCE_LABELS[config.music.source];
+      const sourceLabel =
+        config.mode === 'pure'
+          ? 'Atmosphere Only'
+          : SOURCE_LABELS[config.music.source];
       const title =
         activePomodoroPhase === 'break'
           ? `${modeLabel} — Break`

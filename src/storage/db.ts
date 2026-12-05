@@ -1,11 +1,14 @@
 import Dexie, { type EntityTable } from 'dexie';
 import {
   ATMOSPHERE_KEYS,
+  DEFAULT_NOISE_TONE,
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_PRESETS,
   type AtmosphereKey,
+  type AtmosphereVoiceSculpt,
   type AudioMixConfig,
   type FocusSessionRecord,
+  type NoiseToneConfig,
   type SavedPreset,
 } from '../types/audio';
 
@@ -38,6 +41,42 @@ const SEED_FLAG_KEY = 'starterPresetsSeeded_v1';
 const VIEW_MODE_KEY = 'viewMode';
 const PINNED_ATMOSPHERES_KEY = 'pinnedAtmospheres_v1';
 
+export function cloneNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
+  const source = raw ?? DEFAULT_NOISE_TONE;
+  const perSound: Partial<Record<AtmosphereKey, Partial<AtmosphereVoiceSculpt>>> =
+    {};
+  if (source.perSound) {
+    for (const key of ATMOSPHERE_KEYS) {
+      const entry = source.perSound[key];
+      if (!entry) continue;
+      const clonedEntry: Partial<AtmosphereVoiceSculpt> = {};
+      if (typeof entry.tone === 'number' && Number.isFinite(entry.tone)) {
+        clonedEntry.tone = entry.tone;
+      }
+      if (typeof entry.motion === 'number' && Number.isFinite(entry.motion)) {
+        clonedEntry.motion = entry.motion;
+      }
+      if (
+        clonedEntry.tone !== undefined ||
+        clonedEntry.motion !== undefined
+      ) {
+        perSound[key] = clonedEntry;
+      }
+    }
+  }
+  return {
+    warmth:
+      typeof source.warmth === 'number' && Number.isFinite(source.warmth)
+        ? source.warmth
+        : DEFAULT_NOISE_TONE.warmth,
+    motion:
+      typeof source.motion === 'number' && Number.isFinite(source.motion)
+        ? source.motion
+        : DEFAULT_NOISE_TONE.motion,
+    perSound,
+  };
+}
+
 export function cloneMixConfig(config: AudioMixConfig): AudioMixConfig {
   return {
     mode: config.mode,
@@ -67,6 +106,7 @@ export function cloneMixConfig(config: AudioMixConfig): AudioMixConfig {
       thunder: config.noise.thunder ?? 0,
       bowl: config.noise.bowl ?? 0,
     },
+    noiseTone: cloneNoiseTone(config.noiseTone),
   };
 }
 

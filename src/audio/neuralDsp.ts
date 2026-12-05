@@ -275,6 +275,20 @@ export class NeuralDspRack {
   }
 
   /**
+   * Smoothly zeroes modulation and spatial pan drift (used by Pure mode power-down).
+   */
+  stop(): void {
+    if (this.disposed) return;
+    this.config = {
+      ...this.config,
+      enabled: false,
+      depth: 0,
+      spatialMotion: false,
+    };
+    this.applyParameters();
+  }
+
+  /**
    * Instant click-free live A/B bypass comparison (raw untouched music vs 1.2–5.5 kHz Neural AM).
    */
   setBypass(bypassed: boolean): void {

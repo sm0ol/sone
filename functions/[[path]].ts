@@ -1,5 +1,5 @@
 type SkyBucket = 'dawn' | 'day' | 'golden' | 'moonlit';
-type ModeId = 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
+type ModeId = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
 
 interface CfElement {
   setAttribute(name: string, value: string): CfElement;
@@ -22,6 +22,7 @@ interface PagesContext {
 }
 
 const MODE_INFO: Record<ModeId, { name: string; cue: string }> = {
+  pure: { name: 'Pure', cue: 'Atmosphere & noise only' },
   relax: { name: 'Drift', cue: 'Unhurried calm & reset' },
   focus: { name: 'Steady', cue: 'Deep sustained work' },
   'adhd-beta': { name: 'Pulse', cue: 'Rhythmic kinetic drive' },
@@ -37,6 +38,7 @@ const SKY_LABELS: Record<SkyBucket, string> = {
 
 function isValidMode(value: string | null): value is ModeId {
   return (
+    value === 'pure' ||
     value === 'relax' ||
     value === 'focus' ||
     value === 'adhd-beta' ||
@@ -143,7 +145,8 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const modeMeta = MODE_INFO[mode];
   const phaseLabel = SKY_LABELS[sky];
 
-  const ogImage = `${url.origin}/og/${sky}-${mode}.jpg`;
+  const ogAssetMode = mode === 'pure' ? 'relax' : mode;
+  const ogImage = `${url.origin}/og/${sky}-${ogAssetMode}.jpg`;
   const ogTitle =
     parsedMinutes !== null
       ? `Sone — ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}, Free Focus Audio & Calm`

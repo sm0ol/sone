@@ -14,6 +14,7 @@ import {
   Pin,
   Play,
   Share2,
+  SlidersHorizontal,
   Star,
   Trash2,
   X,
@@ -21,17 +22,20 @@ import {
 import {
   ATMOSPHERE_CATALOG,
   ATMOSPHERE_KEYS,
+  DEFAULT_NOISE_TONE,
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   getBinauralBand,
   type AmbientChapterSetting,
   type AtmosphereKey,
+  type AtmosphereVoiceSculpt,
   type AudioMixConfig,
   type AudioTelemetry,
   type BinauralConfig,
   type BinauralToneStyle,
   type LofiGrooveSetting,
   type LofiTimbreSetting,
+  type MentalMode,
   type MusicConfig,
   type NeuralDspConfig,
   type NoiseMixerConfig,
@@ -51,7 +55,15 @@ interface LabModalProps {
   telemetry: AudioTelemetry;
   isPlaying: boolean;
   onTogglePlay: () => void;
+  onSelectMode: (mode: MentalMode) => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
+  onNoiseWarmthChange: (warmth: number) => void;
+  onNoiseMotionChange: (motion: number) => void;
+  onPerSoundSculptChange: (
+    key: AtmosphereKey,
+    patch: Partial<AtmosphereVoiceSculpt>,
+  ) => void;
+  onResetPerSoundSculpt: (key: AtmosphereKey) => void;
   onMusicChange: (patch: Partial<MusicConfig>) => void;
   onSoundscapeBalanceChange: (balance: number) => void;
   onBinauralChange: (patch: Partial<BinauralConfig>) => void;
@@ -460,7 +472,12 @@ export function LabModal({
   telemetry,
   isPlaying,
   onTogglePlay,
+  onSelectMode,
   onNoiseChange,
+  onNoiseWarmthChange,
+  onNoiseMotionChange,
+  onPerSoundSculptChange,
+  onResetPerSoundSculpt,
   onMusicChange,
   onSoundscapeBalanceChange,
   onBinauralChange,
@@ -480,6 +497,7 @@ export function LabModal({
   onTriggerFoley,
 }: LabModalProps) {
   const [activeTab, setActiveTab] = useState<LabTabId>('atmosphere');
+  const [sculptKey, setSculptKey] = useState<AtmosphereKey | null>(null);
   const [mixName, setMixName] = useState('');
   const [savingMix, setSavingMix] = useState(false);
   const [mixesOpen, setMixesOpen] = useState(false);
@@ -528,6 +546,8 @@ export function LabModal({
   const activeAtmoCount = ATMOSPHERE_KEYS.filter(
     (k) => config.noise[k] > 0.005,
   ).length;
+  const isPureMode = config.mode === 'pure';
+  const noiseTone = config.noiseTone ?? DEFAULT_NOISE_TONE;
   const isDefaultPins =
     pinnedAtmospheres.length === DEFAULT_PINNED_ATMOSPHERES.length &&
     DEFAULT_PINNED_ATMOSPHERES.every((k, idx) => pinnedAtmospheres[idx] === k);
@@ -814,6 +834,112 @@ export function LabModal({
                 </button>
               </div>
 
+              {/* Per-Sound Tone & Motion Sculpt Panel (opens directly above the 10-card grid) */}
+              {sculptKey ? (() => {
+                const sMeta = ATMOSPHERE_CATALOG[sculptKey];
+                const voiceSculpt = noiseTone.perSound?.[sculptKey];
+                const toneVal =
+                  typeof voiceSculpt?.tone === 'number' ? voiceSculpt.tone : 0.5;
+                const motionVal =
+                  typeof voiceSculpt?.motion === 'number'
+                    ? voiceSculpt.motion
+                    : 0.5;
+                const isBalanced =
+                  Math.abs(toneVal - 0.5) <= 0.015 &&
+                  Math.abs(motionVal - 0.5) <= 0.015;
+
+                return (
+                  <section
+                    aria-label={`Sculpt ${sMeta.label}`}
+                    className="flex flex-col gap-3 px-3.5 py-3 rounded-[2px] border border-[var(--accent)]/60 bg-[var(--paper-elevated)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--accent)]">
+                          Sculpt: {sMeta.label}
+                        </span>
+                        <span className="hidden sm:inline font-display italic text-[13px] text-[var(--ink-muted)]">
+                          Fine-tune tonal warmth &amp; organic motion
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onTriggerFoley?.('toggle');
+                            onResetPerSoundSculpt(sculptKey);
+                          }}
+                          disabled={isBalanced}
+                          className="appearance-none bg-transparent border-0 p-0 font-mono-tech text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink)] disabled:opacity-40 disabled:cursor-default cursor-pointer underline-offset-4 hover:underline transition-colors"
+                        >
+                          Reset
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSculptKey(null)}
+                          aria-label={`Close ${sMeta.label} sculptor`}
+                          className="appearance-none inline-flex items-center justify-center h-6 w-6 rounded-[2px] border border-transparent text-[var(--ink-faint)] hover:border-[var(--rule)] hover:text-[var(--ink)] bg-transparent cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                          <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                            Tone
+                          </span>
+                          <span className="font-bold text-[var(--ink)]">
+                            {Math.round(toneVal * 100)}%
+                          </span>
+                        </div>
+                        <InkRange
+                          value={toneVal}
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          onChange={(tone) =>
+                            onPerSoundSculptChange(sculptKey, { tone })
+                          }
+                          ariaLabel={`${sMeta.label} tone from Deep to Bright`}
+                        />
+                        <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                          <span>Deep</span>
+                          <span>Bright</span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                          <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                            Motion
+                          </span>
+                          <span className="font-bold text-[var(--ink)]">
+                            {Math.round(motionVal * 100)}%
+                          </span>
+                        </div>
+                        <InkRange
+                          value={motionVal}
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          onChange={(motion) =>
+                            onPerSoundSculptChange(sculptKey, { motion })
+                          }
+                          ariaLabel={`${sMeta.label} motion from Still to Drift`}
+                        />
+                        <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                          <span>Still</span>
+                          <span>Drift</span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                );
+              })() : null}
+
               {/* 2-col Mobile / 5-col Desktop Expressive Icon & Fader Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {ATMOSPHERE_KEYS.map((key) => {
@@ -822,6 +948,13 @@ export function LabModal({
                   const active = level > 0.005;
                   const isPinned = pinnedAtmospheres.includes(key);
                   const atPinLimit = !isPinned && pinnedAtmospheres.length >= 3;
+                  const voiceSculpt = noiseTone.perSound?.[key];
+                  const hasCustomSculpt =
+                    (typeof voiceSculpt?.tone === 'number' &&
+                      Math.abs(voiceSculpt.tone - 0.5) > 0.015) ||
+                    (typeof voiceSculpt?.motion === 'number' &&
+                      Math.abs(voiceSculpt.motion - 0.5) > 0.015);
+                  const isSculptOpen = sculptKey === key;
 
                   return (
                     <div
@@ -834,6 +967,34 @@ export function LabModal({
                           : 'border-[var(--rule)]/70 bg-[var(--paper-elevated)]/65 hover:border-[var(--rule-strong)]'
                       }`}
                     >
+                      {/* Top-left Per-Sound Sculpt / Tune Toggle */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSculptKey((prev) => (prev === key ? null : key))
+                        }
+                        aria-pressed={isSculptOpen}
+                        aria-label={`Sculpt ${meta.label} tone and motion`}
+                        title={`Sculpt ${meta.label} tone & motion`}
+                        className={`appearance-none absolute top-1.5 left-1.5 inline-flex items-center justify-center w-[20px] h-[20px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                          isSculptOpen
+                            ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
+                            : 'border-transparent bg-transparent text-[var(--ink-faint)] hover:border-[var(--rule)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        <SlidersHorizontal
+                          className="h-3 w-3"
+                          strokeWidth={1.35}
+                          aria-hidden="true"
+                        />
+                        {hasCustomSculpt ? (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute top-0.5 right-0.5 w-[4px] h-[4px] rounded-full bg-[var(--accent)]"
+                          />
+                        ) : null}
+                      </button>
+
                       {/* Top-right Unnumbered Pin / Unpin Toggle */}
                       <button
                         type="button"
@@ -909,12 +1070,86 @@ export function LabModal({
                   );
                 })}
               </div>
+
+              {/* Global Atmosphere Master Warmth & Motion Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 px-3.5 py-2.5 rounded-[2px] border border-[var(--rule)]/80 bg-[var(--paper-elevated)]">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                    <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      Master Warmth
+                    </span>
+                    <span className="font-bold text-[var(--ink)]">
+                      {Math.round(noiseTone.warmth * 100)}%
+                    </span>
+                  </div>
+                  <InkRange
+                    value={noiseTone.warmth}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={onNoiseWarmthChange}
+                    ariaLabel="Master atmosphere warmth from Deep to Bright"
+                  />
+                  <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                    <span>Deep</span>
+                    <span>Bright</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                    <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      Master Motion
+                    </span>
+                    <span className="font-bold text-[var(--ink)]">
+                      {Math.round(noiseTone.motion * 100)}%
+                    </span>
+                  </div>
+                  <InkRange
+                    value={noiseTone.motion}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    onChange={onNoiseMotionChange}
+                    ariaLabel="Master atmosphere motion from Still to Drift"
+                  />
+                  <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                    <span>Still</span>
+                    <span>Drift</span>
+                  </div>
+                </div>
+              </div>
             </div>
           ) : null}
 
           {/* TAB 2: MUSIC (Soundscape Blend + Lo-Fi + Ambient + Shared Instrument Bench) */}
           {activeTab === 'music' ? (
             <div className="flex flex-col gap-4">
+              {isPureMode ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[2px] border border-[var(--accent)]/50 bg-[var(--accent-wash)]">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.09em] text-[var(--accent)]">
+                      Silenced in Pure mode
+                    </span>
+                    <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
+                      Pure plays atmosphere &amp; noise only for quiet rest
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectMode('relax')}
+                    className="appearance-none h-7 px-2.5 rounded-[2px] border border-[var(--accent)] bg-[var(--paper)] font-mono-tech text-[11px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+                  >
+                    Switch to Drift
+                  </button>
+                </div>
+              ) : null}
+
+              <div
+                className={`flex flex-col gap-4 transition-opacity ${
+                  isPureMode ? 'opacity-55' : 'opacity-100'
+                }`}
+              >
               {/* Slim Soundscape Blend Bar (Ambient <-> Lo-Fi) */}
               <div className="flex flex-col gap-1.5 px-3.5 py-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]">
                 <div className="flex items-baseline justify-between gap-2 font-mono-tech text-[11px]">
@@ -1240,12 +1475,38 @@ export function LabModal({
                   </div>
                 </div>
               </section>
+              </div>
             </div>
           ) : null}
 
           {/* TAB 3: NEURAL (Binaural Beats + Neural AM Pulse + Session Behavior) */}
           {activeTab === 'neural' ? (
             <div className="flex flex-col gap-4">
+              {isPureMode ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[2px] border border-[var(--accent)]/50 bg-[var(--accent-wash)]">
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.09em] text-[var(--accent)]">
+                      Silenced in Pure mode
+                    </span>
+                    <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
+                      Pure plays atmosphere &amp; noise only for quiet rest
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectMode('relax')}
+                    className="appearance-none h-7 px-2.5 rounded-[2px] border border-[var(--accent)] bg-[var(--paper)] font-mono-tech text-[11px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+                  >
+                    Switch to Drift
+                  </button>
+                </div>
+              ) : null}
+
+              <div
+                className={`flex flex-col gap-4 transition-opacity ${
+                  isPureMode ? 'opacity-55' : 'opacity-100'
+                }`}
+              >
               {/* Binaural Beats Section */}
               <section
                 aria-label="Binaural Beats"
@@ -1507,6 +1768,7 @@ export function LabModal({
                   ariaLabel="Toggle Pomodoro Auto-Calm on Break"
                 />
               </section>
+              </div>
             </div>
           ) : null}
         </div>

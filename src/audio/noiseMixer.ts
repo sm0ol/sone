@@ -1,7 +1,9 @@
 import {
   ATMOSPHERE_KEYS,
+  DEFAULT_NOISE_TONE,
   type AtmosphereKey,
   type NoiseMixerConfig,
+  type NoiseToneConfig,
 } from '../types/audio';
 import { clamp, createSeamlessStereoBuffer, smoothParam } from './utils';
 
@@ -109,6 +111,69 @@ function sanitizeNoiseConfig(config: Partial<NoiseMixerConfig>): NoiseMixerConfi
   };
 }
 
+function sanitizeNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
+  if (!raw) {
+    return {
+      warmth: DEFAULT_NOISE_TONE.warmth,
+      motion: DEFAULT_NOISE_TONE.motion,
+      perSound: {},
+    };
+  }
+  const perSound: NoiseToneConfig['perSound'] = {};
+  if (raw.perSound) {
+    for (const key of ATMOSPHERE_KEYS) {
+      const entry = raw.perSound[key];
+      if (!entry) continue;
+      const clean: { tone?: number; motion?: number } = {};
+      if (typeof entry.tone === 'number' && Number.isFinite(entry.tone)) {
+        clean.tone = clamp(entry.tone, 0, 1);
+      }
+      if (typeof entry.motion === 'number' && Number.isFinite(entry.motion)) {
+        clean.motion = clamp(entry.motion, 0, 1);
+      }
+      if (clean.tone !== undefined || clean.motion !== undefined) {
+        perSound[key] = clean;
+      }
+    }
+  }
+  return {
+    warmth: clamp(raw.warmth ?? DEFAULT_NOISE_TONE.warmth, 0, 1),
+    motion: clamp(raw.motion ?? DEFAULT_NOISE_TONE.motion, 0, 1),
+    perSound,
+  };
+}
+
+function expLerp(minHz: number, maxHz: number, t: number): number {
+  const u = clamp(t, 0, 1);
+  return minHz * Math.pow(maxHz / minHz, u);
+}
+
+/**
+ * 2-segment logarithmic filter curve hitting minHz @ 0, midHz @ 0.5, and maxHz @ 1.0 cleanly.
+ */
+function expLerp3(minHz: number, midHz: number, maxHz: number, t: number): number {
+  const u = clamp(t, 0, 1);
+  if (u <= 0.5) {
+    return expLerp(minHz, midHz, u * 2);
+  }
+  return expLerp(midHz, maxHz, (u - 0.5) * 2);
+}
+
+/**
+ * Maps effective motion [0, 1] cleanly:
+ * - <= 0.02 ("Still"): strictly 0 (rock-steady sleep blanket)
+ * - 0.5 ("Balanced"): exact midVal
+ * - 1.0 ("Drift"): expressive maxVal
+ */
+function motionScale(effMotion: number, midVal: number, maxVal: number): number {
+  const m = clamp(effMotion, 0, 1);
+  if (m <= 0.02) return 0;
+  if (m <= 0.5) {
+    return midVal * ((m - 0.02) / 0.48);
+  }
+  return midVal + (maxVal - midVal) * ((m - 0.5) / 0.5);
+}
+
 /**
  * 0 KB procedural stereo noise & ambient texture generator (10 studio-grade channels).
  *
@@ -134,11 +199,53 @@ export class NoiseMixer {
   private readonly lfos: OscillatorNode[] = [];
 
   // Lazy start flags for channel-specific LFOs & real Fire recording state
+  private brownLfosStarted = false;
+  private pinkLfosStarted = false;
+  private whiteLfosStarted = false;
   private rainLfosStarted = false;
   private windLfosStarted = false;
   private wavesLfosStarted = false;
   private fireSampleState: FireSampleState = 'idle';
   private fireAbortController: AbortController | null = null;
+
+  // Real-time Warmth (tone) & Motion sculpting node references across all 10 channels
+  private readonly brownFilter: BiquadFilterNode;
+  private readonly brownTiltShelf: BiquadFilterNode;
+  private readonly brownSwellGain: GainNode;
+  private readonly brownSwellDepth: GainNode;
+  private readonly brownPanDepth: GainNode;
+
+  private readonly pinkLp: BiquadFilterNode;
+  private readonly pinkSwellGain: GainNode;
+  private readonly pinkSwellDepth: GainNode;
+  private readonly pinkPanDepth: GainNode;
+
+  private readonly whiteLp: BiquadFilterNode;
+  private readonly whiteSwellGain: GainNode;
+  private readonly whiteSwellDepth: GainNode;
+  private readonly whitePanDepth: GainNode;
+
+  private readonly rainLp: BiquadFilterNode;
+  private readonly rainSwellGain: GainNode;
+  private readonly rainSwellDepth: GainNode;
+  private readonly rainPanDepth: GainNode;
+
+  private readonly vinylLp: BiquadFilterNode;
+  private readonly fireLp: BiquadFilterNode;
+
+  private readonly windFilterL: BiquadFilterNode;
+  private readonly windFilterR: BiquadFilterNode;
+  private readonly windDepthL: GainNode;
+  private readonly windDepthR: GainNode;
+  private readonly windAirLp: BiquadFilterNode;
+  private readonly windPanDepth: GainNode;
+
+  private readonly wavesLp: BiquadFilterNode;
+  private readonly wavesSwellGain: GainNode;
+  private readonly wavesSwellDepth: GainNode;
+  private readonly wavesPanDepth: GainNode;
+
+  private readonly thunderLp: BiquadFilterNode;
 
   // Singing bowl real-time bronze synthesizer (lazy-started on first bowl > 0.005)
   private readonly bowlGain: GainNode;
@@ -152,6 +259,7 @@ export class NoiseMixer {
   private running = false;
   private disposed = false;
   private config: NoiseMixerConfig = { ...DEFAULT_NOISE_CONFIG };
+  private toneConfig: NoiseToneConfig = sanitizeNoiseTone(DEFAULT_NOISE_TONE);
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
@@ -161,23 +269,96 @@ export class NoiseMixer {
     this.outputNode.channelCount = 2;
     this.outputNode.channelCountMode = 'explicit';
 
-    // 1. Brown Noise: warm 460 Hz low-pass
+    // 1. Brown Noise: warm low-shelf tilt + sweepable LP + optional slow cabin breath/pan
     const brownGain = ctx.createGain();
     brownGain.gain.value = 0;
+    const brownTiltShelf = ctx.createBiquadFilter();
+    brownTiltShelf.type = 'lowshelf';
+    brownTiltShelf.frequency.value = 180;
+    brownTiltShelf.gain.value = 0;
     const brownFilter = ctx.createBiquadFilter();
     brownFilter.type = 'lowpass';
     brownFilter.frequency.value = 460;
     brownFilter.Q.value = 0.55;
-    brownGain.connect(brownFilter);
-    brownFilter.connect(this.outputNode);
-    this.extraNodes.push(brownFilter);
+    const brownSwellGain = ctx.createGain();
+    brownSwellGain.gain.value = 0.97;
+    const brownSwellLfo = ctx.createOscillator();
+    brownSwellLfo.type = 'sine';
+    brownSwellLfo.frequency.value = 0.075;
+    const brownSwellDepth = ctx.createGain();
+    brownSwellDepth.gain.value = 0.06;
+    brownSwellLfo.connect(brownSwellDepth);
+    brownSwellDepth.connect(brownSwellGain.gain);
+    const brownPanner = ctx.createStereoPanner();
+    const brownPanLfo = ctx.createOscillator();
+    brownPanLfo.type = 'sine';
+    brownPanLfo.frequency.value = 0.052;
+    const brownPanDepth = ctx.createGain();
+    brownPanDepth.gain.value = 0.1;
+    brownPanLfo.connect(brownPanDepth);
+    brownPanDepth.connect(brownPanner.pan);
+    brownGain.connect(brownTiltShelf);
+    brownTiltShelf.connect(brownFilter);
+    brownFilter.connect(brownSwellGain);
+    brownSwellGain.connect(brownPanner);
+    brownPanner.connect(this.outputNode);
+    this.brownTiltShelf = brownTiltShelf;
+    this.brownFilter = brownFilter;
+    this.brownSwellGain = brownSwellGain;
+    this.brownSwellDepth = brownSwellDepth;
+    this.brownPanDepth = brownPanDepth;
+    this.extraNodes.push(
+      brownTiltShelf,
+      brownFilter,
+      brownSwellGain,
+      brownSwellDepth,
+      brownPanner,
+      brownPanDepth
+    );
+    this.lfos.push(brownSwellLfo, brownPanLfo);
 
-    // 2. Pink Noise: clean stereo direct
+    // 2. Pink Noise: dedicated sweepable velvet LP + optional slow breath/pan
     const pinkGain = ctx.createGain();
     pinkGain.gain.value = 0;
-    pinkGain.connect(this.outputNode);
+    const pinkLp = ctx.createBiquadFilter();
+    pinkLp.type = 'lowpass';
+    pinkLp.frequency.value = 4200;
+    pinkLp.Q.value = 0.55;
+    const pinkSwellGain = ctx.createGain();
+    pinkSwellGain.gain.value = 0.97;
+    const pinkSwellLfo = ctx.createOscillator();
+    pinkSwellLfo.type = 'sine';
+    pinkSwellLfo.frequency.value = 0.071;
+    const pinkSwellDepth = ctx.createGain();
+    pinkSwellDepth.gain.value = 0.06;
+    pinkSwellLfo.connect(pinkSwellDepth);
+    pinkSwellDepth.connect(pinkSwellGain.gain);
+    const pinkPanner = ctx.createStereoPanner();
+    const pinkPanLfo = ctx.createOscillator();
+    pinkPanLfo.type = 'sine';
+    pinkPanLfo.frequency.value = 0.056;
+    const pinkPanDepth = ctx.createGain();
+    pinkPanDepth.gain.value = 0.1;
+    pinkPanLfo.connect(pinkPanDepth);
+    pinkPanDepth.connect(pinkPanner.pan);
+    pinkGain.connect(pinkLp);
+    pinkLp.connect(pinkSwellGain);
+    pinkSwellGain.connect(pinkPanner);
+    pinkPanner.connect(this.outputNode);
+    this.pinkLp = pinkLp;
+    this.pinkSwellGain = pinkSwellGain;
+    this.pinkSwellDepth = pinkSwellDepth;
+    this.pinkPanDepth = pinkPanDepth;
+    this.extraNodes.push(
+      pinkLp,
+      pinkSwellGain,
+      pinkSwellDepth,
+      pinkPanner,
+      pinkPanDepth
+    );
+    this.lfos.push(pinkSwellLfo, pinkPanLfo);
 
-    // 3. White Noise: silky soft air masking (220 Hz HP + 7.2 kHz LP)
+    // 3. White Noise: silky soft air masking (220 Hz HP + sweepable LP + optional slow breath/pan)
     const whiteGain = ctx.createGain();
     whiteGain.gain.value = 0;
     const whiteHp = ctx.createBiquadFilter();
@@ -186,12 +367,43 @@ export class NoiseMixer {
     whiteHp.Q.value = 0.6;
     const whiteLp = ctx.createBiquadFilter();
     whiteLp.type = 'lowpass';
-    whiteLp.frequency.value = 7200;
+    whiteLp.frequency.value = 6400;
     whiteLp.Q.value = 0.55;
+    const whiteSwellGain = ctx.createGain();
+    whiteSwellGain.gain.value = 0.97;
+    const whiteSwellLfo = ctx.createOscillator();
+    whiteSwellLfo.type = 'sine';
+    whiteSwellLfo.frequency.value = 0.078;
+    const whiteSwellDepth = ctx.createGain();
+    whiteSwellDepth.gain.value = 0.06;
+    whiteSwellLfo.connect(whiteSwellDepth);
+    whiteSwellDepth.connect(whiteSwellGain.gain);
+    const whitePanner = ctx.createStereoPanner();
+    const whitePanLfo = ctx.createOscillator();
+    whitePanLfo.type = 'sine';
+    whitePanLfo.frequency.value = 0.049;
+    const whitePanDepth = ctx.createGain();
+    whitePanDepth.gain.value = 0.1;
+    whitePanLfo.connect(whitePanDepth);
+    whitePanDepth.connect(whitePanner.pan);
     whiteGain.connect(whiteHp);
     whiteHp.connect(whiteLp);
-    whiteLp.connect(this.outputNode);
-    this.extraNodes.push(whiteHp, whiteLp);
+    whiteLp.connect(whiteSwellGain);
+    whiteSwellGain.connect(whitePanner);
+    whitePanner.connect(this.outputNode);
+    this.whiteLp = whiteLp;
+    this.whiteSwellGain = whiteSwellGain;
+    this.whiteSwellDepth = whiteSwellDepth;
+    this.whitePanDepth = whitePanDepth;
+    this.extraNodes.push(
+      whiteHp,
+      whiteLp,
+      whiteSwellGain,
+      whiteSwellDepth,
+      whitePanner,
+      whitePanDepth
+    );
+    this.lfos.push(whiteSwellLfo, whitePanLfo);
 
     // 4. Rain: 650 Hz – 5.8 kHz airy bed + wind-gust swell + stereo sway
     const rainGain = ctx.createGain();
@@ -226,6 +438,10 @@ export class NoiseMixer {
     rainLp.connect(rainSwellGain);
     rainSwellGain.connect(rainPanner);
     rainPanner.connect(this.outputNode);
+    this.rainLp = rainLp;
+    this.rainSwellGain = rainSwellGain;
+    this.rainSwellDepth = rainSwellDepth;
+    this.rainPanDepth = rainPanDepth;
     this.extraNodes.push(
       rainHp,
       rainLp,
@@ -245,9 +461,10 @@ export class NoiseMixer {
     vinylLp.Q.value = 0.5;
     vinylGain.connect(vinylLp);
     vinylLp.connect(this.outputNode);
+    this.vinylLp = vinylLp;
     this.extraNodes.push(vinylLp);
 
-    // 6. Fire: clean transparent 52 Hz HP -> 12 kHz gentle LP for authentic real fireplace warmth
+    // 6. Fire: clean transparent 52 Hz HP -> sweepable gentle LP for authentic real fireplace warmth
     const fireGain = ctx.createGain();
     fireGain.gain.value = 0;
     const fireHp = ctx.createBiquadFilter();
@@ -256,11 +473,12 @@ export class NoiseMixer {
     fireHp.Q.value = 0.7;
     const fireLp = ctx.createBiquadFilter();
     fireLp.type = 'lowpass';
-    fireLp.frequency.value = 12000;
+    fireLp.frequency.value = 7000;
     fireLp.Q.value = 0.5;
     fireGain.connect(fireHp);
     fireHp.connect(fireLp);
     fireLp.connect(this.outputNode);
+    this.fireLp = fireLp;
     this.extraNodes.push(fireHp, fireLp);
 
     // 7. Wind: sweeping pine-forest stereo gusts (0.055 Hz L / 0.082 Hz R sweeping 240–1150 Hz + pan drift)
@@ -318,6 +536,12 @@ export class NoiseMixer {
     windAirLp.connect(windAirGain);
     windAirGain.connect(windPanner);
     windPanner.connect(this.outputNode);
+    this.windFilterL = windFilterL;
+    this.windFilterR = windFilterR;
+    this.windDepthL = windDepthL;
+    this.windDepthR = windDepthR;
+    this.windAirLp = windAirLp;
+    this.windPanDepth = windPanDepth;
     this.extraNodes.push(
       windSplitter,
       windFilterL,
@@ -333,13 +557,22 @@ export class NoiseMixer {
     );
     this.lfos.push(windLfoL, windLfoR, windPanLfo);
 
-    // 8. Waves: slow rolling ocean surf with gentle shoreline stereo drift
+    // 8. Waves: slow rolling ocean surf with gentle shoreline swell & stereo drift
     const wavesGain = ctx.createGain();
     wavesGain.gain.value = 0;
     const wavesLp = ctx.createBiquadFilter();
     wavesLp.type = 'lowpass';
     wavesLp.frequency.value = 4600;
     wavesLp.Q.value = 0.55;
+    const wavesSwellGain = ctx.createGain();
+    wavesSwellGain.gain.value = 0.97;
+    const wavesSwellLfo = ctx.createOscillator();
+    wavesSwellLfo.type = 'sine';
+    wavesSwellLfo.frequency.value = 0.068;
+    const wavesSwellDepth = ctx.createGain();
+    wavesSwellDepth.gain.value = 0.06;
+    wavesSwellLfo.connect(wavesSwellDepth);
+    wavesSwellDepth.connect(wavesSwellGain.gain);
     const wavesPanner = ctx.createStereoPanner();
     const wavesPanLfo = ctx.createOscillator();
     wavesPanLfo.type = 'sine';
@@ -349,10 +582,21 @@ export class NoiseMixer {
     wavesPanLfo.connect(wavesPanDepth);
     wavesPanDepth.connect(wavesPanner.pan);
     wavesGain.connect(wavesLp);
-    wavesLp.connect(wavesPanner);
+    wavesLp.connect(wavesSwellGain);
+    wavesSwellGain.connect(wavesPanner);
     wavesPanner.connect(this.outputNode);
-    this.extraNodes.push(wavesLp, wavesPanner, wavesPanDepth);
-    this.lfos.push(wavesPanLfo);
+    this.wavesLp = wavesLp;
+    this.wavesSwellGain = wavesSwellGain;
+    this.wavesSwellDepth = wavesSwellDepth;
+    this.wavesPanDepth = wavesPanDepth;
+    this.extraNodes.push(
+      wavesLp,
+      wavesSwellGain,
+      wavesSwellDepth,
+      wavesPanner,
+      wavesPanDepth
+    );
+    this.lfos.push(wavesSwellLfo, wavesPanLfo);
 
     // 9. Thunder: distant 35–240 Hz low-passed storm roll (layers cleanly under Rain)
     const thunderGain = ctx.createGain();
@@ -368,6 +612,7 @@ export class NoiseMixer {
     thunderGain.connect(thunderHp);
     thunderHp.connect(thunderLp);
     thunderLp.connect(this.outputNode);
+    this.thunderLp = thunderLp;
     this.extraNodes.push(thunderHp, thunderLp);
 
     // 10. Singing Bowl: continuous Tibetan bronze overtone shimmer (lazy-started oscillators)
@@ -398,6 +643,13 @@ export class NoiseMixer {
         buffer: null,
         buildBuffer: () => this.buildBrownBuffer(),
         trim: 0.42,
+        onStartExtra: (now) => {
+          if (!this.brownLfosStarted) {
+            brownSwellLfo.start(now);
+            brownPanLfo.start(now);
+            this.brownLfosStarted = true;
+          }
+        },
       },
       pink: {
         key: 'pink',
@@ -406,6 +658,13 @@ export class NoiseMixer {
         buffer: null,
         buildBuffer: () => this.buildPinkBuffer(),
         trim: 0.24,
+        onStartExtra: (now) => {
+          if (!this.pinkLfosStarted) {
+            pinkSwellLfo.start(now);
+            pinkPanLfo.start(now);
+            this.pinkLfosStarted = true;
+          }
+        },
       },
       white: {
         key: 'white',
@@ -414,6 +673,13 @@ export class NoiseMixer {
         buffer: null,
         buildBuffer: () => this.buildWhiteBuffer(),
         trim: 0.16,
+        onStartExtra: (now) => {
+          if (!this.whiteLfosStarted) {
+            whiteSwellLfo.start(now);
+            whitePanLfo.start(now);
+            this.whiteLfosStarted = true;
+          }
+        },
       },
       rain: {
         key: 'rain',
@@ -471,6 +737,7 @@ export class NoiseMixer {
         trim: 0.42,
         onStartExtra: (now) => {
           if (!this.wavesLfosStarted) {
+            wavesSwellLfo.start(now);
             wavesPanLfo.start(now);
             this.wavesLfosStarted = true;
           }
@@ -491,13 +758,18 @@ export class NoiseMixer {
     return this.outputNode;
   }
 
-  start(config: NoiseMixerConfig): void {
+  start(
+    config: NoiseMixerConfig,
+    toneConfig: NoiseToneConfig = DEFAULT_NOISE_TONE
+  ): void {
     if (this.disposed) return;
     this.config = sanitizeNoiseConfig(config);
+    this.toneConfig = sanitizeNoiseTone(toneConfig);
     this.running = true;
 
     const now = this.ctx.currentTime;
     this.ensureActiveChannelsStarted(now);
+    this.applyToneAndMotion(0.08);
     this.applyGains(0.06);
   }
 
@@ -514,14 +786,129 @@ export class NoiseMixer {
     }
   }
 
-  update(config: NoiseMixerConfig, isPlaying: boolean): void {
+  update(
+    config: NoiseMixerConfig,
+    isPlaying: boolean,
+    toneConfig: NoiseToneConfig = DEFAULT_NOISE_TONE
+  ): void {
     if (this.disposed) return;
     this.config = sanitizeNoiseConfig(config);
+    this.toneConfig = sanitizeNoiseTone(toneConfig);
+    this.applyToneAndMotion(0.08);
     if (isPlaying) {
       this.running = true;
       this.ensureActiveChannelsStarted(this.ctx.currentTime);
       this.applyGains(0.055);
     }
+  }
+
+  private getEffectiveSculpt(key: AtmosphereKey): { effTone: number; effMotion: number } {
+    const entry = this.toneConfig.perSound[key];
+    const baseTone = clamp(entry?.tone ?? 0.5, 0, 1);
+    const baseMotion = clamp(entry?.motion ?? 0.5, 0, 1);
+    return {
+      effTone: clamp(baseTone + (this.toneConfig.warmth - 0.5), 0, 1),
+      effMotion: clamp(baseMotion + (this.toneConfig.motion - 0.5), 0, 1),
+    };
+  }
+
+  /**
+   * Click-free real-time Warmth (exponential tone filters) & Motion (Still <-> Drift LFO scaling)
+   * across all 10 atmosphere channels.
+   */
+  private applyToneAndMotion(tau = 0.08): void {
+    const now = this.ctx.currentTime;
+
+    // 1. Brown: 160 Hz -> 460 Hz -> 1350 Hz + warm lowshelf tilt (+2.5 dB -> 0 dB -> -1.5 dB)
+    const brown = this.getEffectiveSculpt('brown');
+    const brownCutoff = expLerp3(160, 460, 1350, brown.effTone);
+    const brownShelfDb =
+      brown.effTone <= 0.5
+        ? 2.5 * (1 - brown.effTone * 2)
+        : -1.5 * ((brown.effTone - 0.5) * 2);
+    const brownSwell = motionScale(brown.effMotion, 0.06, 0.18);
+    const brownPan = motionScale(brown.effMotion, 0.1, 0.3);
+    smoothParam(this.brownFilter.frequency, brownCutoff, now, tau);
+    smoothParam(this.brownTiltShelf.gain, brownShelfDb, now, tau);
+    smoothParam(this.brownSwellGain.gain, 1 - brownSwell * 0.45, now, tau);
+    smoothParam(this.brownSwellDepth.gain, brownSwell, now, tau);
+    smoothParam(this.brownPanDepth.gain, brownPan, now, tau);
+
+    // 2. Pink: 550 Hz -> 4200 Hz -> 12500 Hz + slow breath/pan
+    const pink = this.getEffectiveSculpt('pink');
+    const pinkSwell = motionScale(pink.effMotion, 0.06, 0.18);
+    const pinkPan = motionScale(pink.effMotion, 0.1, 0.3);
+    smoothParam(this.pinkLp.frequency, expLerp3(550, 4200, 12500, pink.effTone), now, tau);
+    smoothParam(this.pinkSwellGain.gain, 1 - pinkSwell * 0.45, now, tau);
+    smoothParam(this.pinkSwellDepth.gain, pinkSwell, now, tau);
+    smoothParam(this.pinkPanDepth.gain, pinkPan, now, tau);
+
+    // 3. White: 1400 Hz -> 6400 Hz -> 14500 Hz + slow breath/pan
+    const white = this.getEffectiveSculpt('white');
+    const whiteSwell = motionScale(white.effMotion, 0.06, 0.18);
+    const whitePan = motionScale(white.effMotion, 0.1, 0.3);
+    smoothParam(this.whiteLp.frequency, expLerp3(1400, 6400, 14500, white.effTone), now, tau);
+    smoothParam(this.whiteSwellGain.gain, 1 - whiteSwell * 0.45, now, tau);
+    smoothParam(this.whiteSwellDepth.gain, whiteSwell, now, tau);
+    smoothParam(this.whitePanDepth.gain, whitePan, now, tau);
+
+    // 4. Rain: 1500 Hz -> 5800 Hz -> 11500 Hz + wind-gust swell & stereo sway
+    const rain = this.getEffectiveSculpt('rain');
+    const rainSwell = motionScale(rain.effMotion, 0.2, 0.28);
+    const rainPan = motionScale(rain.effMotion, 0.24, 0.38);
+    smoothParam(this.rainLp.frequency, expLerp3(1500, 5800, 11500, rain.effTone), now, tau);
+    smoothParam(this.rainSwellGain.gain, 0.96 - rainSwell * 0.4, now, tau);
+    smoothParam(this.rainSwellDepth.gain, rainSwell, now, tau);
+    smoothParam(this.rainPanDepth.gain, rainPan, now, tau);
+
+    // 5. Vinyl: 2200 Hz -> 7800 Hz -> 13500 Hz
+    const vinyl = this.getEffectiveSculpt('vinyl');
+    smoothParam(this.vinylLp.frequency, expLerp3(2200, 7800, 13500, vinyl.effTone), now, tau);
+
+    // 6. Fire: 1800 Hz -> 7000 Hz -> 13000 Hz
+    const fire = this.getEffectiveSculpt('fire');
+    smoothParam(this.fireLp.frequency, expLerp3(1800, 7000, 13000, fire.effTone), now, tau);
+
+    // 7. Wind: 260/300 Hz -> 640/720 Hz -> 1350/1500 Hz + safe sweep depth (>= 120 Hz floor)
+    const wind = this.getEffectiveSculpt('wind');
+    const windBaseL = expLerp3(260, 640, 1350, wind.effTone);
+    const windBaseR = expLerp3(300, 720, 1500, wind.effTone);
+    const windSweepFactor = motionScale(wind.effMotion, 1.0, 1.32);
+    const windDepthL = Math.min(
+      410 * (windBaseL / 640) * windSweepFactor,
+      Math.max(0, windBaseL - 120)
+    );
+    const windDepthR = Math.min(
+      430 * (windBaseR / 720) * windSweepFactor,
+      Math.max(0, windBaseR - 120)
+    );
+    const windPan = motionScale(wind.effMotion, 0.28, 0.38);
+    smoothParam(this.windFilterL.frequency, windBaseL, now, tau);
+    smoothParam(this.windFilterR.frequency, windBaseR, now, tau);
+    smoothParam(this.windDepthL.gain, windDepthL, now, tau);
+    smoothParam(this.windDepthR.gain, windDepthR, now, tau);
+    smoothParam(this.windAirLp.frequency, expLerp3(900, 2200, 4800, wind.effTone), now, tau);
+    smoothParam(this.windPanDepth.gain, windPan, now, tau);
+
+    // 8. Waves: 850 Hz -> 4600 Hz -> 10500 Hz + shoreline swell & stereo drift
+    const waves = this.getEffectiveSculpt('waves');
+    const wavesSwell = motionScale(waves.effMotion, 0.06, 0.2);
+    const wavesPan = motionScale(waves.effMotion, 0.22, 0.36);
+    smoothParam(this.wavesLp.frequency, expLerp3(850, 4600, 10500, waves.effTone), now, tau);
+    smoothParam(this.wavesSwellGain.gain, 1 - wavesSwell * 0.45, now, tau);
+    smoothParam(this.wavesSwellDepth.gain, wavesSwell, now, tau);
+    smoothParam(this.wavesPanDepth.gain, wavesPan, now, tau);
+
+    // 9. Thunder: 105 Hz -> 240 Hz -> 560 Hz
+    const thunder = this.getEffectiveSculpt('thunder');
+    smoothParam(this.thunderLp.frequency, expLerp3(105, 240, 560, thunder.effTone), now, tau);
+
+    // 10. Singing Bowl: 420 Hz -> 2400 Hz -> 6800 Hz + shimmer breath depth
+    const bowl = this.getEffectiveSculpt('bowl');
+    const bowlSwell = motionScale(bowl.effMotion, 0.12, 0.24);
+    smoothParam(this.bowlFilter.frequency, expLerp3(420, 2400, 6800, bowl.effTone), now, tau);
+    smoothParam(this.bowlSwellGain.gain, 0.96 - bowlSwell * 0.5, now, tau);
+    smoothParam(this.bowlSwellDepth.gain, bowlSwell, now, tau);
   }
 
   /**

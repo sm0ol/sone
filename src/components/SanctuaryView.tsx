@@ -4,6 +4,7 @@ import type { TimerState } from '../hooks/useTimer';
 import {
   ATMOSPHERE_CATALOG,
   ATMOSPHERE_KEYS,
+  DEFAULT_NOISE_TONE,
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   type AtmosphereKey,
@@ -30,6 +31,8 @@ interface SanctuaryViewProps {
   onNextVariation: () => void;
   onSoundscapeBalanceChange: (balance: number) => void;
   onDepthChange: (depth: number) => void;
+  onNoiseWarmthChange: (warmth: number) => void;
+  onNoiseMotionChange: (motion: number) => void;
   onIntensityChange?: (level: IntensityLevel) => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
   pinnedAtmospheres?: readonly AtmosphereKey[];
@@ -55,8 +58,14 @@ interface SanctuaryViewProps {
 
 export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
 
-/** Strictly ordered left-to-right from calmest -> sharpest frequency */
-const HERO_MODES: MentalMode[] = ['relax', 'focus', 'adhd-beta', 'adhd-gamma'];
+/** Strictly ordered left-to-right from 0 Hz stillness -> 40 Hz lucid */
+const HERO_MODES: MentalMode[] = [
+  'pure',
+  'relax',
+  'focus',
+  'adhd-beta',
+  'adhd-gamma',
+];
 
 /**
  * Pure-SVG sculptural micro-wave signatures padded safely inside viewBox="0 0 64 28"
@@ -66,6 +75,11 @@ const MODE_MICRO_WAVES: Record<
   MentalMode,
   { primary: string; secondary: string }
 > = {
+  // Pure: whisper-calm organic horizon line with delicate mist echo beneath
+  pure: {
+    primary: 'M 7 14.4 C 21 13.8, 43 13.8, 57 14.4',
+    secondary: 'M 12 16.6 C 24 16.3, 40 16.3, 52 16.6',
+  },
   // Drift: wide, unhurried horizon swell
   relax: {
     primary:
@@ -190,6 +204,8 @@ export function SanctuaryView({
   onNextVariation,
   onSoundscapeBalanceChange,
   onDepthChange,
+  onNoiseWarmthChange,
+  onNoiseMotionChange,
   onNoiseChange,
   pinnedAtmospheres = DEFAULT_PINNED_ATMOSPHERES,
   onMasterVolumeChange,
@@ -212,10 +228,12 @@ export function SanctuaryView({
   onToggleNotifications,
 }: SanctuaryViewProps) {
   const [hoveredMode, setHoveredMode] = useState<MentalMode | null>(null);
+  const isPureMode = config.mode === 'pure';
+  const noiseTone = config.noiseTone ?? DEFAULT_NOISE_TONE;
   const depthValue = getContinuousDepth(config);
   const timerChip = getTimerChipValue(timerState);
-  const isTimed = timerState.mode !== 'infinite';
-  const isPomodoro = timerState.mode === 'pomodoro';
+  const isTimed = !isPureMode && timerState.mode !== 'infinite';
+  const isPomodoro = !isPureMode && timerState.mode === 'pomodoro';
   const isHeldVisual =
     timerHeld ||
     (isPlaying && !timerState.isRunning && timerState.progress > 0);
@@ -341,11 +359,11 @@ export function SanctuaryView({
     <main className="mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 pb-6 sm:pb-8 flex flex-col justify-between gap-6 sm:gap-8">
       {/* Top Focus Block */}
       <div className="flex flex-col gap-5 sm:gap-7">
-        {/* 1. Wordless Frequency-Ordered Micro-Wave Selector (Drift -> Steady -> Pulse -> Lucid) */}
+        {/* 1. Wordless Frequency-Ordered Micro-Wave Selector (Pure -> Drift -> Steady -> Pulse -> Lucid) */}
         <div className="flex flex-col items-center gap-2">
           <nav
             aria-label="Mental Mode"
-            className="flex flex-nowrap items-center justify-center gap-x-5 sm:gap-x-10"
+            className="flex flex-nowrap items-center justify-center gap-x-3 sm:gap-x-9"
             onMouseLeave={() => setHoveredMode(null)}
           >
             {HERO_MODES.map((modeId) => {
@@ -371,7 +389,7 @@ export function SanctuaryView({
                   onBlur={() =>
                     setHoveredMode((prev) => (prev === modeId ? null : prev))
                   }
-                  className="mode-sig-btn appearance-none flex flex-col items-center gap-1.5 px-1 py-1 cursor-pointer bg-transparent border-0"
+                  className="mode-sig-btn appearance-none flex flex-col items-center gap-1.5 px-0.5 sm:px-1 py-1 cursor-pointer bg-transparent border-0"
                 >
                   <svg
                     width="64"
@@ -379,7 +397,7 @@ export function SanctuaryView({
                     viewBox="0 0 64 28"
                     fill="none"
                     aria-hidden="true"
-                    className="mode-microwave ink-multiply w-[56px] sm:w-[66px] h-[28px] overflow-hidden shrink-0"
+                    className="mode-microwave ink-multiply w-[48px] sm:w-[64px] h-[28px] overflow-hidden shrink-0"
                   >
                     {/* Pure-SVG 3-layer capillary ink soak (zero CSS blur -> zero iOS Safari seam) */}
                     <path
@@ -463,61 +481,65 @@ export function SanctuaryView({
 
             <ConcentricPlaySeal
               isPlaying={isPlaying}
-              timerMode={timerState.mode}
+              timerMode={isPureMode ? 'infinite' : timerState.mode}
               timerPhase={timerState.phase}
-              timerRunning={timerState.isRunning}
-              timerHeld={timerHeld}
-              progress={timerState.progress}
+              timerRunning={!isPureMode && timerState.isRunning}
+              timerHeld={!isPureMode && timerHeld}
+              progress={isPureMode ? 0 : timerState.progress}
               onTogglePlay={onTogglePlay}
             />
 
             <div className="justify-self-start pl-4 sm:pl-5">
-              <button
-                type="button"
-                onClick={onNextVariation}
-                disabled={!isPlaying}
-                tabIndex={isPlaying ? 0 : -1}
-                aria-label="Next variation"
-                title="Next variation"
-                aria-hidden={!isPlaying}
-                className={`btn-ink-skip ${
-                  isPlaying
-                    ? 'opacity-100'
-                    : 'opacity-0 pointer-events-none'
-                }`}
-              >
-                <svg
-                  viewBox="0 0 28 24"
-                  className="h-5 w-6 overflow-visible"
-                  fill="currentColor"
-                  aria-hidden="true"
+              {!isPureMode ? (
+                <button
+                  type="button"
+                  onClick={onNextVariation}
+                  disabled={!isPlaying}
+                  tabIndex={isPlaying ? 0 : -1}
+                  aria-label="Next variation"
+                  title="Next variation"
+                  aria-hidden={!isPlaying}
+                  className={`btn-ink-skip ${
+                    isPlaying
+                      ? 'opacity-100'
+                      : 'opacity-0 pointer-events-none'
+                  }`}
                 >
-                  <g filter="url(#ink-bleed)">
-                    {/* Soft capillary outer ink halo */}
-                    <path
-                      d="M 4.2 5.4 C 6.8 7.5 10.6 9.8 13.6 11.9 C 10.7 14.3 7.1 16.7 4.4 18.8 C 4.9 14.6 4.8 9.6 4.2 5.4 Z"
-                      opacity="0.22"
-                    />
-                    <path
-                      d="M 13.8 5.2 C 16.6 7.4 20.5 9.9 23.8 12.1 C 20.4 14.4 16.8 16.8 14.0 18.9 C 14.5 14.7 14.4 9.4 13.8 5.2 Z"
-                      opacity="0.22"
-                    />
-                    {/* Hand-inked slightly irregular double chevrons */}
-                    <path
-                      d="M 5.0 6.3 C 7.5 8.1 10.3 10.1 12.8 12.0 C 10.2 13.9 7.6 15.9 5.2 17.8 C 5.5 14.2 5.4 9.8 5.0 6.3 Z"
-                      opacity="0.88"
-                    />
-                    <path
-                      d="M 14.6 6.1 C 17.2 8.0 20.1 10.1 22.8 12.0 C 20.0 14.0 17.3 16.0 14.8 17.9 C 15.1 14.3 15.0 9.6 14.6 6.1 Z"
-                      opacity="0.88"
-                    />
-                  </g>
-                </svg>
-              </button>
+                  <svg
+                    viewBox="0 0 28 24"
+                    className="h-5 w-6 overflow-visible"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <g filter="url(#ink-bleed)">
+                      {/* Soft capillary outer ink halo */}
+                      <path
+                        d="M 4.2 5.4 C 6.8 7.5 10.6 9.8 13.6 11.9 C 10.7 14.3 7.1 16.7 4.4 18.8 C 4.9 14.6 4.8 9.6 4.2 5.4 Z"
+                        opacity="0.22"
+                      />
+                      <path
+                        d="M 13.8 5.2 C 16.6 7.4 20.5 9.9 23.8 12.1 C 20.4 14.4 16.8 16.8 14.0 18.9 C 14.5 14.7 14.4 9.4 13.8 5.2 Z"
+                        opacity="0.22"
+                      />
+                      {/* Hand-inked slightly irregular double chevrons */}
+                      <path
+                        d="M 5.0 6.3 C 7.5 8.1 10.3 10.1 12.8 12.0 C 10.2 13.9 7.6 15.9 5.2 17.8 C 5.5 14.2 5.4 9.8 5.0 6.3 Z"
+                        opacity="0.88"
+                      />
+                      <path
+                        d="M 14.6 6.1 C 17.2 8.0 20.1 10.1 22.8 12.0 C 20.0 14.0 17.3 16.0 14.8 17.9 C 15.1 14.3 15.0 9.6 14.6 6.1 Z"
+                        opacity="0.88"
+                      />
+                    </g>
+                  </svg>
+                </button>
+              ) : null}
             </div>
           </div>
 
-          {/* Smoothly Collapsible Readout Row (ZERO duplicate Start/Pause button — tap digits to hold/resume!) */}
+          {!isPureMode ? (
+            <>
+              {/* Smoothly Collapsible Readout Row (ZERO duplicate Start/Pause button — tap digits to hold/resume!) */}
           <div
             aria-hidden={!isTimed}
             className={`grid w-full transition-[grid-template-rows,opacity] duration-300 ease-out ${
@@ -726,6 +748,8 @@ export function SanctuaryView({
               </div>
             </div>
           ) : null}
+            </>
+          ) : null}
         </section>
 
         <TaperedRule />
@@ -735,26 +759,51 @@ export function SanctuaryView({
           aria-label="Soundscape Controls"
           className="flex flex-col md:flex-row md:items-center md:justify-center gap-7 md:gap-5 lg:gap-7 py-1"
         >
-          {/* Rotary Ink Dials (Soundscape & Depth) */}
+          {/* Rotary Ink Dials (Pure Bedside Warmth & Motion OR Focus Soundscape & Depth) */}
           <div className="grid grid-cols-2 gap-2 sm:gap-10 md:gap-3 lg:gap-5 items-start justify-items-center max-w-[560px] md:max-w-none w-full md:w-auto mx-auto md:mx-0">
-            <RotaryInkDial
-              label="Soundscape"
-              leftLabel="Ambient"
-              rightLabel="Lo-Fi"
-              value={soundscapeBalance}
-              onChange={onSoundscapeBalanceChange}
-              ariaLabel="Soundscape balance from Ambient to Lo-Fi"
-              className="w-full md:w-[154px] lg:w-[168px]"
-            />
-            <RotaryInkDial
-              label="Depth"
-              leftLabel="Subtle"
-              rightLabel="Strong"
-              value={depthValue}
-              onChange={onDepthChange}
-              ariaLabel="Focus depth from Subtle to Strong"
-              className="w-full md:w-[154px] lg:w-[168px]"
-            />
+            {isPureMode ? (
+              <>
+                <RotaryInkDial
+                  label="Warmth"
+                  leftLabel="Deep"
+                  rightLabel="Bright"
+                  value={noiseTone.warmth}
+                  onChange={onNoiseWarmthChange}
+                  ariaLabel="Atmosphere warmth from Deep to Bright"
+                  className="w-full md:w-[154px] lg:w-[168px]"
+                />
+                <RotaryInkDial
+                  label="Motion"
+                  leftLabel="Still"
+                  rightLabel="Drift"
+                  value={noiseTone.motion}
+                  onChange={onNoiseMotionChange}
+                  ariaLabel="Atmosphere motion from Still to Drift"
+                  className="w-full md:w-[154px] lg:w-[168px]"
+                />
+              </>
+            ) : (
+              <>
+                <RotaryInkDial
+                  label="Soundscape"
+                  leftLabel="Ambient"
+                  rightLabel="Lo-Fi"
+                  value={soundscapeBalance}
+                  onChange={onSoundscapeBalanceChange}
+                  ariaLabel="Soundscape balance from Ambient to Lo-Fi"
+                  className="w-full md:w-[154px] lg:w-[168px]"
+                />
+                <RotaryInkDial
+                  label="Depth"
+                  leftLabel="Subtle"
+                  rightLabel="Strong"
+                  value={depthValue}
+                  onChange={onDepthChange}
+                  ariaLabel="Focus depth from Subtle to Strong"
+                  className="w-full md:w-[154px] lg:w-[168px]"
+                />
+              </>
+            )}
           </div>
 
           {/* Fading Vertical Hairline Divider: [Dials] | [Faders] (Desktop md+) */}

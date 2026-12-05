@@ -30,9 +30,12 @@ import {
 import { encodeMixToHash } from './storage/durability';
 import {
   ATMOSPHERE_KEYS,
+  DEFAULT_NOISE_TONE,
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   MODE_PRESETS,
+  type AtmosphereKey,
+  type AtmosphereVoiceSculpt,
   type AudioMixConfig,
   type BinauralConfig,
   type MentalMode,
@@ -61,12 +64,25 @@ import {
 } from './utils/pwa';
 
 function cloneConfig(config: AudioMixConfig): AudioMixConfig {
+  const srcTone = config.noiseTone ?? DEFAULT_NOISE_TONE;
+  const perSound: NonNullable<AudioMixConfig['noiseTone']>['perSound'] = {};
+  for (const key of ATMOSPHERE_KEYS) {
+    const entry = srcTone.perSound?.[key];
+    if (entry) {
+      perSound[key] = { ...entry };
+    }
+  }
   return {
     ...config,
     music: { ...config.music },
     binaural: { ...config.binaural },
     neural: { ...config.neural },
     noise: { ...config.noise },
+    noiseTone: {
+      warmth: srcTone.warmth,
+      motion: srcTone.motion,
+      perSound,
+    },
   };
 }
 
@@ -626,14 +642,125 @@ export function App() {
     [audio.setConfig, triggerUiFoley],
   );
 
+  const pinnedAtmospheresRef = useRef(persistence.pinnedAtmospheres);
+  pinnedAtmospheresRef.current = persistence.pinnedAtmospheres;
+
+  const handleNoiseWarmthChange = useCallback(
+    (rawWarmth: number) => {
+      const warmth = Math.max(0, Math.min(1, rawWarmth));
+      audio.setConfig((prev) => {
+        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
+        return {
+          ...prev,
+          noiseTone: {
+            warmth: Math.round(warmth * 1000) / 1000,
+            motion: cur.motion,
+            perSound: cur.perSound,
+          },
+        };
+      });
+    },
+    [audio.setConfig],
+  );
+
+  const handleNoiseMotionChange = useCallback(
+    (rawMotion: number) => {
+      const motion = Math.max(0, Math.min(1, rawMotion));
+      audio.setConfig((prev) => {
+        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
+        return {
+          ...prev,
+          noiseTone: {
+            warmth: cur.warmth,
+            motion: Math.round(motion * 1000) / 1000,
+            perSound: cur.perSound,
+          },
+        };
+      });
+    },
+    [audio.setConfig],
+  );
+
+  const handlePerSoundSculptChange = useCallback(
+    (key: AtmosphereKey, patch: Partial<AtmosphereVoiceSculpt>) => {
+      audio.setConfig((prev) => {
+        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
+        const existing = cur.perSound?.[key] ?? {};
+        const nextEntry: Partial<AtmosphereVoiceSculpt> = { ...existing };
+        if (typeof patch.tone === 'number' && Number.isFinite(patch.tone)) {
+          nextEntry.tone = Math.round(Math.max(0, Math.min(1, patch.tone)) * 1000) / 1000;
+        }
+        if (typeof patch.motion === 'number' && Number.isFinite(patch.motion)) {
+          nextEntry.motion =
+            Math.round(Math.max(0, Math.min(1, patch.motion)) * 1000) / 1000;
+        }
+        return {
+          ...prev,
+          noiseTone: {
+            warmth: cur.warmth,
+            motion: cur.motion,
+            perSound: {
+              ...cur.perSound,
+              [key]: nextEntry,
+            },
+          },
+        };
+      });
+    },
+    [audio.setConfig],
+  );
+
+  const handleResetPerSoundSculpt = useCallback(
+    (key: AtmosphereKey) => {
+      audio.setConfig((prev) => {
+        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
+        if (!cur.perSound || !(key in cur.perSound)) {
+          return prev;
+        }
+        const nextPerSound = { ...cur.perSound };
+        delete nextPerSound[key];
+        return {
+          ...prev,
+          noiseTone: {
+            warmth: cur.warmth,
+            motion: cur.motion,
+            perSound: nextPerSound,
+          },
+        };
+      });
+    },
+    [audio.setConfig],
+  );
+
   const handleSelectMode = useCallback(
     (mode: MentalMode) => {
       if (mode !== configRef.current.mode) {
         triggerUiFoley('mode');
       }
+      if (mode === 'pure') {
+        timerSetMode('infinite');
+        setTimerHeld(false);
+        const hadAnyNoise = ATMOSPHERE_KEYS.some(
+          (k) => (configRef.current.noise[k] ?? 0) > 0.005,
+        );
+        audio.applyMode('pure');
+        if (!hadAnyNoise) {
+          const preferredKey: AtmosphereKey =
+            pinnedAtmospheresRef.current[0] ?? 'brown';
+          audio.setConfig((prev) => ({
+            ...prev,
+            noise: {
+              ...prev.noise,
+              brown: preferredKey === 'brown' ? 0.42 : 0,
+              [preferredKey]: 0.42,
+            },
+          }));
+        }
+        return;
+      }
       audio.applyMode(mode);
     },
-    [audio.applyMode, triggerUiFoley],
+    [audio.applyMode, audio.setConfig, timerSetMode, triggerUiFoley],
   );
 
   const handleNextVariation = useCallback(() => {
@@ -848,7 +975,7 @@ export function App() {
 
   const activeLabCustomCount = useMemo(() => {
     let count = 0;
-    const { music, noise } = audio.config;
+    const { music, noise, noiseTone } = audio.config;
     if (!music.drumsEnabled) count += 1;
     if (music.lofiGroove !== 'auto') count += 1;
     if (music.lofiTimbre !== 'auto') count += 1;
@@ -863,6 +990,20 @@ export function App() {
       'bowl',
     ] as const) {
       if ((noise[extraKey] ?? 0) > 0.005) count += 1;
+    }
+    if (noiseTone?.perSound) {
+      for (const key of ATMOSPHERE_KEYS) {
+        const entry = noiseTone.perSound[key];
+        if (!entry) continue;
+        const customTone =
+          typeof entry.tone === 'number' && Math.abs(entry.tone - 0.5) > 0.015;
+        const customMotion =
+          typeof entry.motion === 'number' &&
+          Math.abs(entry.motion - 0.5) > 0.015;
+        if (customTone || customMotion) {
+          count += 1;
+        }
+      }
     }
     const pins = persistence.pinnedAtmospheres;
     if (
@@ -918,6 +1059,8 @@ export function App() {
           onNextVariation={handleNextVariation}
           onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
           onDepthChange={handleDepthChange}
+          onNoiseWarmthChange={handleNoiseWarmthChange}
+          onNoiseMotionChange={handleNoiseMotionChange}
           onIntensityChange={handleIntensityChange}
           onNoiseChange={handleNoiseChange}
           pinnedAtmospheres={persistence.pinnedAtmospheres}
@@ -1048,7 +1191,12 @@ export function App() {
         telemetry={audio.telemetry}
         isPlaying={audio.isPlaying}
         onTogglePlay={handleTogglePlay}
+        onSelectMode={handleSelectMode}
         onNoiseChange={handleNoiseChange}
+        onNoiseWarmthChange={handleNoiseWarmthChange}
+        onNoiseMotionChange={handleNoiseMotionChange}
+        onPerSoundSculptChange={handlePerSoundSculptChange}
+        onResetPerSoundSculpt={handleResetPerSoundSculpt}
         onMusicChange={handleMusicChange}
         onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
         onBinauralChange={handleBinauralChange}

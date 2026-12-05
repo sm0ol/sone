@@ -1,4 +1,4 @@
-export type MentalMode = 'focus' | 'adhd-beta' | 'adhd-gamma' | 'relax';
+export type MentalMode = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
 
 export type SoundSourceMode = 'ambient' | 'lofi' | 'hybrid';
 
@@ -42,6 +42,11 @@ export interface ModeMeta {
 }
 
 export const MODE_META: Record<MentalMode, ModeMeta> = {
+  pure: {
+    name: 'Pure',
+    cue: 'Atmosphere & noise only',
+    shortCue: 'Pure atmosphere',
+  },
   focus: {
     name: 'Steady',
     cue: 'Deep sustained work',
@@ -257,6 +262,28 @@ export interface MusicConfig {
   ambientChapter: AmbientChapterSetting;
 }
 
+export interface AtmosphereVoiceSculpt {
+  /** Tone / Warmth in [0, 1]: 0 = ultra-deep warm, 0.5 = balanced, 1 = crisp bright */
+  tone: number;
+  /** Motion / Breath in [0, 1]: 0 = 100% still sleep blanket, 0.5 = gentle breath, 1 = expressive drift */
+  motion: number;
+}
+
+export interface NoiseToneConfig {
+  /** Master bedside Warmth dial (0 = Deep, 0.5 = Balanced, 1 = Bright) */
+  warmth: number;
+  /** Master bedside Motion dial (0 = Still, 0.5 = Balanced, 1 = Drift) */
+  motion: number;
+  /** Per-sound optional fine-tuning baselines edited inside The Lab */
+  perSound: Partial<Record<AtmosphereKey, Partial<AtmosphereVoiceSculpt>>>;
+}
+
+export const DEFAULT_NOISE_TONE: NoiseToneConfig = {
+  warmth: 0.5,
+  motion: 0.5,
+  perSound: {},
+};
+
 export interface AudioMixConfig {
   mode: MentalMode;
   masterVolume: number; // 0 - 1
@@ -264,6 +291,7 @@ export interface AudioMixConfig {
   binaural: BinauralConfig;
   neural: NeuralDspConfig;
   noise: NoiseMixerConfig;
+  noiseTone?: NoiseToneConfig;
 }
 
 export interface SavedPreset {
@@ -311,6 +339,54 @@ export interface AudioTelemetry {
 }
 
 export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
+  pure: {
+    mode: 'pure',
+    masterVolume: 0.78,
+    music: {
+      source: 'ambient',
+      hybridBalance: 0,
+      volume: 0.72,
+      bpm: 70,
+      brightness: 0.5,
+      keyIndex: 0,
+      drumsEnabled: true,
+      lofiGroove: 'auto',
+      lofiTimbre: 'auto',
+      melodyEnabled: true,
+      ambientChapter: 'auto',
+    },
+    binaural: {
+      enabled: false,
+      beatHz: 8,
+      carrierHz: 174,
+      harmonicLock: true,
+      toneStyle: 'velvet',
+      volume: 0,
+    },
+    neural: {
+      enabled: false,
+      modRateHz: 6,
+      depth: 0,
+      spatialMotion: false,
+    },
+    noise: {
+      brown: 0.42,
+      pink: 0,
+      white: 0,
+      rain: 0,
+      vinyl: 0,
+      fire: 0,
+      wind: 0,
+      waves: 0,
+      thunder: 0,
+      bowl: 0,
+    },
+    noiseTone: {
+      warmth: 0.46,
+      motion: 0.22,
+      perSound: {},
+    },
+  },
   focus: {
     mode: 'focus',
     masterVolume: 0.78,

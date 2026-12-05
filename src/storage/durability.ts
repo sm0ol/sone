@@ -1,17 +1,22 @@
 import {
+  ATMOSPHERE_KEYS,
+  DEFAULT_NOISE_TONE,
   MODE_PRESETS,
   type AmbientChapterSetting,
+  type AtmosphereKey,
+  type AtmosphereVoiceSculpt,
   type AudioMixConfig,
   type BinauralToneStyle,
   type FocusSessionRecord,
   type LofiGrooveSetting,
   type LofiTimbreSetting,
   type MentalMode,
+  type NoiseToneConfig,
   type SavedPreset,
   type SoundSourceMode,
   type TimerMode,
 } from '../types/audio';
-import { db, ensureDatabaseReady, getKv, setKv } from './db';
+import { cloneNoiseTone, db, ensureDatabaseReady, getKv, setKv } from './db';
 
 export interface StorageStatus {
   persisted: boolean;
@@ -21,6 +26,7 @@ export interface StorageStatus {
 }
 
 const VALID_MENTAL_MODES: readonly MentalMode[] = [
+  'pure',
   'focus',
   'adhd-beta',
   'adhd-gamma',
@@ -155,6 +161,44 @@ function readClampedNumber(
 
 function readBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
+}
+
+function sanitizeNoiseTone(
+  raw: unknown,
+  fallback?: NoiseToneConfig,
+): NoiseToneConfig {
+  const base = cloneNoiseTone(fallback ?? DEFAULT_NOISE_TONE);
+  if (!isRecord(raw)) {
+    return base;
+  }
+
+  const perSound: Partial<Record<AtmosphereKey, Partial<AtmosphereVoiceSculpt>>> =
+    {};
+  if (isRecord(raw.perSound)) {
+    for (const key of ATMOSPHERE_KEYS) {
+      const entry = raw.perSound[key];
+      if (!isRecord(entry)) continue;
+      const sanitizedEntry: Partial<AtmosphereVoiceSculpt> = {};
+      if (typeof entry.tone === 'number' && Number.isFinite(entry.tone)) {
+        sanitizedEntry.tone = roundTo(clamp(entry.tone, 0, 1), 3);
+      }
+      if (typeof entry.motion === 'number' && Number.isFinite(entry.motion)) {
+        sanitizedEntry.motion = roundTo(clamp(entry.motion, 0, 1), 3);
+      }
+      if (
+        sanitizedEntry.tone !== undefined ||
+        sanitizedEntry.motion !== undefined
+      ) {
+        perSound[key] = sanitizedEntry;
+      }
+    }
+  }
+
+  return {
+    warmth: roundTo(readClampedNumber(raw.warmth, 0, 1, base.warmth), 3),
+    motion: roundTo(readClampedNumber(raw.motion, 0, 1, base.motion), 3),
+    perSound,
+  };
 }
 
 /**
@@ -310,6 +354,10 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
         3,
       ),
     },
+    noiseTone: sanitizeNoiseTone(
+      raw.noiseTone,
+      base.noiseTone ?? DEFAULT_NOISE_TONE,
+    ),
   };
 }
 
@@ -603,6 +651,12 @@ function fromBase64Url(token: string): string | null {
   }
 }
 
+type CompactNoiseTone = [
+  number,
+  number,
+  Partial<Record<AtmosphereKey, [number | null, number | null]>>?,
+];
+
 interface CompactMixPayload {
   v: 1;
   m: MentalMode;
@@ -634,9 +688,80 @@ interface CompactMixPayload {
     number?,
     number?,
   ];
+  nt?: CompactNoiseTone;
+}
+
+function encodeCompactNoiseTone(
+  raw?: NoiseToneConfig,
+): CompactNoiseTone | undefined {
+  const nt = cloneNoiseTone(raw);
+  const warmth = roundTo(clamp(nt.warmth, 0, 1), 3);
+  const motion = roundTo(clamp(nt.motion, 0, 1), 3);
+
+  const perSoundCompact: Partial<
+    Record<AtmosphereKey, [number | null, number | null]>
+  > = {};
+  let hasPerSound = false;
+
+  for (const key of ATMOSPHERE_KEYS) {
+    const entry = nt.perSound[key];
+    if (!entry) continue;
+    const t =
+      entry.tone !== undefined ? roundTo(clamp(entry.tone, 0, 1), 3) : null;
+    const mo =
+      entry.motion !== undefined ? roundTo(clamp(entry.motion, 0, 1), 3) : null;
+    const tNonDefault = t !== null && Math.abs(t - 0.5) > 0.005;
+    const mNonDefault = mo !== null && Math.abs(mo - 0.5) > 0.005;
+    if (tNonDefault || mNonDefault) {
+      perSoundCompact[key] = [
+        tNonDefault ? t : null,
+        mNonDefault ? mo : null,
+      ];
+      hasPerSound = true;
+    }
+  }
+
+  const masterNonDefault =
+    Math.abs(warmth - 0.5) > 0.005 || Math.abs(motion - 0.5) > 0.005;
+  if (!masterNonDefault && !hasPerSound) {
+    return undefined;
+  }
+
+  return hasPerSound ? [warmth, motion, perSoundCompact] : [warmth, motion];
+}
+
+function decodeCompactNoiseTone(raw: unknown): NoiseToneConfig | undefined {
+  if (!Array.isArray(raw) || raw.length < 2) {
+    return undefined;
+  }
+  const perSound: Partial<Record<AtmosphereKey, Partial<AtmosphereVoiceSculpt>>> =
+    {};
+  const rawMap = raw[2];
+  if (isRecord(rawMap)) {
+    for (const key of ATMOSPHERE_KEYS) {
+      const tuple = rawMap[key];
+      if (!Array.isArray(tuple)) continue;
+      const entry: Partial<AtmosphereVoiceSculpt> = {};
+      if (typeof tuple[0] === 'number' && Number.isFinite(tuple[0])) {
+        entry.tone = tuple[0];
+      }
+      if (typeof tuple[1] === 'number' && Number.isFinite(tuple[1])) {
+        entry.motion = tuple[1];
+      }
+      if (entry.tone !== undefined || entry.motion !== undefined) {
+        perSound[key] = entry;
+      }
+    }
+  }
+  return sanitizeNoiseTone({
+    warmth: raw[0],
+    motion: raw[1],
+    perSound,
+  });
 }
 
 function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
+  const nt = encodeCompactNoiseTone(config.noiseTone);
   return {
     v: 1,
     m: config.mode,
@@ -680,6 +805,7 @@ function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
       roundTo(clamp(config.noise.thunder, 0, 1), 3),
       roundTo(clamp(config.noise.bowl, 0, 1), 3),
     ],
+    ...(nt ? { nt } : {}),
   };
 }
 
@@ -711,6 +837,8 @@ function fromCompactPayload(raw: unknown): AudioMixConfig | null {
   ) {
     return null;
   }
+
+  const decodedNoiseTone = decodeCompactNoiseTone(raw.nt);
 
   return sanitizeAudioMixConfig({
     mode: raw.m,
@@ -754,6 +882,7 @@ function fromCompactPayload(raw: unknown): AudioMixConfig | null {
       thunder: no[8] ?? 0,
       bowl: no[9] ?? 0,
     },
+    ...(decodedNoiseTone ? { noiseTone: decodedNoiseTone } : {}),
   });
 }
 

@@ -6,7 +6,13 @@ interface PressingsManifest {
   tracks?: unknown[];
 }
 
-const VALID_MODES = new Set<MentalMode>(['focus', 'adhd-beta', 'adhd-gamma', 'relax']);
+const VALID_MODES = new Set<MentalMode>([
+  'pure',
+  'focus',
+  'adhd-beta',
+  'adhd-gamma',
+  'relax',
+]);
 
 function resolvePressingUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
