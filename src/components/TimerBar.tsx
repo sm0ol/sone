@@ -530,7 +530,7 @@ export function SoneHeader({
 
   return (
     <>
-      {/* Hidden fixed safe-area-inset-top pixel probe for exact iOS lift-off height */}
+      {/* Hidden fixed safe-area + macOS titlebar pixel probe for exact lift-off height */}
       <div
         ref={safeTopProbeRef}
         aria-hidden="true"
@@ -539,13 +539,14 @@ export function SoneHeader({
           top: 0,
           left: 0,
           width: 0,
-          height: 'env(safe-area-inset-top, 0px)',
+          height:
+            'calc(env(safe-area-inset-top, 0px) + var(--mac-titlebar-inset, 0px))',
           pointerEvents: 'none',
           visibility: 'hidden',
         }}
       />
 
-      <header className="w-full relative z-20">
+      <header className="sone-app-header w-full relative z-20">
         <div
           ref={headerInnerRef}
           className={`mx-auto w-full px-4 sm:px-8 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${maxWidthClass}`}
@@ -671,7 +672,7 @@ export function SoneHeader({
         ref={floatingLogoRef}
         aria-hidden={!isFloating}
         style={{
-          top: 'env(safe-area-inset-top, 0px)',
+          top: 'calc(env(safe-area-inset-top, 0px) + var(--mac-titlebar-inset, 0px))',
           visibility: logoOverlayActive ? 'visible' : 'hidden',
         }}
         className={`fixed left-0 z-30 w-[28px] h-[20px] will-change-transform ${
@@ -697,7 +698,7 @@ export function SoneHeader({
           ref={floatingLabRef}
           aria-hidden={!isFloating}
           style={{
-            top: 'env(safe-area-inset-top, 0px)',
+            top: 'calc(env(safe-area-inset-top, 0px) + var(--mac-titlebar-inset, 0px))',
             visibility: labOverlayActive ? 'visible' : 'hidden',
           }}
           className={`fixed left-0 z-30 w-[17px] h-[17px] will-change-transform ${
@@ -720,7 +721,7 @@ export function SoneHeader({
         ref={floatingCelestialRef}
         aria-hidden={!isFloating}
         style={{
-          top: 'env(safe-area-inset-top, 0px)',
+          top: 'calc(env(safe-area-inset-top, 0px) + var(--mac-titlebar-inset, 0px))',
           visibility: celOverlayActive ? 'visible' : 'hidden',
         }}
         className={`fixed left-0 z-30 w-3.5 h-3.5 will-change-transform ${

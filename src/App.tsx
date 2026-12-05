@@ -27,6 +27,11 @@ import {
   formatMinutesHHMM,
   getCurrentLocalMinutes,
 } from './lighting/celestial';
+import {
+  isMacNativeApp,
+  postMacState,
+  registerMacBridgeActions,
+} from './native/macBridge';
 import { encodeMixToHash } from './storage/durability';
 import {
   ATMOSPHERE_KEYS,
@@ -142,6 +147,7 @@ export function App() {
   const notificationsEnabled =
     notifPermission === 'granted' && notifPrefEnabled;
 
+  const isMacApp = useMemo(() => isMacNativeApp(), []);
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
 
   useEffect(() => {
@@ -985,6 +991,99 @@ export function App() {
     window.setTimeout(() => setShareCopied(false), 2000);
   }, [audio.config, showToast]);
 
+  // Register native macOS WKWebView bridge actions (window.__soneBridge)
+  const macActionsRef = useRef<{
+    togglePlay: () => void;
+    play: () => void;
+    pause: () => void;
+    setMode: (mode: MentalMode) => void;
+    nextVariation: () => void;
+    setMasterVolume: (volume: number) => void;
+    togglePomodoro: () => void;
+    openLab: () => void;
+  }>({
+    togglePlay: () => {},
+    play: () => {},
+    pause: () => {},
+    setMode: () => {},
+    nextVariation: () => {},
+    setMasterVolume: () => {},
+    togglePomodoro: () => {},
+    openLab: () => {},
+  });
+
+  macActionsRef.current = {
+    togglePlay: handleTogglePlay,
+    play: () => {
+      if (!isPlayingRef.current) {
+        handleTogglePlay();
+      }
+    },
+    pause: () => {
+      if (isPlayingRef.current) {
+        handleTogglePlay();
+      }
+    },
+    setMode: handleSelectMode,
+    nextVariation: handleNextVariation,
+    setMasterVolume: handleMasterVolumeChange,
+    togglePomodoro: () => {
+      handleTimerModeChange(
+        timerStateRef.current.mode === 'pomodoro' ? 'infinite' : 'pomodoro',
+      );
+    },
+    openLab: () => {
+      setLabOpen(true);
+    },
+  };
+
+  useEffect(() => {
+    return registerMacBridgeActions({
+      togglePlay: () => macActionsRef.current.togglePlay(),
+      play: () => macActionsRef.current.play(),
+      pause: () => macActionsRef.current.pause(),
+      setMode: (mode) => macActionsRef.current.setMode(mode),
+      nextVariation: () => macActionsRef.current.nextVariation(),
+      setMasterVolume: (volume) => macActionsRef.current.setMasterVolume(volume),
+      togglePomodoro: () => macActionsRef.current.togglePomodoro(),
+      openLab: () => macActionsRef.current.openLab(),
+    });
+  }, []);
+
+  // Sync live playback, mode, timer & circadian palette snapshot to Swift Mac Menu Bar shell
+  useEffect(() => {
+    const modeMeta = MODE_META[audio.config.mode];
+    postMacState({
+      isPlaying: audio.isPlaying,
+      mode: audio.config.mode,
+      modeName: modeMeta.name,
+      modeCue: modeMeta.cue,
+      masterVolume: audio.config.masterVolume,
+      timerMode: timer.state.mode,
+      timerPhase: timer.state.phase,
+      timerRunning: timer.state.isRunning,
+      formattedTime: timer.state.formattedTime,
+      skyPhase: celestial.phaseLabel,
+      paperBase: celestial.paperBase,
+      inkHex: celestial.ink,
+      accentHex: celestial.accent,
+      rustHex: celestial.rust,
+    });
+  }, [
+    audio.isPlaying,
+    audio.config.mode,
+    audio.config.masterVolume,
+    timer.state.mode,
+    timer.state.phase,
+    timer.state.isRunning,
+    timer.state.formattedTime,
+    celestial.phaseLabel,
+    celestial.paperBase,
+    celestial.ink,
+    celestial.accent,
+    celestial.rust,
+  ]);
+
   const activeLabCustomCount = useMemo(() => {
     let count = 0;
     const { music, noise, noiseTone } = audio.config;
@@ -1050,7 +1149,7 @@ export function App() {
           liveClock={liveClock}
           onLiveClockChange={setLiveClock}
           onMinutesChange={setMinutesOfDay}
-          pipSupported={pip.isSupported}
+          pipSupported={!isMacApp && pip.isSupported}
           pipOpen={pip.isOpen}
           onTogglePiP={() => {
             void pip.togglePiP({ width: 364, height: 116 });

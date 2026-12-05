@@ -1,3 +1,4 @@
+import { isMacNativeApp } from '../native/macBridge';
 import type { FocusSessionRecord, MentalMode } from '../types/audio';
 
 const NOTIFICATIONS_ENABLED_KEY = 'sone:notifications-enabled';
@@ -344,6 +345,15 @@ export function registerSoneServiceWorker(opts: {
   isAudioPlaying: () => boolean;
   onUpdateReady?: () => void;
 }): () => void {
+  if (
+    isMacNativeApp() ||
+    (typeof window !== 'undefined' &&
+      window.location.protocol !== 'https:' &&
+      window.location.protocol !== 'http:')
+  ) {
+    return () => {};
+  }
+
   const meta = import.meta as ImportMeta & {
     env?: { PROD?: boolean; BASE_URL?: string };
   };

@@ -30,6 +30,9 @@ body {
   --font-mono: 'Courier Prime', ui-monospace, 'Courier New', monospace;
   --font-sans: var(--font-mono);
 
+  /* Native macOS WKWebView transparent titlebar inset */
+  --mac-titlebar-inset: 0px;
+
   /* @ui-sdk/core Design Token Overrides (Zero shadows, zero pure black/white) */
   --ui-background: var(--paper-elevated);
   --ui-foreground: var(--ink);
@@ -75,6 +78,14 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
+}
+
+html.is-macos-app {
+  --mac-titlebar-inset: 26px;
+}
+
+html.is-macos-app header.sone-app-header {
+  padding-top: var(--mac-titlebar-inset);
 }
 
 .font-display {
