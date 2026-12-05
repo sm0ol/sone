@@ -1,9 +1,7 @@
 import SwiftUI
 
-/// Refined, slimmed-down Acoustic Print Menu Bar Remote.
-/// Mirrors Sone's exact Sanctuary craft: subtle cotton-paper fibers, tapered hairline rules,
-/// wordless 5 micro-waves, sculptural Play Seal, custom letterpress volume fader,
-/// and a clean Open escape hatch — zero system white toggles or settings clutter.
+/// Companion macOS Menu Bar Remote — designed as the exact visual twin of Sone's iOS Lock Screen Live Activity.
+/// Glanceable Companion Surface: Live Activity == macOS Menu Bar == Widgets.
 struct SonePopoverView: View {
     @ObservedObject var state: SoneState
 
@@ -22,50 +20,99 @@ struct SonePopoverView: View {
         hoveredMode ?? state.mode
     }
 
+    private var isPomodoro: Bool {
+        state.mode != .pure && state.timerMode == "pomodoro"
+    }
+
+    /// Forest pine in daylight, warm vermilion-rust in Pomodoro or Moonlit slate — matching iOS Live Activity & glass.
+    private var activeTint: Color {
+        (isPomodoro || state.isDarkSky) ? state.rustColor : state.accentColor
+    }
+
     var body: some View {
         ZStack {
             // Tactile circadian cotton rag paper + delicate ink-speck fibers
             CottonPaperBackdrop(paper: state.paperColor, ink: state.inkColor)
 
-            VStack(spacing: 13) {
-                // 1. Quiet Editorial Header: Brand + Clean Open Escape Hatch
-                HStack(alignment: .center) {
-                    HStack(spacing: 7) {
-                        SoneMiniMark(
-                            playing: state.isPlaying,
-                            accent: state.accentColor,
-                            ink: state.inkColor,
-                            rust: state.rustColor
-                        )
-                        .frame(width: 24, height: 24)
+            VStack(spacing: 12) {
+                // 1. Live-Activity Companion Header: Circular Emblem + Sone — Mode + Live/Countdown Readout
+                HStack(alignment: .center, spacing: 11) {
+                    SoneEmblemMark(
+                        mode: captionMode,
+                        playing: state.isPlaying,
+                        ink: state.inkColor,
+                        accent: state.accentColor,
+                        rust: state.rustColor
+                    )
+                    .frame(width: 36, height: 36)
 
-                        Text("Sone")
-                            .font(.custom("Georgia", size: 17.5))
-                            .foregroundColor(state.inkColor)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text("Sone")
+                                .font(.custom("Georgia-Bold", size: 15.5))
+                                .foregroundColor(state.inkColor)
+                            Text("—")
+                                .font(.custom("Georgia", size: 13.5))
+                                .foregroundColor(state.inkColor.opacity(0.40))
+                            Text(captionMode.displayName)
+                                .font(.custom("Georgia", size: 15))
+                                .foregroundColor(
+                                    hoveredMode != nil && hoveredMode != state.mode
+                                        ? state.inkColor
+                                        : activeTint
+                                )
+                        }
+                        .lineLimit(1)
+
+                        Text(captionMode.shortCue)
+                            .font(.custom("Georgia-Italic", size: 12))
+                            .foregroundColor(state.inkColor.opacity(0.66))
+                            .lineLimit(1)
                     }
 
-                    Spacer()
+                    Spacer(minLength: 6)
 
-                    Button(action: onOpenWindow) {
-                        HStack(spacing: 4) {
-                            Text("Open")
-                                .font(.system(size: 11, design: .monospaced))
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 9.5, weight: .regular))
+                    // Right readout: Countdown + WORK/BREAK when timed, or LIVE/PAUSED + SKY PHASE
+                    Button(action: {
+                        if state.mode != .pure {
+                            onTogglePomodoro()
                         }
-                        .foregroundColor(state.inkColor.opacity(0.76))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 2)
-                                .stroke(state.inkColor.opacity(0.22), lineWidth: 0.9)
-                        )
+                    }) {
+                        VStack(alignment: .trailing, spacing: 2) {
+                            if state.isTimedActive {
+                                Text(state.formattedTime)
+                                    .font(.system(size: 18, weight: .medium, design: .monospaced))
+                                    .foregroundColor(state.isPlaying ? state.inkColor : state.inkColor.opacity(0.62))
+                            } else {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(state.isPlaying ? activeTint : state.inkColor.opacity(0.30))
+                                        .frame(width: 6, height: 6)
+                                    Text(state.isPlaying ? "LIVE" : "PAUSED")
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                        .tracking(0.8)
+                                        .foregroundColor(
+                                            state.isPlaying
+                                                ? activeTint
+                                                : state.inkColor.opacity(0.55)
+                                        )
+                                }
+                            }
+
+                            Text(
+                                isPomodoro && state.isTimedActive
+                                    ? (state.timerPhase == "break" ? "BREAK" : "WORK")
+                                    : state.skyPhase.uppercased()
+                            )
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                            .tracking(0.9)
+                            .foregroundColor(state.inkColor.opacity(0.52))
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Open Sone window")
+                    .help(state.mode == .pure ? state.skyPhase : (isPomodoro ? "Switch to infinite listening" : "Start 25m Pomodoro"))
                 }
-
-                taperedRule
 
                 // Optional live call-pause status whisper
                 if state.pausedForCall {
@@ -86,180 +133,105 @@ struct SonePopoverView: View {
                     )
                 }
 
-                // 2. Wordless 5 Micro-Waves (Zero boxes, zero sub-labels — pure Acoustic Print)
-                VStack(spacing: 6) {
-                    HStack(spacing: 8) {
-                        ForEach(SoneMode.allCases) { mode in
-                            let selected = state.mode == mode
-                            let hovered = hoveredMode == mode
-                            Button(action: { onSelectMode(mode) }) {
-                                ZStack {
-                                    // Subtle capillary ink soak halo on active wave
-                                    if selected {
-                                        ModeMicroWave(mode: mode)
-                                            .stroke(
-                                                state.accentColor.opacity(0.18),
-                                                style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round)
-                                            )
-                                            .frame(width: 38, height: 18)
-                                    }
-
-                                    ModeMicroWave(mode: mode)
-                                        .stroke(
-                                            selected
-                                                ? state.accentColor
-                                                : state.inkColor.opacity(hovered ? 0.78 : 0.36),
-                                            style: StrokeStyle(
-                                                lineWidth: selected ? 1.55 : 1.15,
-                                                lineCap: .round,
-                                                lineJoin: .round
-                                            )
-                                        )
-                                        .frame(width: 38, height: 18)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                                .contentShape(Rectangle())
+                // 2. Live-Activity Progress Thread / Capillary Wave + Tactile Capsule Transport
+                HStack(spacing: 10) {
+                    if state.isTimedActive {
+                        GeometryReader { geo in
+                            let w = max(1, geo.size.width)
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(state.inkColor.opacity(0.16))
+                                    .frame(height: 2.5)
+                                Capsule()
+                                    .fill(activeTint.opacity(0.90))
+                                    .frame(width: max(3, w * state.timerProgress), height: 2.5)
                             }
-                            .buttonStyle(.plain)
-                            .onHover { inside in
-                                hoveredMode = inside ? mode : (hoveredMode == mode ? nil : hoveredMode)
-                            }
-                            .help("\(mode.displayName) — \(mode.shortCue)")
+                            .frame(maxHeight: .infinity, alignment: .center)
                         }
+                        .frame(height: 16)
+                    } else {
+                        SoneCapillaryWave(cycles: modeWaveCycles(state.mode))
+                            .stroke(
+                                activeTint.opacity(state.isPlaying ? 0.78 : 0.34),
+                                style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
+                            )
+                            .frame(height: 14)
                     }
 
-                    // Single quiet editorial caption
-                    HStack(spacing: 5) {
-                        Text(captionMode.displayName)
-                            .font(.custom("Georgia", size: 13))
-                            .foregroundColor(hoveredMode != nil && hoveredMode != state.mode ? state.inkColor : state.accentColor)
-                        Text("—")
-                            .font(.custom("Georgia", size: 11.5))
-                            .foregroundColor(state.inkColor.opacity(0.38))
-                        Text(captionMode.shortCue)
-                            .font(.custom("Georgia-Italic", size: 12))
-                            .foregroundColor(state.inkColor.opacity(0.62))
-                    }
-                    .lineLimit(1)
-                }
-
-                // 3. Sculptural Center Play Seal + Quiet Flanking Actions
-                HStack(spacing: 16) {
-                    // Left slot: minimal Pomodoro toggle / live readout (hidden in Pure)
-                    Group {
-                        if state.mode != .pure {
-                            Button(action: onTogglePomodoro) {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(state.timerMode == "pomodoro" ? state.rustColor : Color.clear)
-                                        .overlay(
-                                            Circle().stroke(
-                                                state.timerMode == "pomodoro" ? state.rustColor : state.inkColor.opacity(0.4),
-                                                lineWidth: 1
-                                            )
-                                        )
-                                        .frame(width: 5.5, height: 5.5)
-                                    Text(state.isTimedActive ? state.formattedTime : "25m")
-                                        .font(.system(size: 11, weight: state.timerMode == "pomodoro" ? .bold : .regular, design: .monospaced))
-                                        .foregroundColor(
-                                            state.timerMode == "pomodoro"
-                                                ? state.rustColor
-                                                : state.inkColor.opacity(0.58)
-                                        )
-                                }
-                                .frame(width: 64, alignment: .trailing)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(state.timerMode == "pomodoro" ? "Stop Pomodoro" : "Start 25m Pomodoro")
-                        } else {
-                            Color.clear.frame(width: 64, height: 22)
-                        }
-                    }
-
-                    // Center Closed Woodblock Play Seal + Dotted Halo
-                    Button(action: onTogglePlay) {
-                        ZStack {
-                            if state.isTimedActive {
-                                Circle()
-                                    .stroke(
-                                        (state.timerMode == "pomodoro" && state.timerPhase == "work"
-                                            ? state.rustColor
-                                            : state.accentColor).opacity(0.55),
-                                        lineWidth: 1.15
-                                    )
-                                    .frame(width: 62, height: 62)
-                            } else {
-                                Circle()
-                                    .stroke(
-                                        state.inkColor.opacity(0.22),
-                                        style: StrokeStyle(lineWidth: 0.85, dash: [1.8, 3.8])
-                                    )
-                                    .frame(width: 58, height: 58)
-                            }
-
-                            Circle()
-                                .stroke(
-                                    (state.isPlaying ? state.accentColor : state.inkColor).opacity(state.isPlaying ? 0.14 : 0.08),
-                                    lineWidth: 4
-                                )
-                                .frame(width: 48, height: 48)
-
-                            Circle()
-                                .stroke(
-                                    (state.isPlaying ? state.accentColor : state.inkColor).opacity(state.isPlaying ? 0.92 : 0.68),
-                                    lineWidth: 1.4
-                                )
-                                .frame(width: 48, height: 48)
-
-                            Circle()
-                                .stroke(
-                                    (state.isPlaying ? state.accentColor : state.inkColor).opacity(0.22),
-                                    style: StrokeStyle(lineWidth: 0.8, dash: [1.6, 2.8])
-                                )
-                                .frame(width: 39, height: 39)
-
-                            if state.isPlaying {
-                                HStack(spacing: 4) {
-                                    RoundedRectangle(cornerRadius: 0.8)
-                                        .fill(state.accentColor.opacity(0.92))
-                                        .frame(width: 3.4, height: 13.5)
-                                    RoundedRectangle(cornerRadius: 0.8)
-                                        .fill(state.accentColor.opacity(0.92))
-                                        .frame(width: 3.4, height: 13.5)
-                                }
-                            } else {
-                                PlayTriangle()
-                                    .fill(state.inkColor.opacity(0.9))
-                                    .frame(width: 12, height: 14)
-                                    .offset(x: 1.4)
-                            }
-                        }
-                        .frame(width: 64, height: 64)
-                        .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Play / Pause (⌥⌘Space)")
-
-                    // Right slot: delicate hand-inked >> skip (only when playing & not Pure)
-                    Group {
+                    HStack(spacing: 7) {
                         if state.mode != .pure && state.isPlaying {
                             Button(action: onNextVariation) {
-                                SkipDoubleChevron()
-                                    .fill(state.accentColor.opacity(0.76))
-                                    .frame(width: 17, height: 13)
-                                    .frame(width: 64, alignment: .leading)
-                                    .contentShape(Rectangle())
+                                Image(systemName: "forward.end.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(state.inkColor.opacity(0.76))
+                                    .frame(width: 28, height: 25)
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(state.inkColor.opacity(0.24), lineWidth: 0.9)
+                                    )
                             }
                             .buttonStyle(.plain)
-                            .help("Next variation")
-                        } else {
-                            Color.clear.frame(width: 64, height: 22)
+                            .help("Next musical variation")
                         }
+
+                        Button(action: onTogglePlay) {
+                            Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(state.paperColor)
+                                .offset(x: state.isPlaying ? 0 : 0.8)
+                                .frame(width: 34, height: 25)
+                                .background(
+                                    Capsule()
+                                        .fill(state.inkColor.opacity(0.90))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Play / Pause (⌥⌘Space)")
                     }
                 }
-                .padding(.vertical, 2)
+
+                taperedRule
+
+                // 3. Wordless 5 Micro-Waves (Pure -> Drift -> Steady -> Pulse -> Lucid)
+                HStack(spacing: 6) {
+                    ForEach(SoneMode.allCases) { mode in
+                        let selected = state.mode == mode
+                        let hovered = hoveredMode == mode
+                        Button(action: { onSelectMode(mode) }) {
+                            ZStack {
+                                if selected {
+                                    ModeMicroWave(mode: mode)
+                                        .stroke(
+                                            activeTint.opacity(0.18),
+                                            style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round)
+                                        )
+                                        .frame(width: 38, height: 17)
+                                }
+
+                                ModeMicroWave(mode: mode)
+                                    .stroke(
+                                        selected
+                                            ? activeTint
+                                            : state.inkColor.opacity(hovered ? 0.80 : 0.36),
+                                        style: StrokeStyle(
+                                            lineWidth: selected ? 1.55 : 1.15,
+                                            lineCap: .round,
+                                            lineJoin: .round
+                                        )
+                                    )
+                                    .frame(width: 38, height: 17)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { inside in
+                            hoveredMode = inside ? mode : (hoveredMode == mode ? nil : hoveredMode)
+                        }
+                        .help("\(mode.displayName) — \(mode.shortCue)")
+                    }
+                }
 
                 // 4. Custom Acoustic Print Hairline Volume Fader (zero native white knob, zero %)
                 AcousticVolumeFader(
@@ -273,37 +245,75 @@ struct SonePopoverView: View {
                     paper: state.paperColor,
                     ink: state.inkColor
                 )
-                .padding(.horizontal, 4)
 
                 taperedRule
 
-                // 5. Whisper-Quiet Footer: The Lab + Quit (preferences live cleanly in right-click menu)
-                HStack {
+                // 5. Quiet Companion Footer: Lab + Pomodoro on left, Open escape hatch + Quit on right
+                HStack(spacing: 12) {
                     Button(action: onOpenLab) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4.5) {
                             Image(systemName: "flask")
-                                .font(.system(size: 10.5, weight: .regular))
-                            Text("The Lab")
+                                .font(.system(size: 10, weight: .regular))
+                            Text("Lab")
                                 .font(.system(size: 10.5, design: .monospaced))
                         }
-                        .foregroundColor(state.inkColor.opacity(0.62))
+                        .foregroundColor(state.inkColor.opacity(0.64))
                     }
                     .buttonStyle(.plain)
 
+                    if state.mode != .pure {
+                        Button(action: onTogglePomodoro) {
+                            HStack(spacing: 4.5) {
+                                Circle()
+                                    .fill(isPomodoro ? state.rustColor : Color.clear)
+                                    .overlay(
+                                        Circle().stroke(
+                                            isPomodoro ? state.rustColor : state.inkColor.opacity(0.42),
+                                            lineWidth: 0.95
+                                        )
+                                    )
+                                    .frame(width: 5.5, height: 5.5)
+                                Text("25m")
+                                    .font(.system(size: 10.5, weight: isPomodoro ? .semibold : .regular, design: .monospaced))
+                                    .foregroundColor(isPomodoro ? state.rustColor : state.inkColor.opacity(0.58))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help(isPomodoro ? "Stop Pomodoro" : "Start 25m Pomodoro")
+                    }
+
                     Spacer()
+
+                    Button(action: onOpenWindow) {
+                        HStack(spacing: 3.5) {
+                            Text("Open")
+                                .font(.system(size: 10.5, design: .monospaced))
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 9, weight: .medium))
+                        }
+                        .foregroundColor(state.inkColor.opacity(0.80))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 2)
+                                .stroke(state.inkColor.opacity(0.22), lineWidth: 0.85)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open Sone window")
 
                     Button(action: onQuit) {
                         Text("Quit")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundColor(state.inkColor.opacity(0.48))
+                            .foregroundColor(state.inkColor.opacity(0.46))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 15)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
-        .frame(width: 288)
+        .frame(width: 320)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -325,6 +335,86 @@ struct SonePopoverView: View {
     }
 }
 
+private func modeWaveCycles(_ mode: SoneMode) -> Double {
+    switch mode {
+    case .pure: return 0.0
+    case .relax: return 1.0
+    case .focus: return 2.2
+    case .adhdBeta: return 3.2
+    case .adhdGamma: return 4.6
+    }
+}
+
+/// Damped capillary sine wave shared visually with Sone's iOS Live Activity.
+private struct SoneCapillaryWave: Shape {
+    let cycles: Double
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let steps = 56
+        let midY = rect.midY
+        let amp = rect.height * 0.42
+
+        for i in 0...steps {
+            let u = Double(i) / Double(steps)
+            let x = rect.minX + CGFloat(u) * rect.width
+            let env = sin(u * .pi)
+            let y: CGFloat = cycles <= 0.1
+                ? midY
+                : midY + CGFloat(sin(u * .pi * cycles) * env) * amp
+            if i == 0 {
+                path.move(to: CGPoint(x: x, y: y))
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+        }
+        return path
+    }
+}
+
+/// Circular Sone timepiece-sine emblem matching the iOS Lock Screen Live Activity & Widgets.
+private struct SoneEmblemMark: View {
+    let mode: SoneMode
+    let playing: Bool
+    let ink: Color
+    let accent: Color
+    let rust: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let s = min(geo.size.width, geo.size.height)
+            ZStack {
+                Circle()
+                    .stroke(ink.opacity(playing ? 0.28 : 0.22), lineWidth: 0.95)
+                    .padding(s * 0.06)
+
+                Circle()
+                    .stroke(
+                        accent.opacity(playing ? 0.34 : 0.22),
+                        style: StrokeStyle(lineWidth: 0.8, dash: [1.6, 3.0])
+                    )
+                    .padding(s * 0.15)
+
+                // Vermilion 12-o'clock timepiece bead
+                Circle()
+                    .fill(rust.opacity(playing ? 0.94 : 0.80))
+                    .frame(width: 3.6, height: 3.6)
+                    .offset(y: -s * 0.44)
+
+                SoneCapillaryWave(cycles: modeWaveCycles(mode))
+                    .stroke(
+                        ink.opacity(playing ? 0.92 : 0.78),
+                        style: StrokeStyle(lineWidth: 1.75, lineCap: .round)
+                    )
+                    .padding(.horizontal, s * 0.18)
+                    .padding(.vertical, s * 0.22)
+            }
+            .frame(width: s, height: s)
+            .position(x: geo.size.width / 2, y: geo.size.height / 2)
+        }
+    }
+}
+
 /// Subtle procedural cotton rag grain painted behind the popover so it feels like real Sone paper.
 private struct CottonPaperBackdrop: View {
     let paper: Color
@@ -340,7 +430,6 @@ private struct CottonPaperBackdrop: View {
                     return Double((seed >> 33) & 0xFFFFFFFF) / Double(0xFFFFFFFF)
                 }
 
-                // Soft mineral grain specks
                 for _ in 0..<240 {
                     let x = nextRand() * size.width
                     let y = nextRand() * size.height
@@ -348,7 +437,6 @@ private struct CottonPaperBackdrop: View {
                     ctx.fill(Path(rect), with: .color(ink.opacity(0.032)))
                 }
 
-                // Delicate cotton fibers
                 for _ in 0..<46 {
                     let x0 = nextRand() * size.width
                     let y0 = nextRand() * size.height
@@ -392,22 +480,19 @@ private struct AcousticVolumeFader: View {
                 let knobX = clamped * width
 
                 ZStack(alignment: .leading) {
-                    // 9 graduated letterpress tick marks
                     HStack(spacing: 0) {
                         ForEach(0..<9, id: \.self) { idx in
                             Rectangle()
                                 .fill(ink.opacity(idx % 4 == 0 ? 0.30 : 0.16))
-                                .frame(width: 0.85, height: idx % 4 == 0 ? 10 : 6)
+                                .frame(width: 0.85, height: idx % 4 == 0 ? 9 : 5.5)
                             if idx < 8 { Spacer(minLength: 0) }
                         }
                     }
 
-                    // 1px hairline track
                     Rectangle()
                         .fill(ink.opacity(0.22))
                         .frame(height: 1)
 
-                    // Capillary ink fill from left
                     if clamped > 0.005 {
                         Rectangle()
                             .fill(ink.opacity(0.14))
@@ -417,7 +502,6 @@ private struct AcousticVolumeFader: View {
                             .frame(width: knobX, height: 1.6)
                     }
 
-                    // Letterpress rectangular cotton-paper fader shoe with center notch
                     ZStack {
                         RoundedRectangle(cornerRadius: 1.5)
                             .fill(paper)
@@ -425,9 +509,9 @@ private struct AcousticVolumeFader: View {
                             .stroke(ink.opacity(clamped > 0.005 ? 0.88 : 0.45), lineWidth: 1.15)
                         Rectangle()
                             .fill(ink.opacity(0.65))
-                            .frame(width: 1, height: 7)
+                            .frame(width: 1, height: 6.5)
                     }
-                    .frame(width: 8, height: 15)
+                    .frame(width: 8, height: 14)
                     .position(x: max(4, min(width - 4, knobX)), y: geo.size.height * 0.5)
                 }
                 .contentShape(Rectangle())
@@ -440,109 +524,8 @@ private struct AcousticVolumeFader: View {
                         }
                 )
             }
-            .frame(height: 22)
+            .frame(height: 20)
         }
-    }
-}
-
-private struct SoneMiniMark: View {
-    let playing: Bool
-    let accent: Color
-    let ink: Color
-    let rust: Color
-
-    var body: some View {
-        let waveColor = playing ? accent : ink
-        ZStack {
-            // Outer faint timepiece circle
-            Circle()
-                .stroke(ink.opacity(playing ? 0.28 : 0.20), lineWidth: 0.75)
-                .frame(width: 20, height: 20)
-
-            // Inner dotted seal ring
-            Circle()
-                .stroke(
-                    waveColor.opacity(playing ? 0.34 : 0.22),
-                    style: StrokeStyle(lineWidth: 0.65, dash: [1.0, 2.0])
-                )
-                .frame(width: 16.5, height: 16.5)
-
-            // Vermilion 12-o'clock bead
-            Circle()
-                .fill(rust.opacity(playing ? 0.92 : 0.78))
-                .frame(width: 2.2, height: 2.2)
-                .offset(y: -10)
-
-            // Secondary harmonic ghost wave
-            Path { path in
-                path.move(to: CGPoint(x: 2.6, y: 12))
-                path.addCurve(
-                    to: CGPoint(x: 12, y: 12),
-                    control1: CGPoint(x: 5.8, y: 9.2),
-                    control2: CGPoint(x: 8.8, y: 9.2)
-                )
-                path.addCurve(
-                    to: CGPoint(x: 21.4, y: 12),
-                    control1: CGPoint(x: 15.2, y: 14.8),
-                    control2: CGPoint(x: 18.2, y: 14.8)
-                )
-            }
-            .stroke(waveColor.opacity(playing ? 0.28 : 0.20), style: StrokeStyle(lineWidth: 0.65, lineCap: .round))
-
-            // Primary damped capillary sine wave
-            Path { path in
-                path.move(to: CGPoint(x: 2.2, y: 12))
-                path.addCurve(
-                    to: CGPoint(x: 7.4, y: 12),
-                    control1: CGPoint(x: 3.7, y: 6.8),
-                    control2: CGPoint(x: 5.6, y: 6.8)
-                )
-                path.addCurve(
-                    to: CGPoint(x: 12.6, y: 12),
-                    control1: CGPoint(x: 9.2, y: 17.0),
-                    control2: CGPoint(x: 10.9, y: 17.0)
-                )
-                path.addCurve(
-                    to: CGPoint(x: 17.6, y: 12),
-                    control1: CGPoint(x: 14.3, y: 7.8),
-                    control2: CGPoint(x: 16.0, y: 7.8)
-                )
-                path.addCurve(
-                    to: CGPoint(x: 21.8, y: 12),
-                    control1: CGPoint(x: 19.0, y: 14.8),
-                    control2: CGPoint(x: 20.4, y: 14.4)
-                )
-            }
-            .stroke(waveColor.opacity(playing ? 0.94 : 0.78), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-        }
-    }
-}
-
-private struct PlayTriangle: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        p.closeSubpath()
-        return p
-    }
-}
-
-private struct SkipDoubleChevron: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let midX = rect.width * 0.48
-        p.move(to: CGPoint(x: 0, y: rect.height * 0.1))
-        p.addLine(to: CGPoint(x: midX, y: rect.midY))
-        p.addLine(to: CGPoint(x: 0, y: rect.height * 0.9))
-        p.closeSubpath()
-
-        p.move(to: CGPoint(x: midX, y: rect.height * 0.1))
-        p.addLine(to: CGPoint(x: rect.width, y: rect.midY))
-        p.addLine(to: CGPoint(x: midX, y: rect.height * 0.9))
-        p.closeSubpath()
-        return p
     }
 }
 

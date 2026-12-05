@@ -44,8 +44,11 @@ final class SoneState: ObservableObject {
     @Published var timerMode: String = "infinite"
     @Published var timerPhase: String = "work"
     @Published var timerRunning: Bool = false
+    @Published var timerTotalSec: Double = 0
+    @Published var timerRemainingSec: Double = 0
     @Published var formattedTime: String = "25:00"
     @Published var skyPhase: String = "Daylight"
+    @Published var isDarkSky: Bool = false
 
     // Live Circadian Acoustic Print Palette (synced from web circadian engine)
     @Published var paperBase: String = "#F1EDE4"
@@ -72,7 +75,12 @@ final class SoneState: ObservableObject {
     }
 
     var isTimedActive: Bool {
-        mode != .pure && timerMode != "infinite"
+        mode != .pure && timerMode != "infinite" && timerTotalSec > 0
+    }
+
+    var timerProgress: Double {
+        guard timerTotalSec > 0 else { return 0 }
+        return max(0, min(1, (timerTotalSec - timerRemainingSec) / timerTotalSec))
     }
 
     var paperColor: Color { Color(hex: paperBase) }
@@ -106,11 +114,20 @@ final class SoneState: ObservableObject {
         if let tRunning = payload["timerRunning"] as? Bool {
             timerRunning = tRunning
         }
+        if let total = payload["timerTotalSec"] as? Double {
+            timerTotalSec = max(0, total)
+        }
+        if let rem = payload["timerRemainingSec"] as? Double {
+            timerRemainingSec = max(0, rem)
+        }
         if let formatted = payload["formattedTime"] as? String {
             formattedTime = formatted
         }
         if let sky = payload["skyPhase"] as? String {
             skyPhase = sky
+        }
+        if let dark = payload["isDarkSky"] as? Bool {
+            isDarkSky = dark
         }
         if let paper = payload["paperBase"] as? String, paper.hasPrefix("#") {
             paperBase = paper
