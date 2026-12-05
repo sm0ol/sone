@@ -476,11 +476,48 @@ export function SanctuaryView({
           waveSnapshotRef={waveSnapshotRef}
         />
 
-        {/* 3. Concentric Escapement Play Seal + Collapsible Readout + Single-Baseline Preset Row */}
+        {/* 3. Brainwave Session Arc (fixed-height slot above Play Seal — zero layout shift) + Concentric Play Seal + Preset Row */}
         <section
           aria-label="Playback and Session Timer"
           className="flex flex-col items-center gap-4"
         >
+          {/* Fixed-height Brainwave Session Arc Thread — fades smoothly into the natural gap between wave & Play Seal */}
+          <div
+            aria-label="Brainwave Session Arc"
+            aria-hidden={isPureMode || !sessionArc.active}
+            className={`max-w-[360px] w-full h-[24px] -mt-2 sm:-mt-3 flex flex-col justify-center gap-1.5 transition-opacity duration-500 ease-out ${
+              !isPureMode && sessionArc.active
+                ? 'opacity-100'
+                : 'opacity-0 pointer-events-none select-none'
+            }`}
+          >
+            <div className="flex items-baseline justify-between gap-3 font-mono-tech text-[10px] leading-none text-[var(--ink-faint)]">
+              <span>{sessionArc.phaseLabel}</span>
+              <span>{formatArcCadence(config.mode, sessionArc)}</span>
+            </div>
+            <div className="relative w-full h-[5px] flex items-center">
+              <div className="w-full h-px bg-[var(--rule)]" />
+              <div
+                className="absolute left-0 top-1/2 -translate-y-1/2 h-px bg-[var(--accent)] transition-[width] duration-300"
+                style={{
+                  width: `${(Math.max(0, Math.min(1, sessionArc.progress)) * 100).toFixed(2)}%`,
+                }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-[3px] bg-[var(--ink-faint)] opacity-65"
+                style={{ left: `${arcInflections.entryPct.toFixed(2)}%` }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-[3px] bg-[var(--ink-faint)] opacity-65"
+                style={{
+                  left: `${arcInflections.landingStartPct.toFixed(2)}%`,
+                }}
+              />
+            </div>
+          </div>
+
           {/* Symmetrical 3-Column Transport Row: Play Seal locked dead-center with 0.00px horizontal shift */}
           <div className="grid grid-cols-[1fr_auto_1fr] items-center w-full">
             <div aria-hidden="true" />
@@ -720,40 +757,6 @@ export function SanctuaryView({
               ) : null}
             </div>
           </div>
-
-          {/* Hairline 1px Brainwave Session Arc Thread (only when timed session arc is active) */}
-          {sessionArc.active ? (
-            <div
-              aria-label="Brainwave Session Arc"
-              className="max-w-[360px] w-full flex flex-col gap-1.5 pt-0.5"
-            >
-              <div className="flex items-baseline justify-between gap-3 font-mono-tech text-[10px] leading-none text-[var(--ink-faint)]">
-                <span>{sessionArc.phaseLabel}</span>
-                <span>{formatArcCadence(config.mode, sessionArc)}</span>
-              </div>
-              <div className="relative w-full h-[5px] flex items-center">
-                <div className="w-full h-px bg-[var(--rule)]" />
-                <div
-                  className="absolute left-0 top-1/2 -translate-y-1/2 h-px bg-[var(--accent)] transition-[width] duration-300"
-                  style={{
-                    width: `${(Math.max(0, Math.min(1, sessionArc.progress)) * 100).toFixed(2)}%`,
-                  }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-[3px] bg-[var(--ink-faint)] opacity-65"
-                  style={{ left: `${arcInflections.entryPct.toFixed(2)}%` }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 w-px h-[3px] bg-[var(--ink-faint)] opacity-65"
-                  style={{
-                    left: `${arcInflections.landingStartPct.toFixed(2)}%`,
-                  }}
-                />
-              </div>
-            </div>
-          ) : null}
             </>
           ) : null}
         </section>
