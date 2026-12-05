@@ -14,27 +14,31 @@ extension Color {
     }
 }
 
-/// Damped capillary sine wave matching Sone's mode signature (Pure -> Lucid).
+/// Organic asymmetric binaural capillary wave matching Sone's Sanctuary canvas.
 struct SoneCapillaryWave: Shape {
-    var cycles: Double = 2.5
+    var cycles: Double = 2.2
+    var phase: Double = 0.0
+    var harmonic2: Double = 0.26
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let steps = 48
+        let steps = 72
         let midY = rect.midY
         let amp = rect.height * 0.42
 
         for i in 0...steps {
             let u = Double(i) / Double(steps)
             let x = rect.minX + CGFloat(u) * rect.width
-            let env = sin(u * .pi)
-            let y: CGFloat
+            let env = pow(sin(u * .pi), 1.35)
+            let yOffset: Double
             if cycles <= 0.1 {
-                // Pure quiet horizon line
-                y = midY
+                yOffset = (sin(u * .pi * 2.0 + phase) * 0.18 + sin(u * .pi * 3.0) * 0.07) * env
             } else {
-                y = midY + CGFloat(sin(u * .pi * cycles) * env) * amp
+                let f1 = sin(u * .pi * cycles * 1.45 + phase)
+                let f2 = sin(u * .pi * cycles * 2.15 - phase * 0.6 + 0.7) * harmonic2
+                yOffset = (f1 + f2) / (1.0 + harmonic2) * env
             }
+            let y = midY + CGFloat(yOffset) * amp
             if i == 0 {
                 path.move(to: CGPoint(x: x, y: y))
             } else {
@@ -42,6 +46,46 @@ struct SoneCapillaryWave: Shape {
             }
         }
         return path
+    }
+}
+
+/// Dual-strand Acoustic Print capillary ink wave with soft Gaussian ink-bleed soak halo
+/// and intertwined secondary binaural ghost strand (for Lock Screen Live Activity & Widgets).
+struct SoneDualCapillaryWaveView: View {
+    var cycles: Double = 2.2
+    var isPlaying: Bool = true
+    var primaryColor: Color
+    var secondaryColor: Color
+
+    var body: some View {
+        ZStack {
+            // Soft capillary ink bleed halo (wider when paused, refined when playing)
+            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.26)
+                .stroke(
+                    primaryColor.opacity(isPlaying ? 0.24 : 0.30),
+                    style: StrokeStyle(lineWidth: isPlaying ? 3.2 : 4.2, lineCap: .round, lineJoin: .round)
+                )
+                .blur(radius: isPlaying ? 1.5 : 2.6)
+
+            // Secondary intertwined binaural ghost strand
+            SoneCapillaryWave(
+                cycles: cycles <= 0.1 ? 0.8 : cycles * 0.78,
+                phase: 1.65,
+                harmonic2: 0.20
+            )
+            .stroke(
+                secondaryColor.opacity(isPlaying ? 0.26 : 0.18),
+                style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
+            )
+            .scaleEffect(y: 0.72)
+
+            // Primary fountain-pen capillary ink strand
+            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.26)
+                .stroke(
+                    primaryColor.opacity(isPlaying ? 0.88 : 0.54),
+                    style: StrokeStyle(lineWidth: isPlaying ? 1.45 : 1.15, lineCap: .round, lineJoin: .round)
+                )
+        }
     }
 }
 
@@ -57,12 +101,12 @@ func soneWaveCycles(for mode: String) -> Double {
 }
 
 /// Sone's circular timepiece-sine brand emblem (outer hairline ring + dotted inner ring +
-/// vermilion 12-o'clock bead + capillary damped-sine wave).
+/// vermilion 12-o'clock bead + dual capillary damped-sine wave).
 struct SoneEmblemMark: View {
     var ink: Color = Color(red: 0.149, green: 0.141, blue: 0.125)
     var accent: Color = Color(red: 0.165, green: 0.294, blue: 0.227)
     var rust: Color = Color(red: 0.620, green: 0.267, blue: 0.157)
-    var cycles: Double = 2.6
+    var cycles: Double = 2.2
 
     var body: some View {
         GeometryReader { geo in
@@ -88,8 +132,14 @@ struct SoneEmblemMark: View {
                     .frame(width: max(2.4, s * 0.105), height: max(2.4, s * 0.105))
                     .offset(y: -s * 0.44)
 
-                SoneCapillaryWave(cycles: cycles)
-                    .stroke(ink.opacity(0.92), style: StrokeStyle(lineWidth: max(1.1, s * 0.065), lineCap: .round))
+                // Subtle ghost harmonic inside emblem
+                SoneCapillaryWave(cycles: cycles <= 0.1 ? 0.8 : cycles * 0.78, phase: 1.6, harmonic2: 0.18)
+                    .stroke(accent.opacity(0.24), style: StrokeStyle(lineWidth: max(0.7, s * 0.036), lineCap: .round))
+                    .padding(.horizontal, s * 0.18)
+                    .padding(.vertical, s * 0.26)
+
+                SoneCapillaryWave(cycles: cycles, phase: 0.3, harmonic2: 0.22)
+                    .stroke(ink.opacity(0.92), style: StrokeStyle(lineWidth: max(1.1, s * 0.062), lineCap: .round))
                     .padding(.horizontal, s * 0.18)
                     .padding(.vertical, s * 0.22)
             }

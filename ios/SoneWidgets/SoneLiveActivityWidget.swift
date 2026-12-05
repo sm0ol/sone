@@ -90,12 +90,13 @@ struct SoneLiveActivityWidget: Widget {
                             .progressViewStyle(.linear)
                             .tint(highlightColor)
                         } else {
-                            SoneCapillaryWave(cycles: cycles)
-                                .stroke(
-                                    highlightColor.opacity(state.isPlaying ? 0.78 : 0.35),
-                                    style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
-                                )
-                                .frame(height: 12)
+                            SoneDualCapillaryWaveView(
+                                cycles: cycles,
+                                isPlaying: state.isPlaying,
+                                primaryColor: highlightColor,
+                                secondaryColor: Color(red: 0.95, green: 0.93, blue: 0.89)
+                            )
+                            .frame(height: 18)
                         }
 
                         HStack {
@@ -252,12 +253,13 @@ private struct SoneLockScreenLiveBanner: View {
                     .progressViewStyle(.linear)
                     .tint(activeTint)
                 } else {
-                    SoneCapillaryWave(cycles: cycles)
-                        .stroke(
-                            activeTint.opacity(state.isPlaying ? 0.72 : 0.35),
-                            style: StrokeStyle(lineWidth: 1.35, lineCap: .round)
-                        )
-                        .frame(height: 11)
+                    SoneDualCapillaryWaveView(
+                        cycles: cycles,
+                        isPlaying: state.isPlaying,
+                        primaryColor: activeTint,
+                        secondaryColor: ink
+                    )
+                    .frame(height: 18)
                 }
 
                 Link(destination: URL(string: "sone-action://toggle")!) {

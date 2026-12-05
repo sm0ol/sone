@@ -61,9 +61,13 @@ private struct SoneWidgetEntryView: View {
                     Text("Sone")
                         .font(.custom("Georgia-Bold", size: 14))
                 }
-                SoneCapillaryWave(cycles: 2.6)
-                    .stroke(.primary.opacity(0.82), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
-                    .frame(height: 12)
+                SoneDualCapillaryWaveView(
+                    cycles: 2.2,
+                    isPlaying: true,
+                    primaryColor: .primary,
+                    secondaryColor: .primary
+                )
+                .frame(height: 14)
                 Text("Tap to begin focus")
                     .font(.system(size: 10.5, weight: .regular, design: .monospaced))
                     .foregroundStyle(.secondary)

@@ -150,12 +150,13 @@ struct SonePopoverView: View {
                         }
                         .frame(height: 16)
                     } else {
-                        SoneCapillaryWave(cycles: modeWaveCycles(state.mode))
-                            .stroke(
-                                activeTint.opacity(state.isPlaying ? 0.78 : 0.34),
-                                style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
-                            )
-                            .frame(height: 14)
+                        LivingCapillaryWaveView(
+                            mode: state.mode,
+                            playing: state.isPlaying,
+                            primaryColor: activeTint,
+                            secondaryColor: state.inkColor
+                        )
+                        .frame(height: 22)
                     }
 
                     HStack(spacing: 7) {
@@ -342,6 +343,126 @@ private func modeWaveCycles(_ mode: SoneMode) -> Double {
     case .focus: return 2.2
     case .adhdBeta: return 3.2
     case .adhdGamma: return 4.6
+    }
+}
+
+/// Living 60fps dual-strand capillary ink wave for the macOS Menu Bar popover.
+/// Flows organically when playing (two phase-offset binaural strands + soft ink halo)
+/// and settles into a soaked capillary ink bleed with 0 idle frames when paused.
+private struct LivingCapillaryWaveView: View {
+    let mode: SoneMode
+    let playing: Bool
+    let primaryColor: Color
+    let secondaryColor: Color
+
+    var body: some View {
+        TimelineView(.animation(paused: !playing)) { timeline in
+            let t = playing ? timeline.date.timeIntervalSinceReferenceDate : 0.0
+            let speed = modeFlowSpeed(mode)
+            let phase = t * speed
+
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                let midY = h * 0.5
+                let amp = h * 0.36
+                let cycles = modeWaveCycles(mode)
+
+                let primaryPath = buildOrganicWave(
+                    width: w,
+                    midY: midY,
+                    amp: amp,
+                    cycles: cycles,
+                    phase: phase,
+                    harmonic2: mode == .pure ? 0.12 : 0.26,
+                    phase2Offset: 0.7
+                )
+
+                let secondaryPath = buildOrganicWave(
+                    width: w,
+                    midY: midY,
+                    amp: amp * (mode == .pure ? 0.55 : 0.68),
+                    cycles: mode == .pure ? 0.8 : cycles * 0.78,
+                    phase: -phase * 0.72 + 1.35,
+                    harmonic2: 0.22,
+                    phase2Offset: -0.45
+                )
+
+                // 1. Soft capillary ink-bleed soak halo (wider when paused, crisp when flowing)
+                ctx.drawLayer { layer in
+                    layer.addFilter(.blur(radius: playing ? 1.8 : 3.2))
+                    layer.stroke(
+                        primaryPath,
+                        with: .color(primaryColor.opacity(playing ? 0.22 : 0.30)),
+                        style: StrokeStyle(lineWidth: playing ? 3.2 : 4.4, lineCap: .round, lineJoin: .round)
+                    )
+                    layer.stroke(
+                        secondaryPath,
+                        with: .color(secondaryColor.opacity(playing ? 0.10 : 0.14)),
+                        style: StrokeStyle(lineWidth: playing ? 2.4 : 3.4, lineCap: .round, lineJoin: .round)
+                    )
+                }
+
+                // 2. Intertwined secondary binaural ghost strand
+                ctx.stroke(
+                    secondaryPath,
+                    with: .color(secondaryColor.opacity(playing ? 0.24 : 0.16)),
+                    style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
+                )
+
+                // 3. Primary fountain-pen ink strand
+                ctx.stroke(
+                    primaryPath,
+                    with: .color(primaryColor.opacity(playing ? 0.88 : 0.52)),
+                    style: StrokeStyle(lineWidth: playing ? 1.45 : 1.15, lineCap: .round, lineJoin: .round)
+                )
+            }
+        }
+    }
+
+    private func modeFlowSpeed(_ mode: SoneMode) -> Double {
+        switch mode {
+        case .pure: return 0.55
+        case .relax: return 0.95
+        case .focus: return 1.45
+        case .adhdBeta: return 2.05
+        case .adhdGamma: return 2.65
+        }
+    }
+
+    private func buildOrganicWave(
+        width: CGFloat,
+        midY: CGFloat,
+        amp: CGFloat,
+        cycles: Double,
+        phase: Double,
+        harmonic2: Double,
+        phase2Offset: Double
+    ) -> Path {
+        var path = Path()
+        let steps = 84
+        for i in 0...steps {
+            let u = Double(i) / Double(steps)
+            let x = CGFloat(u) * width
+            // Smooth Hanning^1.35 envelope for feathered acoustic endpoints
+            let env = pow(sin(u * .pi), 1.35)
+            let yOffset: Double
+            if cycles <= 0.1 {
+                // Pure: gentle breathing bedside horizon ripple
+                yOffset = (sin(u * .pi * 2.0 + phase) * 0.20 + sin(u * .pi * 3.0 - phase * 0.6) * 0.08) * env
+            } else {
+                let f1 = sin(u * .pi * cycles * 2.0 + phase)
+                let f2 = sin(u * .pi * (cycles * 1.45) * 2.0 - phase * 0.65 + phase2Offset) * harmonic2
+                yOffset = (f1 + f2) / (1.0 + harmonic2) * env
+            }
+            let y = midY + CGFloat(yOffset) * amp
+            if i == 0 {
+                path.move(to: CGPoint(x: x, y: y))
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+        }
+        return path
     }
 }
 
