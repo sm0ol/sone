@@ -1,21 +1,27 @@
 import AVFoundation
 import Foundation
+import UIKit
 
-/// Owns iOS AVAudioSession (.playback) for rock-solid overnight background audio,
-/// silent hardware-switch bypass, phone call / Siri interruption recovery,
-/// and polite auto-pause when headphones or AirPods disconnect.
+/// Owns iOS AVAudioSession (.playback) on a dedicated background queue so we never block
+/// the main thread (zero prepareToPlay / setActive hang warnings) and never reconfigure
+/// the session mid-playback (which would interrupt WKWebView's AudioContext).
 @MainActor
 final class AudioSessionCoordinator {
     var onRequestPlay: (() -> Void)?
     var onRequestPause: (() -> Void)?
 
+    private let sessionQueue = DispatchQueue(
+        label: "dev.srob.sone.audio-session",
+        qos: .userInitiated
+    )
+
     private var isPlaying = false
     private var pausedByInterruption = false
-    private var silentAnchorPlayer: AVAudioPlayer?
+    private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
 
     init() {
-        configureAudioSession()
+        configureAndActivateOnce()
         installObservers()
     }
 
@@ -23,106 +29,61 @@ final class AudioSessionCoordinator {
         self.isPlaying = isPlaying
         if isPlaying {
             pausedByInterruption = false
-            activateSessionAndAnchor()
-        } else {
-            stopSilentAnchor()
         }
     }
 
     func shutdown() {
-        stopSilentAnchor()
+        endBackgroundTransitionTask()
         for token in observers {
             NotificationCenter.default.removeObserver(token)
         }
         observers.removeAll()
     }
 
-    private func configureAudioSession() {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(
-                .playback,
-                mode: .default,
-                options: [.allowAirPlay, .allowBluetoothA2DP]
-            )
-        } catch {
-            // Non-fatal: simulator or transient audio route setup
+    /// Configure `.playback` and activate ONCE at launch on a background queue,
+    /// before WKWebView starts its AudioContext. Never re-calls setCategory while
+    /// WKWebView is playing so iOS never interrupts the GPU/WebAudio process.
+    private func configureAndActivateOnce() {
+        sessionQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            do {
+                try session.setCategory(
+                    .playback,
+                    mode: .default,
+                    options: [.allowAirPlay, .allowBluetoothA2DP]
+                )
+                try session.setActive(true)
+            } catch {
+                // Non-fatal: transient audio route setup
+            }
         }
     }
 
-    private func activateSessionAndAnchor() {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(
-                .playback,
-                mode: .default,
-                options: [.allowAirPlay, .allowBluetoothA2DP]
-            )
-            try session.setActive(true)
-        } catch {
-            // Ignore transient activation errors
-        }
-
-        // Keep an ultra-quiet in-memory silent PCM loop active ONLY while playing so iOS
-        // holds the background audio assertion and never suspends WKWebView's AudioContext overnight.
-        // Because MPNowPlayingInfoCenter is driven directly by NowPlayingBridge (with IsLiveStream = true),
-        // the Lock Screen stays cleanly LIVE without exposing this anchor's duration.
-        if silentAnchorPlayer == nil {
-            silentAnchorPlayer = makeSilentAnchorPlayer()
-        }
-        if let player = silentAnchorPlayer, !player.isPlaying {
-            player.play()
+    private func reactivateAfterInterruption(completion: @escaping @Sendable () -> Void) {
+        sessionQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            do {
+                try session.setActive(true)
+            } catch {
+                // Ignore transient reactivation errors
+            }
+            completion()
         }
     }
 
-    private func stopSilentAnchor() {
-        silentAnchorPlayer?.pause()
+    private func beginBackgroundTransitionTask() {
+        guard isPlaying, backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "SoneAudioBackground") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.endBackgroundTransitionTask()
+            }
+        }
     }
 
-    private func makeSilentAnchorPlayer() -> AVAudioPlayer? {
-        let wavData = Self.makeSilentWavData(seconds: 2, sampleRate: 8000)
-        guard let player = try? AVAudioPlayer(data: wavData, fileTypeHint: AVFileType.wav.rawValue) else {
-            return nil
-        }
-        player.numberOfLoops = -1
-        player.volume = 0.0001
-        player.prepareToPlay()
-        return player
-    }
-
-    private static func makeSilentWavData(seconds: Int, sampleRate: Int) -> Data {
-        let numSamples = sampleRate * seconds
-        let dataSize = UInt32(numSamples)
-        let chunkSize = UInt32(36) + dataSize
-        var data = Data(capacity: 44 + numSamples)
-
-        func appendASCII(_ str: String) {
-            data.append(contentsOf: str.utf8)
-        }
-        func appendLE16(_ value: UInt16) {
-            var v = value.littleEndian
-            withUnsafeBytes(of: &v) { data.append(contentsOf: $0) }
-        }
-        func appendLE32(_ value: UInt32) {
-            var v = value.littleEndian
-            withUnsafeBytes(of: &v) { data.append(contentsOf: $0) }
-        }
-
-        appendASCII("RIFF")
-        appendLE32(chunkSize)
-        appendASCII("WAVE")
-        appendASCII("fmt ")
-        appendLE32(16)
-        appendLE16(1) // PCM
-        appendLE16(1) // Mono
-        appendLE32(UInt32(sampleRate))
-        appendLE32(UInt32(sampleRate))
-        appendLE16(1)
-        appendLE16(8) // 8-bit unsigned PCM
-        appendASCII("data")
-        appendLE32(dataSize)
-        data.append(Data(repeating: 0x80, count: numSamples))
-        return data
+    private func endBackgroundTransitionTask() {
+        guard backgroundTaskID != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTaskID)
+        backgroundTaskID = .invalid
     }
 
     private func installObservers() {
@@ -158,16 +119,31 @@ final class AudioSessionCoordinator {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.silentAnchorPlayer = nil
-                self.configureAudioSession()
-                if self.isPlaying {
-                    self.activateSessionAndAnchor()
-                }
+                self?.configureAndActivateOnce()
             }
         }
 
-        observers = [interruptionObserver, routeObserver, resetObserver]
+        let bgObserver = center.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.beginBackgroundTransitionTask()
+            }
+        }
+
+        let fgObserver = center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.endBackgroundTransitionTask()
+            }
+        }
+
+        observers = [interruptionObserver, routeObserver, resetObserver, bgObserver, fgObserver]
     }
 
     private func handleInterruption(rawType: UInt?, rawOptions: UInt) {
@@ -178,15 +154,17 @@ final class AudioSessionCoordinator {
         case .began:
             if isPlaying {
                 pausedByInterruption = true
-                stopSilentAnchor()
                 onRequestPause?()
             }
         case .ended:
             let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
             if pausedByInterruption && options.contains(.shouldResume) {
                 pausedByInterruption = false
-                activateSessionAndAnchor()
-                onRequestPlay?()
+                reactivateAfterInterruption { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.onRequestPlay?()
+                    }
+                }
             } else {
                 pausedByInterruption = false
             }
@@ -201,7 +179,6 @@ final class AudioSessionCoordinator {
         }
         if reason == .oldDeviceUnavailable && isPlaying {
             pausedByInterruption = false
-            stopSilentAnchor()
             onRequestPause?()
         }
     }
