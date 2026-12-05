@@ -7,35 +7,35 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AA0100010000000000000001 /* SoneIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0100010000000000000001 /* SoneIOSApp.swift */; };
-		AA0100020000000000000001 /* SoneState.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0100020000000000000001 /* SoneState.swift */; };
-		AA0100030000000000000001 /* SoneSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0100030000000000000001 /* SoneSchemeHandler.swift */; };
-		AA0100040000000000000001 /* AudioSessionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0100040000000000000001 /* AudioSessionCoordinator.swift */; };
-		AA0100050000000000000001 /* NowPlayingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0100050000000000000001 /* NowPlayingBridge.swift */; };
-		AA0100060000000000000001 /* HapticBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0100060000000000000001 /* HapticBridge.swift */; };
-		AA0100070000000000000001 /* SoneWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0100070000000000000001 /* SoneWebViewController.swift */; };
-		AA0200010000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB0200010000000000000001 /* Assets.xcassets */; };
-		AA0200020000000000000001 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = BB0200020000000000000001 /* LaunchScreen.storyboard */; };
-		AA0200030000000000000001 /* WebDist in Resources */ = {isa = PBXBuildFile; fileRef = BB0200030000000000000001 /* WebDist */; };
+		F10000012B00000100000101 /* SoneIOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000012B00000200000201 /* SoneIOSApp.swift */; };
+		F10000022B00000100000102 /* SoneState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000022B00000200000202 /* SoneState.swift */; };
+		F10000032B00000100000103 /* SoneSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000032B00000200000203 /* SoneSchemeHandler.swift */; };
+		F10000042B00000100000104 /* AudioSessionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000042B00000200000204 /* AudioSessionCoordinator.swift */; };
+		F10000052B00000100000105 /* NowPlayingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000052B00000200000205 /* NowPlayingBridge.swift */; };
+		F10000062B00000100000106 /* HapticBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000062B00000200000206 /* HapticBridge.swift */; };
+		F10000072B00000100000107 /* SoneWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000072B00000200000207 /* SoneWebViewController.swift */; };
+		F10000082B00000100000108 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000082B00000200000208 /* Assets.xcassets */; };
+		F10000092B00000100000109 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = F20000092B00000200000209 /* LaunchScreen.storyboard */; };
+		F100000A2B0000010000010A /* WebDist in Resources */ = {isa = PBXBuildFile; fileRef = F200000A2B0000020000020A /* WebDist */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		BB0000010000000000000001 /* Sone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sone.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		BB0100010000000000000001 /* SoneIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneIOSApp.swift; sourceTree = "<group>"; };
-		BB0100020000000000000001 /* SoneState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneState.swift; sourceTree = "<group>"; };
-		BB0100030000000000000001 /* SoneSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneSchemeHandler.swift; sourceTree = "<group>"; };
-		BB0100040000000000000001 /* AudioSessionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionCoordinator.swift; sourceTree = "<group>"; };
-		BB0100050000000000000001 /* NowPlayingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingBridge.swift; sourceTree = "<group>"; };
-		BB0100060000000000000001 /* HapticBridge.swift */ = {isa = PBXBuildFile; lastKnownFileType = sourcecode.swift; path = HapticBridge.swift; sourceTree = "<group>"; };
-		BB0100070000000000000001 /* SoneWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWebViewController.swift; sourceTree = "<group>"; };
-		BB0200010000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		BB0200020000000000000001 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
-		BB0200030000000000000001 /* WebDist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WebDist; sourceTree = "<group>"; };
-		BB0200040000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F20000002B00000200000200 /* Sone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F20000012B00000200000201 /* SoneIOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneIOSApp.swift; sourceTree = "<group>"; };
+		F20000022B00000200000202 /* SoneState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneState.swift; sourceTree = "<group>"; };
+		F20000032B00000200000203 /* SoneSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneSchemeHandler.swift; sourceTree = "<group>"; };
+		F20000042B00000200000204 /* AudioSessionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionCoordinator.swift; sourceTree = "<group>"; };
+		F20000052B00000200000205 /* NowPlayingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingBridge.swift; sourceTree = "<group>"; };
+		F20000062B00000200000206 /* HapticBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticBridge.swift; sourceTree = "<group>"; };
+		F20000072B00000200000207 /* SoneWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWebViewController.swift; sourceTree = "<group>"; };
+		F20000082B00000200000208 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F20000092B00000200000209 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
+		F200000A2B0000020000020A /* WebDist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WebDist; sourceTree = "<group>"; };
+		F200000B2B0000020000020B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		CC0000010000000000000001 /* Frameworks */ = {
+		F30000012B00000300000301 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -45,36 +45,36 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		DD0000010000000000000001 = {
+		F40000012B00000400000401 = {
 			isa = PBXGroup;
 			children = (
-				DD0000020000000000000001 /* Sone */,
-				DD0000030000000000000001 /* Products */,
+				F40000022B00000400000402 /* Sone */,
+				F40000032B00000400000403 /* Products */,
 			);
 			sourceTree = "<group>";
 		};
-		DD0000020000000000000001 /* Sone */ = {
+		F40000022B00000400000402 /* Sone */ = {
 			isa = PBXGroup;
 			children = (
-				BB0100010000000000000001 /* SoneIOSApp.swift */,
-				BB0100020000000000000001 /* SoneState.swift */,
-				BB0100030000000000000001 /* SoneSchemeHandler.swift */,
-				BB0100040000000000000001 /* AudioSessionCoordinator.swift */,
-				BB0100050000000000000001 /* NowPlayingBridge.swift */,
-				BB0100060000000000000001 /* HapticBridge.swift */,
-				BB0100070000000000000001 /* SoneWebViewController.swift */,
-				BB0200010000000000000001 /* Assets.xcassets */,
-				BB0200020000000000000001 /* LaunchScreen.storyboard */,
-				BB0200030000000000000001 /* WebDist */,
-				BB0200040000000000000001 /* Info.plist */,
+				F20000012B00000200000201 /* SoneIOSApp.swift */,
+				F20000022B00000200000202 /* SoneState.swift */,
+				F20000032B00000200000203 /* SoneSchemeHandler.swift */,
+				F20000042B00000200000204 /* AudioSessionCoordinator.swift */,
+				F20000052B00000200000205 /* NowPlayingBridge.swift */,
+				F20000062B00000200000206 /* HapticBridge.swift */,
+				F20000072B00000200000207 /* SoneWebViewController.swift */,
+				F20000082B00000200000208 /* Assets.xcassets */,
+				F20000092B00000200000209 /* LaunchScreen.storyboard */,
+				F200000A2B0000020000020A /* WebDist */,
+				F200000B2B0000020000020B /* Info.plist */,
 			);
 			path = Sone;
 			sourceTree = "<group>";
 		};
-		DD0000030000000000000001 /* Products */ = {
+		F40000032B00000400000403 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				BB0000010000000000000001 /* Sone.app */,
+				F20000002B00000200000200 /* Sone.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -82,13 +82,13 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		EE0000010000000000000001 /* Sone */ = {
+		F50000012B00000500000501 /* Sone */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "Sone" */;
+			buildConfigurationList = F70000022B00000700000702 /* Build configuration list for PBXNativeTarget "Sone" */;
 			buildPhases = (
-				CC0000020000000000000001 /* Sources */,
-				CC0000010000000000000001 /* Frameworks */,
-				CC0000030000000000000001 /* Resources */,
+				F30000022B00000300000302 /* Sources */,
+				F30000012B00000300000301 /* Frameworks */,
+				F30000032B00000300000303 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -96,25 +96,25 @@
 			);
 			name = Sone;
 			productName = Sone;
-			productReference = BB0000010000000000000001 /* Sone.app */;
+			productReference = F20000002B00000200000200 /* Sone.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		EE0000020000000000000001 /* Project object */ = {
+		F50000022B00000500000502 /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 1600;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
-					EE0000010000000000000001 = {
+					F50000012B00000500000501 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
 			};
-			buildConfigurationList = FF0000010000000000000001 /* Build configuration list for PBXProject "Sone" */;
+			buildConfigurationList = F70000012B00000700000701 /* Build configuration list for PBXProject "Sone" */;
 			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -122,48 +122,48 @@
 				en,
 				Base,
 			);
-			mainGroup = DD0000010000000000000001;
-			productRefGroup = DD0000030000000000000001 /* Products */;
+			mainGroup = F40000012B00000400000401;
+			productRefGroup = F40000032B00000400000403 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				EE0000010000000000000001 /* Sone */,
+				F50000012B00000500000501 /* Sone */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
-		CC0000030000000000000001 /* Resources */ = {
+		F30000032B00000300000303 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA0200010000000000000001 /* Assets.xcassets in Resources */,
-				AA0200020000000000000001 /* LaunchScreen.storyboard in Resources */,
-				AA0200030000000000000001 /* WebDist in Resources */,
+				F10000082B00000100000108 /* Assets.xcassets in Resources */,
+				F10000092B00000100000109 /* LaunchScreen.storyboard in Resources */,
+				F100000A2B0000010000010A /* WebDist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		CC0000020000000000000001 /* Sources */ = {
+		F30000022B00000300000302 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA0100010000000000000001 /* SoneIOSApp.swift in Sources */,
-				AA0100020000000000000001 /* SoneState.swift in Sources */,
-				AA0100030000000000000001 /* SoneSchemeHandler.swift in Sources */,
-				AA0100040000000000000001 /* AudioSessionCoordinator.swift in Sources */,
-				AA0100050000000000000001 /* NowPlayingBridge.swift in Sources */,
-				AA0100060000000000000001 /* HapticBridge.swift in Sources */,
-				AA0100070000000000000001 /* SoneWebViewController.swift in Sources */,
+				F10000012B00000100000101 /* SoneIOSApp.swift in Sources */,
+				F10000022B00000100000102 /* SoneState.swift in Sources */,
+				F10000032B00000100000103 /* SoneSchemeHandler.swift in Sources */,
+				F10000042B00000100000104 /* AudioSessionCoordinator.swift in Sources */,
+				F10000052B00000100000105 /* NowPlayingBridge.swift in Sources */,
+				F10000062B00000100000106 /* HapticBridge.swift in Sources */,
+				F10000072B00000100000107 /* SoneWebViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
-		FF0100010000000000000001 /* Debug */ = {
+		F60000012B00000600000601 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -185,7 +185,7 @@
 			};
 			name = Debug;
 		};
-		FF0100020000000000000001 /* Release */ = {
+		F60000022B00000600000602 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -203,7 +203,7 @@
 			};
 			name = Release;
 		};
-		FF0200010000000000000001 /* Debug */ = {
+		F60000032B00000600000603 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -227,7 +227,7 @@
 			};
 			name = Debug;
 		};
-		FF0200020000000000000001 /* Release */ = {
+		F60000042B00000600000604 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -254,25 +254,25 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		FF0000010000000000000001 /* Build configuration list for PBXProject "Sone" */ = {
+		F70000012B00000700000701 /* Build configuration list for PBXProject "Sone" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				FF0100010000000000000001 /* Debug */,
-				FF0100020000000000000001 /* Release */,
+				F60000012B00000600000601 /* Debug */,
+				F60000022B00000600000602 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		FF0000020000000000000001 /* Build configuration list for PBXNativeTarget "Sone" */ = {
+		F70000022B00000700000702 /* Build configuration list for PBXNativeTarget "Sone" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				FF0200010000000000000001 /* Debug */,
-				FF0200020000000000000001 /* Release */,
+				F60000032B00000600000603 /* Debug */,
+				F60000042B00000600000604 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = EE0000020000000000000001 /* Project object */;
+	rootObject = F50000022B00000500000502 /* Project object */;
 }
