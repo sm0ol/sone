@@ -6,15 +6,13 @@ import {
   type SetStateAction,
 } from 'react';
 import { audioEngine } from '../audio/engine';
-import { cloneMixConfig, cloneNoiseTone } from '../storage/db';
+import { cloneMixConfig, type ModeConfigMap } from '../storage/db';
 import {
-  ATMOSPHERE_KEYS,
   MODE_META,
   MODE_PRESETS,
   type AudioMixConfig,
   type AudioTelemetry,
   type MentalMode,
-  type NoiseToneConfig,
   type SoundSourceMode,
   type TimerMode,
 } from '../types/audio';
@@ -32,25 +30,6 @@ const MODE_CYCLE_ORDER: readonly MentalMode[] = [
   'adhd-beta',
   'adhd-gamma',
 ];
-
-function hasCustomNoiseTone(raw?: NoiseToneConfig): boolean {
-  if (!raw) return false;
-  if (Math.abs(raw.warmth - 0.5) > 0.005 || Math.abs(raw.motion - 0.5) > 0.005) {
-    return true;
-  }
-  if (!raw.perSound) return false;
-  for (const key of ATMOSPHERE_KEYS) {
-    const entry = raw.perSound[key];
-    if (!entry) continue;
-    if (
-      (entry.tone !== undefined && Math.abs(entry.tone - 0.5) > 0.005) ||
-      (entry.motion !== undefined && Math.abs(entry.motion - 0.5) > 0.005)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
 
 export interface MediaTimerSnapshot {
   mode: TimerMode;
@@ -77,6 +56,7 @@ export interface UseAudioEngineResult {
   stop: () => void;
   setConfig: (next: SetStateAction<AudioMixConfig>) => void;
   applyMode: (mode: MentalMode) => void;
+  resetMode: (mode: MentalMode) => void;
   nextVariation: () => void;
   triggerChime: (kind?: 'focus-end' | 'break-end') => void;
 }
@@ -138,6 +118,7 @@ function syncMediaPositionState(snapshot: MediaTimerSnapshot | null): void {
 export function useAudioEngine(
   initialConfig: AudioMixConfig,
   onConfigChange?: (config: AudioMixConfig) => void,
+  savedModeConfigs?: ModeConfigMap,
   artworkUrl?: string | null,
 ): UseAudioEngineResult {
   const [config, setConfigState] = useState<AudioMixConfig>(() =>
@@ -153,6 +134,11 @@ export function useAudioEngine(
 
   const configRef = useRef<AudioMixConfig>(config);
   const onConfigChangeRef = useRef(onConfigChange);
+  const savedModeConfigsRef = useRef<ModeConfigMap | undefined>(
+    savedModeConfigs,
+  );
+  const sessionModeCacheRef = useRef<ModeConfigMap>({});
+  const resetModesRef = useRef<Set<MentalMode>>(new Set());
   const lastInitialJsonRef = useRef<string>(JSON.stringify(initialConfig));
   const isPlayingRef = useRef<boolean>(telemetry.isPlaying);
   const neuralBypassRef = useRef<boolean>(false);
@@ -162,6 +148,21 @@ export function useAudioEngine(
   useEffect(() => {
     onConfigChangeRef.current = onConfigChange;
   }, [onConfigChange]);
+
+  useEffect(() => {
+    savedModeConfigsRef.current = savedModeConfigs;
+    if (!savedModeConfigs) return;
+    for (const mode of MODE_CYCLE_ORDER) {
+      const hydrated = savedModeConfigs[mode];
+      if (
+        hydrated &&
+        !sessionModeCacheRef.current[mode] &&
+        !resetModesRef.current.has(mode)
+      ) {
+        sessionModeCacheRef.current[mode] = cloneMixConfig(hydrated);
+      }
+    }
+  }, [savedModeConfigs]);
 
   useEffect(() => {
     isPlayingRef.current = telemetry.isPlaying;
@@ -182,6 +183,7 @@ export function useAudioEngine(
 
     const cloned = cloneMixConfig(initialConfig);
     configRef.current = cloned;
+    sessionModeCacheRef.current[cloned.mode] = cloned;
     setConfigState(cloned);
     audioEngine.updateConfig(cloned);
   }, [initialConfig]);
@@ -209,6 +211,8 @@ export function useAudioEngine(
       typeof next === 'function' ? next(configRef.current) : next;
     const cloned = cloneMixConfig(resolved);
     configRef.current = cloned;
+    resetModesRef.current.delete(cloned.mode);
+    sessionModeCacheRef.current[cloned.mode] = cloned;
     lastInitialJsonRef.current = JSON.stringify(cloned);
     setConfigState(cloned);
     audioEngine.updateConfig(cloned);
@@ -218,24 +222,30 @@ export function useAudioEngine(
   const applyMode = useCallback(
     (mode: MentalMode) => {
       const prev = configRef.current;
-      const preset = cloneMixConfig(MODE_PRESETS[mode]);
-      preset.masterVolume = prev.masterVolume;
+      sessionModeCacheRef.current[prev.mode] = cloneMixConfig(prev);
 
-      if (mode === 'pure') {
-        const hasActiveNoise = ATMOSPHERE_KEYS.some(
-          (key) => (prev.noise[key] ?? 0) > 0.01,
-        );
-        if (hasActiveNoise) {
-          preset.noise = { ...prev.noise };
-        }
-        preset.noiseTone = hasCustomNoiseTone(prev.noiseTone)
-          ? cloneNoiseTone(prev.noiseTone)
-          : cloneNoiseTone(MODE_PRESETS.pure.noiseTone);
-      } else {
-        preset.noiseTone = cloneNoiseTone(prev.noiseTone);
+      const remembered =
+        sessionModeCacheRef.current[mode] ??
+        (resetModesRef.current.has(mode)
+          ? undefined
+          : savedModeConfigsRef.current?.[mode]);
+
+      const next = cloneMixConfig(remembered ?? MODE_PRESETS[mode]);
+      next.masterVolume = prev.masterVolume;
+      setConfig(next);
+    },
+    [setConfig],
+  );
+
+  const resetMode = useCallback(
+    (mode: MentalMode) => {
+      delete sessionModeCacheRef.current[mode];
+      resetModesRef.current.add(mode);
+      if (mode === configRef.current.mode) {
+        const next = cloneMixConfig(MODE_PRESETS[mode]);
+        next.masterVolume = configRef.current.masterVolume;
+        setConfig(next);
       }
-
-      setConfig(preset);
     },
     [setConfig],
   );
@@ -428,6 +438,7 @@ export function useAudioEngine(
     stop,
     setConfig,
     applyMode,
+    resetMode,
     nextVariation,
     triggerChime,
   };

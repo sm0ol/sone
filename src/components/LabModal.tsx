@@ -56,6 +56,7 @@ interface LabModalProps {
   isPlaying: boolean;
   onTogglePlay: () => void;
   onSelectMode: (mode: MentalMode) => void;
+  onResetCurrentMode?: () => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
   onNoiseWarmthChange: (warmth: number) => void;
   onNoiseMotionChange: (motion: number) => void;
@@ -473,6 +474,7 @@ export function LabModal({
   isPlaying,
   onTogglePlay,
   onSelectMode,
+  onResetCurrentMode,
   onNoiseChange,
   onNoiseWarmthChange,
   onNoiseMotionChange,
@@ -718,66 +720,81 @@ export function LabModal({
           </div>
         </header>
 
-        {/* 3 Expressive Architectural Tabs */}
-        <nav
-          role="tablist"
-          aria-label="The Lab Sections"
-          className="shrink-0 flex items-center gap-5 sm:gap-7 px-4 sm:px-6 border-b border-[var(--rule)]"
+        {/* 3 Expressive Architectural Tabs + Quiet Current-Mode Reset Action */}
+        <div
+          className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 border-b border-[var(--rule)]"
           style={{ backgroundColor: 'var(--paper-elevated)' }}
         >
-          {(
-            [
-              {
-                id: 'atmosphere' as const,
-                label: 'Atmosphere',
-                badge: activeAtmoCount > 0 ? String(activeAtmoCount) : null,
-              },
-              {
-                id: 'music' as const,
-                label: 'Music',
-                badge: null,
-              },
-              {
-                id: 'neural' as const,
-                label: 'Neural',
-                badge: config.binaural.enabled
-                  ? `${config.binaural.beatHz}Hz`
-                  : null,
-              },
-            ] as const
-          ).map((tab) => {
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`lab-tab-${tab.id}`}
-                aria-selected={selected}
-                aria-controls={`lab-panel-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className={`appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-[11px] uppercase tracking-[0.11em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors -mb-px ${
-                  selected
-                    ? 'border-[var(--accent)] text-[var(--accent)] font-bold'
-                    : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {tab.badge ? (
-                  <span
-                    className={`font-mono-tech text-[10px] normal-case tracking-normal px-1 py-px rounded-[2px] border ${
-                      selected
-                        ? 'border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)]'
-                        : 'border-[var(--rule)] text-[var(--ink-faint)]'
-                    }`}
-                  >
-                    {tab.badge}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
+          <nav
+            role="tablist"
+            aria-label="The Lab Sections"
+            className="flex items-center gap-5 sm:gap-7"
+          >
+            {(
+              [
+                {
+                  id: 'atmosphere' as const,
+                  label: 'Atmosphere',
+                  badge: activeAtmoCount > 0 ? String(activeAtmoCount) : null,
+                },
+                {
+                  id: 'music' as const,
+                  label: 'Music',
+                  badge: null,
+                },
+                {
+                  id: 'neural' as const,
+                  label: 'Neural',
+                  badge: config.binaural.enabled
+                    ? `${config.binaural.beatHz}Hz`
+                    : null,
+                },
+              ] as const
+            ).map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  id={`lab-tab-${tab.id}`}
+                  aria-selected={selected}
+                  aria-controls={`lab-panel-${tab.id}`}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-[11px] uppercase tracking-[0.11em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors -mb-px ${
+                    selected
+                      ? 'border-[var(--accent)] text-[var(--accent)] font-bold'
+                      : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge ? (
+                    <span
+                      className={`font-mono-tech text-[10px] normal-case tracking-normal px-1 py-px rounded-[2px] border ${
+                        selected
+                          ? 'border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)]'
+                          : 'border-[var(--rule)] text-[var(--ink-faint)]'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          {onResetCurrentMode ? (
+            <button
+              type="button"
+              onClick={onResetCurrentMode}
+              title={`Reset ${MODE_META[config.mode].name} mode to factory defaults`}
+              className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-[10.5px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap shrink-0"
+            >
+              Reset {MODE_META[config.mode].name}
+            </button>
+          ) : null}
+        </div>
 
         {/* Scrollable Body */}
         <div

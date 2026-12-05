@@ -12,12 +12,15 @@ import {
   db,
   ensureDatabaseReady,
   getKv,
+  getModeConfigs,
   getPinnedAtmospheres,
   getViewMode,
   sanitizePinnedAtmospheres,
   setKv,
+  setModeConfigs as persistModeConfigs,
   setPinnedAtmospheres as persistPinnedAtmospheres,
   setViewMode as persistViewMode,
+  type ModeConfigMap,
   type PinnedAtmospheres,
   type ViewMode,
 } from '../storage/db';
@@ -32,7 +35,7 @@ import {
   type StorageStatus,
 } from '../storage/durability';
 
-export type { PinnedAtmospheres, StorageStatus, ViewMode };
+export type { ModeConfigMap, PinnedAtmospheres, StorageStatus, ViewMode };
 
 export interface WeeklyStats {
   todayMinutes: number;
@@ -48,6 +51,13 @@ export interface WeeklyStats {
 
 const LAST_CONFIG_KEY = 'lastConfig';
 const DAY_MS = 86_400_000;
+const ALL_MODES: readonly MentalMode[] = [
+  'pure',
+  'relax',
+  'focus',
+  'adhd-beta',
+  'adhd-gamma',
+];
 
 function toLocalDayKey(timestamp: number): string {
   const date = new Date(timestamp);
@@ -193,6 +203,8 @@ export interface UsePersistenceResult {
   ready: boolean;
   lastConfig: AudioMixConfig;
   saveLastConfig: (config: AudioMixConfig) => void;
+  modeConfigs: ModeConfigMap;
+  resetModeConfig: (mode: MentalMode) => void;
   viewMode: ViewMode;
   setViewMode: (mode: ViewMode) => void;
   pinnedAtmospheres: PinnedAtmospheres;
@@ -223,6 +235,7 @@ export function usePersistence(): UsePersistenceResult {
   const [lastConfig, setLastConfig] = useState<AudioMixConfig>(
     () => startupHashRef.current ?? cloneMixConfig(MODE_PRESETS.focus),
   );
+  const [modeConfigs, setModeConfigsState] = useState<ModeConfigMap>({});
   const [viewMode, setViewModeState] = useState<ViewMode>('sanctuary');
   const [pinnedAtmospheres, setPinnedAtmospheresState] =
     useState<PinnedAtmospheres>(() => [...DEFAULT_PINNED_ATMOSPHERES]);
@@ -235,8 +248,11 @@ export function usePersistence(): UsePersistenceResult {
   const autoPersistAttemptedRef = useRef(false);
   const viewModeOverriddenRef = useRef(false);
   const pinnedAtmospheresOverriddenRef = useRef(false);
+  const modeConfigsRef = useRef<ModeConfigMap>({});
+  const touchedModesRef = useRef<Set<MentalMode>>(new Set());
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingConfigRef = useRef<AudioMixConfig | null>(null);
+  const pendingModeConfigsRef = useRef<ModeConfigMap | null>(null);
 
   const refreshStorageStatus = useCallback(async () => {
     const status = await getStorageStatus();
@@ -273,6 +289,7 @@ export function usePersistence(): UsePersistenceResult {
           allPresets,
           allSessions,
           storedConfigRaw,
+          storedModeConfigsRaw,
           storedViewMode,
           storedPinned,
           status,
@@ -280,6 +297,7 @@ export function usePersistence(): UsePersistenceResult {
           db.presets.toArray(),
           db.sessions.toArray(),
           getKv<unknown>(LAST_CONFIG_KEY),
+          getModeConfigs(),
           getViewMode(),
           getPinnedAtmospheres(),
           getStorageStatus(),
@@ -299,12 +317,36 @@ export function usePersistence(): UsePersistenceResult {
           setPinnedAtmospheresState(storedPinned);
         }
 
-        // URL #mix= hash has higher priority than saved lastConfig
-        if (!startupHashRef.current) {
-          const validStored = sanitizeAudioMixConfig(storedConfigRaw);
-          if (validStored) {
-            setLastConfig(validStored);
+        const validStored = sanitizeAudioMixConfig(storedConfigRaw);
+
+        // Sanitize persisted per-mode configs and merge without clobbering in-session edits
+        const hydratedModes: ModeConfigMap = {};
+        for (const mode of ALL_MODES) {
+          const entry = storedModeConfigsRaw[mode];
+          const sanitized = sanitizeAudioMixConfig(entry);
+          if (sanitized && sanitized.mode === mode) {
+            hydratedModes[mode] = sanitized;
           }
+        }
+        if (validStored && !hydratedModes[validStored.mode]) {
+          hydratedModes[validStored.mode] = validStored;
+        }
+
+        const mergedModes: ModeConfigMap = { ...hydratedModes };
+        for (const touched of touchedModesRef.current) {
+          const current = modeConfigsRef.current[touched];
+          if (current) {
+            mergedModes[touched] = current;
+          } else {
+            delete mergedModes[touched];
+          }
+        }
+        modeConfigsRef.current = mergedModes;
+        setModeConfigsState(mergedModes);
+
+        // URL #mix= hash has higher priority than saved lastConfig
+        if (!startupHashRef.current && validStored) {
+          setLastConfig(validStored);
         }
       } finally {
         if (!cancelled) {
@@ -318,9 +360,15 @@ export function usePersistence(): UsePersistenceResult {
       if (saveTimerRef.current !== null) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
-        if (pendingConfigRef.current) {
-          void setKv(LAST_CONFIG_KEY, pendingConfigRef.current);
-          pendingConfigRef.current = null;
+        const flushConfig = pendingConfigRef.current;
+        const flushModes = pendingModeConfigsRef.current;
+        pendingConfigRef.current = null;
+        pendingModeConfigsRef.current = null;
+        if (flushConfig) {
+          void setKv(LAST_CONFIG_KEY, flushConfig);
+        }
+        if (flushModes) {
+          void persistModeConfigs(flushModes);
         }
       }
     };
@@ -331,21 +379,54 @@ export function usePersistence(): UsePersistenceResult {
     setLastConfig(cloned);
     pendingConfigRef.current = cloned;
 
+    const nextModes: ModeConfigMap = {
+      ...modeConfigsRef.current,
+      [cloned.mode]: cloned,
+    };
+    touchedModesRef.current.add(cloned.mode);
+    modeConfigsRef.current = nextModes;
+    setModeConfigsState(nextModes);
+    pendingModeConfigsRef.current = nextModes;
+
     if (saveTimerRef.current !== null) {
       clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = setTimeout(() => {
       saveTimerRef.current = null;
       const toPersist = pendingConfigRef.current;
+      const modesToPersist = pendingModeConfigsRef.current;
       pendingConfigRef.current = null;
-      if (toPersist) {
+      pendingModeConfigsRef.current = null;
+      if (toPersist || modesToPersist) {
         void ensureDatabaseReady()
-          .then(() => setKv(LAST_CONFIG_KEY, toPersist))
+          .then(async () => {
+            if (toPersist) {
+              await setKv(LAST_CONFIG_KEY, toPersist);
+            }
+            if (modesToPersist) {
+              await persistModeConfigs(modesToPersist);
+            }
+          })
           .catch(() => {
             // Ignore transient IndexedDB write errors.
           });
       }
     }, 250);
+  }, []);
+
+  const resetModeConfig = useCallback((mode: MentalMode) => {
+    const nextModes: ModeConfigMap = { ...modeConfigsRef.current };
+    delete nextModes[mode];
+    touchedModesRef.current.add(mode);
+    modeConfigsRef.current = nextModes;
+    setModeConfigsState(nextModes);
+    pendingModeConfigsRef.current = nextModes;
+
+    void ensureDatabaseReady()
+      .then(() => persistModeConfigs(nextModes))
+      .catch(() => {
+        // Ignore transient IndexedDB write errors.
+      });
   }, []);
 
   const savePreset = useCallback(
@@ -507,6 +588,8 @@ export function usePersistence(): UsePersistenceResult {
     ready,
     lastConfig,
     saveLastConfig,
+    modeConfigs,
+    resetModeConfig,
     viewMode,
     setViewMode,
     pinnedAtmospheres,

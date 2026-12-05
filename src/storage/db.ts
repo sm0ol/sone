@@ -8,6 +8,7 @@ import {
   type AtmosphereVoiceSculpt,
   type AudioMixConfig,
   type FocusSessionRecord,
+  type MentalMode,
   type NoiseToneConfig,
   type SavedPreset,
 } from '../types/audio';
@@ -19,6 +20,7 @@ export interface KvEntry {
 
 export type ViewMode = 'sanctuary' | 'lab';
 export type PinnedAtmospheres = AtmosphereKey[];
+export type ModeConfigMap = Partial<Record<MentalMode, AudioMixConfig>>;
 
 export class OpenBrainDB extends Dexie {
   presets!: EntityTable<SavedPreset, 'id'>;
@@ -40,6 +42,7 @@ export const db = new OpenBrainDB();
 const SEED_FLAG_KEY = 'starterPresetsSeeded_v1';
 const VIEW_MODE_KEY = 'viewMode';
 const PINNED_ATMOSPHERES_KEY = 'pinnedAtmospheres_v1';
+const MODE_CONFIGS_KEY = 'modeConfigs_v1';
 
 export function cloneNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
   const source = raw ?? DEFAULT_NOISE_TONE;
@@ -226,4 +229,16 @@ export async function setPinnedAtmospheres(
     PINNED_ATMOSPHERES_KEY,
     sanitizePinnedAtmospheres(slots),
   );
+}
+
+export async function getModeConfigs(): Promise<ModeConfigMap> {
+  const stored = await getKv<unknown>(MODE_CONFIGS_KEY);
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) {
+    return {};
+  }
+  return stored as ModeConfigMap;
+}
+
+export async function setModeConfigs(configs: ModeConfigMap): Promise<void> {
+  await setKv<ModeConfigMap>(MODE_CONFIGS_KEY, configs);
 }

@@ -184,6 +184,7 @@ export function App() {
   const audio = useAudioEngine(
     persistence.lastConfig,
     persistence.saveLastConfig,
+    persistence.modeConfigs,
   );
 
   // Refs for timer callbacks so they always read fresh config & handlers
@@ -740,28 +741,39 @@ export function App() {
       if (mode === 'pure') {
         timerSetMode('infinite');
         setTimerHeld(false);
-        const hadAnyNoise = ATMOSPHERE_KEYS.some(
-          (k) => (configRef.current.noise[k] ?? 0) > 0.005,
-        );
         audio.applyMode('pure');
-        if (!hadAnyNoise) {
+        audio.setConfig((prev) => {
+          if (prev.mode !== 'pure') return prev;
+          const hasAnyNoise = ATMOSPHERE_KEYS.some(
+            (k) => (prev.noise[k] ?? 0) > 0.005,
+          );
+          if (hasAnyNoise) return prev;
           const preferredKey: AtmosphereKey =
             pinnedAtmospheresRef.current[0] ?? 'brown';
-          audio.setConfig((prev) => ({
+          return {
             ...prev,
             noise: {
               ...prev.noise,
-              brown: preferredKey === 'brown' ? 0.42 : 0,
               [preferredKey]: 0.42,
             },
-          }));
-        }
+          };
+        });
         return;
       }
       audio.applyMode(mode);
     },
     [audio.applyMode, audio.setConfig, timerSetMode, triggerUiFoley],
   );
+
+  const resetModeConfig = persistence.resetModeConfig;
+  const audioResetMode = audio.resetMode;
+  const handleResetCurrentMode = useCallback(() => {
+    const mode = configRef.current.mode;
+    resetModeConfig(mode);
+    audioResetMode(mode);
+    triggerUiFoley('toggle');
+    showToast(`Reset ${MODE_META[mode].name} to defaults`);
+  }, [resetModeConfig, audioResetMode, triggerUiFoley, showToast]);
 
   const handleNextVariation = useCallback(() => {
     triggerUiFoley('skip');
@@ -1192,6 +1204,7 @@ export function App() {
         isPlaying={audio.isPlaying}
         onTogglePlay={handleTogglePlay}
         onSelectMode={handleSelectMode}
+        onResetCurrentMode={handleResetCurrentMode}
         onNoiseChange={handleNoiseChange}
         onNoiseWarmthChange={handleNoiseWarmthChange}
         onNoiseMotionChange={handleNoiseMotionChange}
