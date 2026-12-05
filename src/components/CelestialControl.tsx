@@ -9,8 +9,8 @@ import {
 } from '@ui-sdk/react/slider';
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch';
 import {
-  CELESTIAL_PRESETS,
   formatMinutesHHMM,
+  getCelestialPresets,
   type CelestialState,
 } from '../lighting/celestial';
 
@@ -35,12 +35,66 @@ const SUN_BASE_CORE_R = 2.8;
 const SUN_BASE_RAY_INNER = 4.8;
 
 /**
- * Solar altitude scalar in [0, 1] across the daytime arc (05:35=335 -> 19:45=1185,
- * solar noon=760). Drives ray reach & dawn/dusk horizon line.
+ * Solar altitude scalar in [0, 1] across today's real local daytime arc
+ * (sunriseMin - 25 -> sunsetMin + 25). Drives ray reach & dawn/dusk horizon line.
  */
-export function computeSunAltitude(minutesOfDay: number): number {
-  const norm = Math.max(0, Math.min(1, (minutesOfDay - 335) / 850));
+export function computeSunAltitude(
+  minutesOfDay: number,
+  sunriseMin = 360,
+  sunsetMin = 1160,
+): number {
+  const start = sunriseMin - 25;
+  const end = sunsetMin + 25;
+  const norm = Math.max(
+    0,
+    Math.min(1, (minutesOfDay - start) / Math.max(1, end - start)),
+  );
   return Math.sin(norm * Math.PI);
+}
+
+/**
+ * Continuous lunar phase scalar in [0, 1] across today's real night arc
+ * (sunsetMin + 25 -> local solar midnight -> sunriseMin - 25):
+ *   0.0 right after sunset -> Left Crescent (-18deg)
+ *   0.5 at local solar midnight -> Upright Full Moon (0deg)
+ *   1.0 right before dawn -> Right Crescent (+18deg)
+ */
+export function computeMoonNightPhase(
+  minutesOfDay: number,
+  sunriseMin = 360,
+  sunsetMin = 1160,
+): number {
+  const minutes = ((minutesOfDay % 1440) + 1440) % 1440;
+  const nightStart = (sunsetMin + 25) % 1440;
+  const nightEnd = (sunriseMin - 25 + 1440) % 1440;
+  const nightDuration = Math.max(
+    60,
+    nightEnd <= nightStart
+      ? 1440 - nightStart + nightEnd
+      : nightEnd - nightStart,
+  );
+
+  const inNight =
+    nightEnd <= nightStart
+      ? minutes >= nightStart || minutes <= nightEnd
+      : minutes >= nightStart && minutes <= nightEnd;
+
+  if (!inNight) {
+    // Twilight overlap just before sunset+25 -> 0 (left crescent), just after sunrise-25 -> 1 (right crescent)
+    const distToStart = Math.min(
+      Math.abs(minutes - nightStart),
+      1440 - Math.abs(minutes - nightStart),
+    );
+    const distToEnd = Math.min(
+      Math.abs(minutes - nightEnd),
+      1440 - Math.abs(minutes - nightEnd),
+    );
+    return distToStart <= distToEnd ? 0 : 1;
+  }
+
+  const elapsed =
+    minutes >= nightStart ? minutes - nightStart : minutes + (1440 - nightStart);
+  return Math.max(0, Math.min(1, elapsed / nightDuration));
 }
 
 /**
@@ -497,8 +551,29 @@ export function CelestialControl({
   }, [open]);
 
   const timeStr = formatMinutesHHMM(celestial.minutesOfDay);
+  const sunriseStr = formatMinutesHHMM(celestial.sunriseMin);
+  const sunsetStr = formatMinutesHHMM(celestial.sunsetMin);
+  const presets = getCelestialPresets({
+    sunriseMin: celestial.sunriseMin,
+    sunsetMin: celestial.sunsetMin,
+    solarNoonMin: celestial.solarNoonMin,
+  });
   const sunAltitude =
-    Math.round(computeSunAltitude(celestial.minutesOfDay) * 100) / 100;
+    Math.round(
+      computeSunAltitude(
+        celestial.minutesOfDay,
+        celestial.sunriseMin,
+        celestial.sunsetMin,
+      ) * 100,
+    ) / 100;
+  const moonPhase =
+    Math.round(
+      computeMoonNightPhase(
+        celestial.minutesOfDay,
+        celestial.sunriseMin,
+        celestial.sunsetMin,
+      ) * 100,
+    ) / 100;
 
   const tapPulseClass =
     tapPulseKey === 0
@@ -526,7 +601,7 @@ export function CelestialControl({
         {celestial.body === 'sun' ? (
           <SunGlyph sunAltitude={sunAltitude} />
         ) : (
-          <MoonGlyph />
+          <MoonGlyph phase={compact ? 0 : moonPhase} />
         )}
       </span>
     </span>
@@ -602,27 +677,22 @@ export function CelestialControl({
             compact ? 'mt-3' : 'mt-2'
           }`}
         >
-          {/* Live Clock Switch */}
+          {/* Circadian Rhythm Switch */}
           <div className="flex items-center justify-between gap-3">
-            <div className="flex flex-col">
-              <span className="font-mono-tech text-xs text-[var(--ink)]">
-                Live Clock
-              </span>
-              <span className="font-mono-tech text-[0.65rem] text-[var(--ink-faint)]">
-                Local circadian sky
-              </span>
-            </div>
+            <span className="font-mono-tech text-xs text-[var(--ink)]">
+              Circadian rhythm
+            </span>
             <Switch
               checked={liveClock}
               onCheckedChange={(checked) => onLiveClockChange(checked)}
-              aria-label="Toggle Live Clock"
+              aria-label="Toggle Circadian rhythm"
             >
               <SwitchThumb />
             </Switch>
           </div>
 
-          {/* 00:00 -> 24:00 Time Scrubber */}
-          <div className="flex flex-col gap-1.5">
+          {/* 00:00 -> 24:00 Time Scrubber with Living Morphing Moon / Sun Disc Thumb */}
+          <div className="flex flex-col gap-2">
             <div className="flex items-baseline justify-between font-mono-tech text-xs">
               <span className="text-[var(--ink)] font-bold">{timeStr}</span>
               <span className="text-[var(--ink-muted)]">
@@ -642,10 +712,22 @@ export function CelestialControl({
                 }
               }}
             >
-              <SliderControl>
+              <SliderControl className="py-2">
                 <SliderTrack>
                   <SliderIndicator />
-                  <SliderThumb aria-label="Time of Day Lighting Scrubber" />
+                  <SliderThumb
+                    aria-label="Time of Day Lighting Scrubber"
+                    className="!w-[22px] !h-[22px] rounded-full !border !border-[var(--ink)] !bg-[var(--paper-elevated)] hover:!bg-[var(--paper-elevated)] hover:!border-[var(--accent)] text-[var(--ink)] hover:text-[var(--accent)] flex items-center justify-center cursor-grab active:cursor-grabbing"
+                  >
+                    {celestial.body === 'moon' ? (
+                      <MoonGlyph className="h-3.5 w-3.5" phase={moonPhase} />
+                    ) : (
+                      <SunGlyph
+                        className="h-3.5 w-3.5"
+                        sunAltitude={sunAltitude}
+                      />
+                    )}
+                  </SliderThumb>
                 </SliderTrack>
               </SliderControl>
             </Slider>
@@ -655,11 +737,16 @@ export function CelestialControl({
               <span>12:00</span>
               <span>24:00</span>
             </div>
+
+            <div className="flex items-center justify-between font-mono-tech text-[0.625rem] text-[var(--ink-faint)] select-none">
+              <span>Sunrise {sunriseStr}</span>
+              <span>Sunset {sunsetStr}</span>
+            </div>
           </div>
 
-          {/* 4 Hairline Quick-Jump Presets */}
+          {/* 4 Hairline Quick-Jump Presets anchored to today's real sunrise & sunset */}
           <div className="grid grid-cols-4 border border-[var(--rule)] rounded-[2px] overflow-hidden">
-            {CELESTIAL_PRESETS.map((preset, idx) => {
+            {presets.map((preset, idx) => {
               const isSelected =
                 !liveClock &&
                 Math.abs(celestial.minutesOfDay - preset.minutes) < 10;

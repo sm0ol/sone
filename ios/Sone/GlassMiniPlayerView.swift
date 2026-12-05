@@ -140,7 +140,10 @@ final class GlassMiniPlayerView: UIView {
 
     func update(state: SoneState) {
         let inkColor = UIColor(soneHex: state.inkHex)
-        let accentColor = UIColor(soneHex: state.accentHex)
+        // Use warm vermilion-rust on Moonlit slate-blue for rich ember contrast; forest pine in daylight
+        let activeAccent = state.isDarkSky
+            ? UIColor(soneHex: state.rustHex)
+            : UIColor(soneHex: state.accentHex)
 
         isCurrentlyPure = (state.mode == "pure")
 
@@ -155,13 +158,13 @@ final class GlassMiniPlayerView: UIView {
         } else {
             subtitleLabel.text = state.modeCue
         }
-        subtitleLabel.textColor = inkColor.withAlphaComponent(0.65)
+        subtitleLabel.textColor = inkColor.withAlphaComponent(0.72)
 
-        statusDot.backgroundColor = state.isPlaying ? accentColor : inkColor.withAlphaComponent(0.28)
-        routePicker.tintColor = inkColor.withAlphaComponent(0.76)
-        routePicker.activeTintColor = accentColor
-        nextButton.tintColor = inkColor.withAlphaComponent(0.76)
-        playButton.tintColor = state.isPlaying ? accentColor : inkColor
+        statusDot.backgroundColor = state.isPlaying ? activeAccent : inkColor.withAlphaComponent(0.32)
+        routePicker.tintColor = inkColor.withAlphaComponent(0.80)
+        routePicker.activeTintColor = activeAccent
+        nextButton.tintColor = inkColor.withAlphaComponent(0.80)
+        playButton.tintColor = state.isPlaying ? activeAccent : inkColor
 
         let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         let playIconName = state.isPlaying ? "pause.fill" : "play.fill"

@@ -28,8 +28,18 @@ export interface CelestialBeam {
   penumbraRgba: string;
 }
 
+export interface SolarWindow {
+  sunriseMin: number;
+  sunsetMin: number;
+  solarNoonMin: number;
+}
+
 export interface CelestialState {
   minutesOfDay: number;
+  /** Today's astronomically calculated local sunrise, sunset & solar noon (minutes from midnight) */
+  sunriseMin: number;
+  sunsetMin: number;
+  solarNoonMin: number;
   /** Dominant celestial body for header glyph (sun when sunBeam.weight >= moonBeam.weight) */
   body: CelestialBody;
   phaseLabel: string;
@@ -69,12 +79,165 @@ export interface CelestialPreset {
   minutes: number;
 }
 
-export const CELESTIAL_PRESETS: readonly CelestialPreset[] = [
-  { id: 'dawn', label: 'Dawn', minutes: 6 * 60 + 30 }, // 06:30
-  { id: 'noon', label: 'Noon', minutes: 12 * 60 + 30 }, // 12:30
-  { id: 'golden', label: 'Golden', minutes: 18 * 60 + 15 }, // 18:15
-  { id: 'moonlit', label: 'Moonlit', minutes: 23 * 60 + 30 }, // 23:30
-] as const;
+/**
+ * Compact zero-permission IANA timezone -> approximate latitude lookup (~52 global zones)
+ * for accurate offline NOAA sunrise / sunset calculations.
+ */
+const TIMEZONE_LATITUDES: Record<string, number> = {
+  'America/Denver': 39.7,
+  'America/Los_Angeles': 34.1,
+  'America/New_York': 40.7,
+  'America/Chicago': 41.9,
+  'America/Phoenix': 33.4,
+  'America/Anchorage': 61.2,
+  'America/Boise': 43.6,
+  'America/Detroit': 42.3,
+  'America/Indiana/Indianapolis': 39.8,
+  'America/Toronto': 43.7,
+  'America/Vancouver': 49.3,
+  'America/Edmonton': 53.5,
+  'America/Winnipeg': 49.9,
+  'America/Halifax': 44.6,
+  'America/Mexico_City': 19.4,
+  'America/Bogota': 4.7,
+  'America/Lima': -12.0,
+  'America/Santiago': -33.4,
+  'America/Sao_Paulo': -23.5,
+  'America/Argentina/Buenos_Aires': -34.6,
+  'Pacific/Honolulu': 21.3,
+  'Europe/London': 51.5,
+  'Europe/Dublin': 53.3,
+  'Europe/Lisbon': 38.7,
+  'Europe/Madrid': 40.4,
+  'Europe/Paris': 48.9,
+  'Europe/Brussels': 50.8,
+  'Europe/Amsterdam': 52.4,
+  'Europe/Berlin': 52.5,
+  'Europe/Zurich': 47.4,
+  'Europe/Vienna': 48.2,
+  'Europe/Rome': 41.9,
+  'Europe/Prague': 50.1,
+  'Europe/Warsaw': 52.2,
+  'Europe/Stockholm': 59.3,
+  'Europe/Oslo': 59.9,
+  'Europe/Copenhagen': 55.7,
+  'Europe/Helsinki': 60.2,
+  'Europe/Athens': 38.0,
+  'Europe/Istanbul': 41.0,
+  'Europe/Moscow': 55.8,
+  'Africa/Cairo': 30.0,
+  'Africa/Lagos': 6.5,
+  'Africa/Johannesburg': -26.2,
+  'Asia/Jerusalem': 31.8,
+  'Asia/Dubai': 25.2,
+  'Asia/Kolkata': 22.6,
+  'Asia/Bangkok': 13.8,
+  'Asia/Singapore': 1.3,
+  'Asia/Hong_Kong': 22.3,
+  'Asia/Shanghai': 31.2,
+  'Asia/Taipei': 25.0,
+  'Asia/Seoul': 37.6,
+  'Asia/Tokyo': 35.7,
+  'Australia/Perth': -31.9,
+  'Australia/Brisbane': -27.5,
+  'Australia/Sydney': -33.9,
+  'Australia/Melbourne': -37.8,
+  'Pacific/Auckland': -36.8,
+};
+
+function inferLocalLatitude(): number {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && typeof TIMEZONE_LATITUDES[tz] === 'number') {
+      return TIMEZONE_LATITUDES[tz];
+    }
+  } catch {
+    // Ignore Intl lookup errors in restricted runtimes
+  }
+  return 40.0;
+}
+
+/**
+ * Zero-permission, 100% offline NOAA astronomical solar calculator.
+ * Computes today's local sunrise, solar noon, and sunset (in minutes from midnight)
+ * using inferred IANA timezone latitude, day-of-year solar declination, equation of time,
+ * and automatic DST shift detection.
+ */
+export function computeLocalSolarWindow(
+  date: Date = new Date(),
+  overrideLatDeg?: number,
+): SolarWindow {
+  const latDeg =
+    typeof overrideLatDeg === 'number' && Number.isFinite(overrideLatDeg)
+      ? Math.max(-66, Math.min(66, overrideLatDeg))
+      : inferLocalLatitude();
+
+  const year = date.getFullYear();
+  const startOfYear = new Date(year, 0, 0);
+  const dayOfYear = Math.max(
+    1,
+    Math.min(
+      366,
+      Math.round((date.getTime() - startOfYear.getTime()) / 86_400_000),
+    ),
+  );
+
+  // Solar declination & NOAA equation of time
+  const degToRad = Math.PI / 180;
+  const declRad =
+    -23.44 * degToRad * Math.cos(((2 * Math.PI) / 365) * (dayOfYear + 10));
+  const latRad = latDeg * degToRad;
+  const bRad = ((2 * Math.PI) / 365) * (dayOfYear - 81);
+  const eotMin =
+    9.87 * Math.sin(2 * bRad) - 7.53 * Math.cos(bRad) - 1.5 * Math.sin(bRad);
+
+  // Sunrise/sunset zenith angle (90.833 deg accounts for solar disc radius + atmospheric refraction)
+  const rawCosH0 =
+    (Math.sin(-0.833 * degToRad) - Math.sin(latRad) * Math.sin(declRad)) /
+    Math.max(0.001, Math.cos(latRad) * Math.cos(declRad));
+  const clampedCosH0 = Math.max(-0.96, Math.min(0.96, rawCosH0));
+  const h0Deg = Math.acos(clampedCosH0) / degToRad;
+  const halfDayMin = h0Deg * 4;
+
+  // Detect active DST shift (+60 min in summer relative to winter standard time)
+  const janOffset = new Date(year, 0, 1).getTimezoneOffset();
+  const julOffset = new Date(year, 6, 1).getTimezoneOffset();
+  const stdOffset = Math.max(janOffset, julOffset);
+  const dstShiftMin = Math.max(0, stdOffset - date.getTimezoneOffset());
+
+  const solarNoonMin = Math.round(720 + dstShiftMin - eotMin);
+  const sunriseMin = Math.max(150, Math.min(630, Math.round(solarNoonMin - halfDayMin)));
+  const sunsetMin = Math.max(
+    sunriseMin + 180,
+    Math.min(1380, Math.round(solarNoonMin + halfDayMin)),
+  );
+
+  return { sunriseMin, sunsetMin, solarNoonMin };
+}
+
+export function getLocalSolarWindow(date?: Date): SolarWindow {
+  return computeLocalSolarWindow(date ?? new Date());
+}
+
+export function getCelestialPresets(
+  solar: SolarWindow = getLocalSolarWindow(),
+): readonly CelestialPreset[] {
+  const dawnMin = Math.max(0, Math.min(1435, Math.round(solar.sunriseMin + 15)));
+  const noonMin = Math.max(0, Math.min(1435, Math.round(solar.solarNoonMin)));
+  const goldenMin = Math.max(0, Math.min(1435, Math.round(solar.sunsetMin - 35)));
+  const moonlitMin = Math.min(
+    23 * 60 + 30,
+    Math.max(21 * 60 + 30, Math.round(solar.sunsetMin + 120)),
+  );
+  return [
+    { id: 'dawn', label: 'Dawn', minutes: dawnMin },
+    { id: 'noon', label: 'Noon', minutes: noonMin },
+    { id: 'golden', label: 'Golden', minutes: goldenMin },
+    { id: 'moonlit', label: 'Moonlit', minutes: moonlitMin },
+  ];
+}
+
+export const CELESTIAL_PRESETS: readonly CelestialPreset[] = getCelestialPresets();
 
 interface RgbaTuple {
   r: number;
@@ -171,130 +334,156 @@ const MOONLIT_PAPER: Omit<PaperKeyframe, 'minutes'> = {
   fiberShadow: { r: 34, g: 42, b: 56 },
 };
 
-const PAPER_KEYFRAMES: readonly PaperKeyframe[] = [
-  { minutes: 0, ...MOONLIT_PAPER },
-  {
-    minutes: 4 * 60 + 45, // 04:45 Late Moonlit
-    ...MOONLIT_PAPER,
-    paperBase: hex('#8E98A8'),
-    paperDeep: hex('#7F899A'),
-    paperElevated: hex('#9AA4B4'),
-  },
-  {
-    minutes: 5 * 60 + 45, // 05:45 Dawn Twilight Crossover
-    paperBase: hex('#BCB9B6'),
-    paperDeep: hex('#AEA9A4'),
-    paperElevated: hex('#C7C3BF'),
-    ink: hex('#1D1E20'),
-    inkMuted: hex('#43423F'),
-    inkFaint: hex('#64615B'),
-    ruleAlpha: 0.24,
-    accent: hex('#214233'),
-    accentWashAlpha: 0.1,
-    rust: hex('#8E3B22'),
-    lightTint: { r: 242, g: 216, b: 186 },
-    fiberShadow: { r: 78, g: 76, b: 82 },
-  },
-  {
-    minutes: 6 * 60 + 30, // 06:30 Dawn
-    paperBase: hex('#E9D8BE'),
-    paperDeep: hex('#DEC9A9'),
-    paperElevated: hex('#F1E3CC'),
-    ink: hex('#26231F'),
-    inkMuted: hex('#5B554C'),
-    inkFaint: hex('#837A6D'),
-    ruleAlpha: 0.23,
-    accent: hex('#2A4B3A'),
-    accentWashAlpha: 0.09,
-    rust: hex('#9E4428'),
-    lightTint: { r: 252, g: 214, b: 148 },
-    fiberShadow: { r: 118, g: 94, b: 64 },
-  },
-  {
-    minutes: 8 * 60 + 30, // 08:30 Morning
-    paperBase: hex('#EFEAE0'),
-    paperDeep: hex('#E4DEC9'),
-    paperElevated: hex('#F6F2E9'),
-    ink: hex('#262420'),
-    inkMuted: hex('#5E5A52'),
-    inkFaint: hex('#8A857A'),
-    ruleAlpha: 0.22,
-    accent: hex('#2A4B3A'),
-    accentWashAlpha: 0.08,
-    rust: hex('#9E4428'),
-    lightTint: { r: 252, g: 244, b: 224 },
-    fiberShadow: { r: 150, g: 140, b: 122 },
-  },
-  {
-    minutes: 12 * 60 + 40, // 12:40 Midday Zenith
-    paperBase: hex('#F1EDE4'),
-    paperDeep: hex('#E7E2D6'),
-    paperElevated: hex('#F7F4EC'),
-    ink: hex('#262420'),
-    inkMuted: hex('#5E5A52'),
-    inkFaint: hex('#8C877C'),
-    ruleAlpha: 0.22,
-    accent: hex('#2A4B3A'),
-    accentWashAlpha: 0.08,
-    rust: hex('#9E4428'),
-    lightTint: { r: 252, g: 250, b: 244 },
-    fiberShadow: { r: 162, g: 154, b: 138 },
-  },
-  {
-    minutes: 16 * 60, // 16:00 Afternoon
-    paperBase: hex('#EFE9DD'),
-    paperDeep: hex('#E4DCCB'),
-    paperElevated: hex('#F5F0E6'),
-    ink: hex('#262420'),
-    inkMuted: hex('#5E5A52'),
-    inkFaint: hex('#8A8478'),
-    ruleAlpha: 0.22,
-    accent: hex('#2A4B3A'),
-    accentWashAlpha: 0.08,
-    rust: hex('#9E4428'),
-    lightTint: { r: 252, g: 238, b: 208 },
-    fiberShadow: { r: 146, g: 134, b: 112 },
-  },
-  {
-    minutes: 18 * 60 + 15, // 18:15 Golden Hour
-    paperBase: hex('#EBDAC1'),
-    paperDeep: hex('#DEC9A9'),
-    paperElevated: hex('#F1E3CC'),
-    ink: hex('#26231F'),
-    inkMuted: hex('#5B544A'),
-    inkFaint: hex('#82786B'),
-    ruleAlpha: 0.23,
-    accent: hex('#2A4B3A'),
-    accentWashAlpha: 0.09,
-    rust: hex('#9E4428'),
-    lightTint: { r: 252, g: 210, b: 142 },
-    fiberShadow: { r: 114, g: 88, b: 58 },
-  },
-  {
-    minutes: 19 * 60 + 30, // 19:30 Dusk Twilight Crossover
-    paperBase: hex('#BEB9B4'),
-    paperDeep: hex('#AFA9A4'),
-    paperElevated: hex('#C9C4BF'),
-    ink: hex('#1C1D20'),
-    inkMuted: hex('#414246'),
-    inkFaint: hex('#616266'),
-    ruleAlpha: 0.25,
-    accent: hex('#204133'),
-    accentWashAlpha: 0.11,
-    rust: hex('#8D3A21'),
-    lightTint: { r: 226, g: 218, b: 220 },
-    fiberShadow: { r: 68, g: 68, b: 78 },
-  },
-  {
-    minutes: 20 * 60 + 45, // 20:45 Moonlit Settled
-    ...MOONLIT_PAPER,
-    paperBase: hex('#929CAB'),
-    paperDeep: hex('#838D9D'),
-    paperElevated: hex('#9EA8B7'),
-  },
-  { minutes: 23 * 60 + 30, ...MOONLIT_PAPER },
-  { minutes: 24 * 60, ...MOONLIT_PAPER },
-];
+function buildPaperKeyframes(solar: SolarWindow): PaperKeyframe[] {
+  const { sunriseMin, sunsetMin, solarNoonMin } = solar;
+  const lateNightMin = Math.max(30, Math.round(sunriseMin - 75));
+  const dawnCrossMin = Math.max(lateNightMin + 15, Math.round(sunriseMin - 22));
+  const dawnWarmMin = Math.max(dawnCrossMin + 15, Math.round(sunriseMin + 25));
+  const morningMin = Math.max(
+    dawnWarmMin + 20,
+    Math.round(lerp(dawnWarmMin, solarNoonMin, 0.38)),
+  );
+  const middayMin = Math.max(morningMin + 20, Math.round(solarNoonMin));
+  const goldenMin = Math.max(middayMin + 30, Math.round(sunsetMin - 40));
+  const afternoonMin = Math.max(
+    middayMin + 15,
+    Math.min(goldenMin - 15, Math.round(lerp(middayMin, goldenMin, 0.62))),
+  );
+  const duskCrossMin = Math.max(goldenMin + 15, Math.round(sunsetMin + 18));
+  const moonSettledMin = Math.min(
+    1410,
+    Math.max(duskCrossMin + 20, Math.round(sunsetMin + 65)),
+  );
+  const deepNightMin = Math.min(
+    1435,
+    Math.max(moonSettledMin + 15, 23 * 60 + 30),
+  );
+
+  return [
+    { minutes: 0, ...MOONLIT_PAPER },
+    {
+      minutes: lateNightMin,
+      ...MOONLIT_PAPER,
+      paperBase: hex('#8E98A8'),
+      paperDeep: hex('#7F899A'),
+      paperElevated: hex('#9AA4B4'),
+    },
+    {
+      minutes: dawnCrossMin,
+      paperBase: hex('#BCB9B6'),
+      paperDeep: hex('#AEA9A4'),
+      paperElevated: hex('#C7C3BF'),
+      ink: hex('#1D1E20'),
+      inkMuted: hex('#43423F'),
+      inkFaint: hex('#64615B'),
+      ruleAlpha: 0.24,
+      accent: hex('#214233'),
+      accentWashAlpha: 0.1,
+      rust: hex('#8E3B22'),
+      lightTint: { r: 242, g: 216, b: 186 },
+      fiberShadow: { r: 78, g: 76, b: 82 },
+    },
+    {
+      minutes: dawnWarmMin,
+      paperBase: hex('#E9D8BE'),
+      paperDeep: hex('#DEC9A9'),
+      paperElevated: hex('#F1E3CC'),
+      ink: hex('#26231F'),
+      inkMuted: hex('#5B554C'),
+      inkFaint: hex('#837A6D'),
+      ruleAlpha: 0.23,
+      accent: hex('#2A4B3A'),
+      accentWashAlpha: 0.09,
+      rust: hex('#9E4428'),
+      lightTint: { r: 252, g: 214, b: 148 },
+      fiberShadow: { r: 118, g: 94, b: 64 },
+    },
+    {
+      minutes: morningMin,
+      paperBase: hex('#EFEAE0'),
+      paperDeep: hex('#E4DEC9'),
+      paperElevated: hex('#F6F2E9'),
+      ink: hex('#262420'),
+      inkMuted: hex('#5E5A52'),
+      inkFaint: hex('#8A857A'),
+      ruleAlpha: 0.22,
+      accent: hex('#2A4B3A'),
+      accentWashAlpha: 0.08,
+      rust: hex('#9E4428'),
+      lightTint: { r: 252, g: 244, b: 224 },
+      fiberShadow: { r: 150, g: 140, b: 122 },
+    },
+    {
+      minutes: middayMin,
+      paperBase: hex('#F1EDE4'),
+      paperDeep: hex('#E7E2D6'),
+      paperElevated: hex('#F7F4EC'),
+      ink: hex('#262420'),
+      inkMuted: hex('#5E5A52'),
+      inkFaint: hex('#8C877C'),
+      ruleAlpha: 0.22,
+      accent: hex('#2A4B3A'),
+      accentWashAlpha: 0.08,
+      rust: hex('#9E4428'),
+      lightTint: { r: 252, g: 250, b: 244 },
+      fiberShadow: { r: 162, g: 154, b: 138 },
+    },
+    {
+      minutes: afternoonMin,
+      paperBase: hex('#EFE9DD'),
+      paperDeep: hex('#E4DCCB'),
+      paperElevated: hex('#F5F0E6'),
+      ink: hex('#262420'),
+      inkMuted: hex('#5E5A52'),
+      inkFaint: hex('#8A8478'),
+      ruleAlpha: 0.22,
+      accent: hex('#2A4B3A'),
+      accentWashAlpha: 0.08,
+      rust: hex('#9E4428'),
+      lightTint: { r: 252, g: 238, b: 208 },
+      fiberShadow: { r: 146, g: 134, b: 112 },
+    },
+    {
+      minutes: goldenMin,
+      paperBase: hex('#EBDAC1'),
+      paperDeep: hex('#DEC9A9'),
+      paperElevated: hex('#F1E3CC'),
+      ink: hex('#26231F'),
+      inkMuted: hex('#5B544A'),
+      inkFaint: hex('#82786B'),
+      ruleAlpha: 0.23,
+      accent: hex('#2A4B3A'),
+      accentWashAlpha: 0.09,
+      rust: hex('#9E4428'),
+      lightTint: { r: 252, g: 210, b: 142 },
+      fiberShadow: { r: 114, g: 88, b: 58 },
+    },
+    {
+      minutes: duskCrossMin,
+      paperBase: hex('#BEB9B4'),
+      paperDeep: hex('#AFA9A4'),
+      paperElevated: hex('#C9C4BF'),
+      ink: hex('#1C1D20'),
+      inkMuted: hex('#414246'),
+      inkFaint: hex('#616266'),
+      ruleAlpha: 0.25,
+      accent: hex('#204133'),
+      accentWashAlpha: 0.11,
+      rust: hex('#8D3A21'),
+      lightTint: { r: 226, g: 218, b: 220 },
+      fiberShadow: { r: 68, g: 68, b: 78 },
+    },
+    {
+      minutes: moonSettledMin,
+      ...MOONLIT_PAPER,
+      paperBase: hex('#929CAB'),
+      paperDeep: hex('#838D9D'),
+      paperElevated: hex('#9EA8B7'),
+    },
+    { minutes: deepNightMin, ...MOONLIT_PAPER },
+    { minutes: 24 * 60, ...MOONLIT_PAPER },
+  ];
+}
 
 // Dedicated warm solar colors (interpolated by solar elevation so Sun is ALWAYS warm golden/ivory, never silver!)
 const SOLAR_HORIZON_GLOW: RgbaTuple = { r: 248, g: 186, b: 92, a: 0.38 };
@@ -338,15 +527,16 @@ function computeArcKinematics(u: number) {
   };
 }
 
-function getPhaseLabel(minutes: number): string {
-  if (minutes < 5 * 60) return 'Moonlit';
-  if (minutes < 6 * 60) return 'Pre-Dawn';
-  if (minutes < 7 * 60 + 45) return 'Dawn';
-  if (minutes < 11 * 60) return 'Morning';
-  if (minutes < 14 * 60 + 30) return 'Midday';
-  if (minutes < 17 * 60 + 15) return 'Afternoon';
-  if (minutes < 19 * 60 + 15) return 'Golden Hour';
-  if (minutes < 20 * 60 + 15) return 'Dusk';
+function getPhaseLabel(minutes: number, solar: SolarWindow): string {
+  const { sunriseMin, sunsetMin, solarNoonMin } = solar;
+  if (minutes < sunriseMin - 65) return 'Moonlit';
+  if (minutes < sunriseMin - 15) return 'Pre-Dawn';
+  if (minutes < sunriseMin + 65) return 'Dawn';
+  if (minutes < solarNoonMin - 75) return 'Morning';
+  if (minutes < solarNoonMin + 90) return 'Midday';
+  if (minutes < sunsetMin - 75) return 'Afternoon';
+  if (minutes < sunsetMin + 10) return 'Golden Hour';
+  if (minutes < sunsetMin + 55) return 'Dusk';
   return 'Moonlit';
 }
 
@@ -362,40 +552,46 @@ export function formatMinutesHHMM(minutes: number): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
 }
 
-export function computeCelestialState(rawMinutes: number): CelestialState {
+export function computeCelestialState(
+  rawMinutes: number,
+  date: Date = new Date(),
+): CelestialState {
   const minutes = ((rawMinutes % 1440) + 1440) % 1440;
+  const solar = computeLocalSolarWindow(date);
+  const paperKeyframes = buildPaperKeyframes(solar);
 
-  // 1. Interpolate physical cotton paper & carbon ink palette smoothly across 24h
-  let prev = PAPER_KEYFRAMES[0];
-  let next = PAPER_KEYFRAMES[PAPER_KEYFRAMES.length - 1];
-  for (let i = 0; i < PAPER_KEYFRAMES.length - 1; i++) {
+  // 1. Interpolate physical cotton paper & carbon ink palette smoothly across today's solar cycle
+  let prev = paperKeyframes[0];
+  let next = paperKeyframes[paperKeyframes.length - 1];
+  for (let i = 0; i < paperKeyframes.length - 1; i++) {
     if (
-      minutes >= PAPER_KEYFRAMES[i].minutes &&
-      minutes <= PAPER_KEYFRAMES[i + 1].minutes
+      minutes >= paperKeyframes[i].minutes &&
+      minutes <= paperKeyframes[i + 1].minutes
     ) {
-      prev = PAPER_KEYFRAMES[i];
-      next = PAPER_KEYFRAMES[i + 1];
+      prev = paperKeyframes[i];
+      next = paperKeyframes[i + 1];
       break;
     }
   }
   const span = Math.max(1, next.minutes - prev.minutes);
   const t = smoothCosine((minutes - prev.minutes) / span);
 
-  // 2. Independent Continuous Sun Arc (05:35 -> 19:45) with smooth 50-min horizon fade-in & fade-out
-  const SUN_START = 5 * 60 + 35; // 05:35 (335)
-  const SUN_END = 19 * 60 + 45; // 19:45 (1185)
-  const SUN_FADE_IN_END = 6 * 60 + 25; // 06:25 (385)
-  const SUN_FADE_OUT_START = 18 * 60 + 55; // 18:55 (1135)
+  // 2. Independent Continuous Sun Arc (sunriseMin - 25 -> sunsetMin + 25) with smooth horizon fade
+  const SUN_START = Math.max(0, solar.sunriseMin - 25);
+  const SUN_END = Math.min(1440, solar.sunsetMin + 25);
+  const SUN_FADE_MIN = Math.min(50, Math.max(25, (SUN_END - SUN_START) * 0.12));
+  const SUN_FADE_IN_END = SUN_START + SUN_FADE_MIN;
+  const SUN_FADE_OUT_START = SUN_END - SUN_FADE_MIN;
 
   let sunWeight = 0;
   let sunU = 0;
   if (minutes > SUN_START && minutes < SUN_END) {
-    sunU = (minutes - SUN_START) / (SUN_END - SUN_START);
+    sunU = (minutes - SUN_START) / Math.max(1, SUN_END - SUN_START);
     const fadeIn = smoothCosine(
-      (minutes - SUN_START) / (SUN_FADE_IN_END - SUN_START),
+      (minutes - SUN_START) / Math.max(1, SUN_FADE_IN_END - SUN_START),
     );
     const fadeOut = smoothCosine(
-      (SUN_END - minutes) / (SUN_END - SUN_FADE_OUT_START),
+      (SUN_END - minutes) / Math.max(1, SUN_END - SUN_FADE_OUT_START),
     );
     sunWeight = Math.min(fadeIn, fadeOut);
   }
@@ -445,11 +641,11 @@ export function computeCelestialState(rawMinutes: number): CelestialState {
     }),
   };
 
-  // 3. Independent Continuous Full Moon Arc (19:15 -> 06:05) with smooth 50-min horizon fade-in & fade-out
-  const MOON_START = 19 * 60 + 15; // 19:15 (1155)
-  const MOON_END = 6 * 60 + 5; // 06:05 (365)
-  const MOON_DURATION = 1440 - MOON_START + MOON_END; // 650 min
-  const MOON_FADE_MS = 50; // 19:15->20:05 fade-in, 05:15->06:05 fade-out
+  // 3. Independent Continuous Full Moon Arc (sunsetMin + 10 -> sunriseMin + 10 wrapping midnight)
+  const MOON_START = Math.min(1435, solar.sunsetMin + 10);
+  const MOON_END = Math.max(5, solar.sunriseMin + 10);
+  const MOON_DURATION = Math.max(60, 1440 - MOON_START + MOON_END);
+  const MOON_FADE_MS = Math.min(50, MOON_DURATION * 0.12);
 
   let moonWeight = 0;
   let moonU = 0;
@@ -537,8 +733,11 @@ export function computeCelestialState(rawMinutes: number): CelestialState {
 
   return {
     minutesOfDay: minutes,
+    sunriseMin: solar.sunriseMin,
+    sunsetMin: solar.sunsetMin,
+    solarNoonMin: solar.solarNoonMin,
     body,
-    phaseLabel: getPhaseLabel(minutes),
+    phaseLabel: getPhaseLabel(minutes, solar),
     sunBeam,
     moonBeam,
     lightX: dominantKin.lightX,

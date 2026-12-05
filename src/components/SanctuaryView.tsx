@@ -360,7 +360,7 @@ export function SanctuaryView({
   return (
     <main
       className={`mx-auto w-full max-w-[820px] flex-1 px-4 sm:px-8 pt-6 sm:pt-9 flex flex-col justify-between gap-6 sm:gap-8 ${
-        hideSealsLink ? 'pb-28 sm:pb-8' : 'pb-10 sm:pb-8'
+        hideSealsLink ? 'pb-12 sm:pb-8' : 'pb-10 sm:pb-8'
       }`}
     >
       {/* Top Focus Block */}

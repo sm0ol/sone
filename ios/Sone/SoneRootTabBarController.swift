@@ -38,9 +38,8 @@ final class SoneTabHostViewController: UIViewController {
 }
 
 /// Native iOS 26/27 Liquid Glass UITabBarController (`Home` -> `Lab` -> `Seals`).
-/// Automatically renders Apple's floating refractive Liquid Glass tab bar,
-/// docks a Liquid Glass Now-Playing + AirPlay UITabAccessory on Lab & Seals tabs,
-/// and surfaces native Liquid Glass toast capsules below the Dynamic Island.
+/// Keeps light-ink Acoustic Print glass harmony across ALL circadian phases (Daylight -> Moonlit):
+/// forest pine in daylight, warm deep vermilion-rust on Moonlit slate-blue — never stark white or neon mint.
 @MainActor
 final class SoneRootTabBarController: UITabBarController, UITabBarControllerDelegate {
     private let webEngine = SoneWebViewController()
@@ -79,10 +78,11 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     private let liveActivity = SoneLiveActivityManager()
     private var toastBanner: GlassToastBanner?
     private var currentPaperHex: String = "#F1EDE4"
-    private var isDarkSky: Bool = false
 
+    /// Even Moonlit uses dark carbon ink (#16181D) on medium moonlit slate paper (#8C96A6),
+    /// so dark status bar + light glass style keeps icons crisp carbon/rust instead of stark white or mint.
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        isDarkSky ? .lightContent : .darkContent
+        .darkContent
     }
 
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
@@ -93,15 +93,19 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         super.viewDidLoad()
         delegate = self
 
+        // Lock Liquid Glass to light-ink surface mode across all skies so Moonlit (#8C96A6)
+        // renders warm carbon & vermilion-rust over frosted slate glass instead of inverted white/mint.
+        overrideUserInterfaceStyle = .light
+
         let initialPaper = UIColor(soneHex: currentPaperHex)
         view.backgroundColor = initialPaper
         tabBar.tintColor = UIColor(soneHex: "#2A4B3A")
+        tabBar.unselectedItemTintColor = UIColor(soneHex: "#262420").withAlphaComponent(0.68)
 
         if #available(iOS 26.0, *) {
             tabBarMinimizeBehavior = .onScrollDown
         }
 
-        // Load the single persistent WKWebView engine (never destroyed across tab switches)
         webEngine.loadViewIfNeeded()
 
         viewControllers = [homeVC, labVC, sealsVC]
@@ -203,8 +207,14 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         miniPlayerView.update(state: state)
         liveActivity.sync(with: state)
 
-        let accentColor = UIColor(soneHex: state.accentHex)
-        tabBar.tintColor = accentColor
+        // Daylight/Dawn/Golden: crisp forest pine; Moonlit slate: warm vermilion-rust ember!
+        let activeTabTint = state.isDarkSky
+            ? UIColor(soneHex: state.rustHex)
+            : UIColor(soneHex: state.accentHex)
+        let unselectedTabTint = UIColor(soneHex: state.inkHex).withAlphaComponent(0.72)
+
+        tabBar.tintColor = activeTabTint
+        tabBar.unselectedItemTintColor = unselectedTabTint
 
         if state.paperBase != currentPaperHex {
             currentPaperHex = state.paperBase
@@ -215,12 +225,6 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
                 self.labVC.viewIfLoaded?.backgroundColor = targetPaper
                 self.sealsVC.viewIfLoaded?.backgroundColor = targetPaper
             }
-        }
-
-        if state.isDarkSky != isDarkSky {
-            isDarkSky = state.isDarkSky
-            overrideUserInterfaceStyle = isDarkSky ? .dark : .light
-            setNeedsStatusBarAppearanceUpdate()
         }
     }
 }

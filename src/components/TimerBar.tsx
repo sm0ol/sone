@@ -125,7 +125,11 @@ export function SoneHeader({
 
   const celestialBodyRef = useRef(celestial.body);
   celestialBodyRef.current = celestial.body;
-  const sunAltitude = computeSunAltitude(celestial.minutesOfDay);
+  const sunAltitude = computeSunAltitude(
+    celestial.minutesOfDay,
+    celestial.sunriseMin,
+    celestial.sunsetMin,
+  );
   const sunAltitudeRef = useRef(sunAltitude);
   sunAltitudeRef.current = sunAltitude;
   const cachedFlightTargetsRef = useRef<CelestialFlightTargets | null>(null);
