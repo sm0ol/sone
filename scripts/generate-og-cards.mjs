@@ -284,31 +284,72 @@ const RENDER_HTML = `<!doctype html>
         ctx.restore();
       }
 
-      function drawDampedSineMark(ctx, x, y, scale, ink, accent) {
+      function drawDampedSineMark(ctx, cx, cy, r, ink, accent, rust = '#9E4428') {
+        const s = r / 14.5;
         ctx.save();
-        ctx.translate(x, y);
-        ctx.scale(scale, scale);
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.translate(cx - 18 * s, cy - 18 * s);
+        ctx.scale(s, s);
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
+        // 1. Outer faint timepiece circle
         ctx.beginPath();
-        ctx.moveTo(10.6, 2.5);
-        ctx.bezierCurveTo(6.4, 6.1, 6.4, 13.9, 10.6, 17.5);
+        ctx.arc(18, 18, 14.5, 0, Math.PI * 2);
         ctx.strokeStyle = ink;
-        ctx.globalAlpha = 0.32;
-        ctx.lineWidth = 0.95;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 0.8;
         ctx.stroke();
 
+        // 2. Inner dotted alignment ring
         ctx.beginPath();
-        ctx.moveTo(1.5, 10);
-        ctx.bezierCurveTo(4.2, 2.4, 7.6, 2.4, 10.6, 10);
-        ctx.bezierCurveTo(13.0, 16.0, 15.8, 16.0, 18.2, 10);
-        ctx.bezierCurveTo(20.0, 6.2, 22.0, 6.2, 23.6, 10);
-        ctx.bezierCurveTo(24.7, 11.9, 25.8, 11.7, 26.8, 10);
+        ctx.arc(18, 18, 12.2, 0, Math.PI * 2);
+        ctx.setLineDash([1.15, 2.25]);
         ctx.strokeStyle = accent;
-        ctx.globalAlpha = 0.92;
-        ctx.lineWidth = 1.25;
+        ctx.globalAlpha = 0.34;
+        ctx.lineWidth = 0.68;
         ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 3. Vermilion 12-o'clock origin bead
+        ctx.beginPath();
+        ctx.arc(18, 3.5, 1.28, 0, Math.PI * 2);
+        ctx.fillStyle = rust;
+        ctx.globalAlpha = 0.9;
+        ctx.fill();
+
+        // 4. Secondary harmonic ghost sine wave
+        ctx.beginPath();
+        ctx.moveTo(4.4, 18);
+        ctx.bezierCurveTo(9.2, 14.0, 13.4, 14.0, 18.0, 18);
+        ctx.bezierCurveTo(22.4, 21.6, 26.8, 21.6, 31.6, 18);
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.30;
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
+
+        // 5. Primary damped capillary sine wave (soft capillary soak + crisp ink core)
+        const traceWave = () => {
+          ctx.beginPath();
+          ctx.moveTo(3.6, 18);
+          ctx.bezierCurveTo(5.8, 10.2, 8.6, 10.2, 11.2, 18);
+          ctx.bezierCurveTo(13.8, 25.4, 16.4, 25.4, 19.0, 18);
+          ctx.bezierCurveTo(21.4, 11.8, 23.8, 11.8, 26.2, 18);
+          ctx.bezierCurveTo(28.2, 22.2, 30.2, 21.6, 32.4, 18);
+        };
+
+        traceWave();
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.14;
+        ctx.lineWidth = 3.0;
+        ctx.stroke();
+
+        traceWave();
+        ctx.strokeStyle = accent;
+        ctx.globalAlpha = 0.94;
+        ctx.lineWidth = 1.45;
+        ctx.stroke();
+
         ctx.restore();
       }
 
@@ -523,15 +564,15 @@ const RENDER_HTML = `<!doctype html>
             drawSkyGlyph(ctx, g.x, 86, g.body, g.color, 2.35);
           }
 
-          // Shifted Sone mark & wordmark down comfortably below enlarged sky glyphs
-          drawDampedSineMark(ctx, 500, 184, 2.25, '#22211E', '#244535');
+          // Shifted Sone circular emblem & wordmark down comfortably below enlarged sky glyphs
+          drawDampedSineMark(ctx, 518, 206, 33, '#22211E', '#244535', '#9E4428');
           ctx.save();
           ctx.globalCompositeOperation = 'multiply';
           ctx.fillStyle = '#22211E';
           ctx.font = '400 86px "EB Garamond", Georgia, serif';
           ctx.textBaseline = 'middle';
           ctx.textAlign = 'left';
-          ctx.fillText('Sone', 580, 206);
+          ctx.fillText('Sone', 574, 206);
           ctx.restore();
 
           // Unbroken capillary ink-bleed sine wave punching cleanly across all four skies
@@ -559,15 +600,15 @@ const RENDER_HTML = `<!doctype html>
           // Enlarged circadian sky glyph top-LEFT (diagonal balance with Hanko stamp bottom-right!)
           drawSkyGlyph(ctx, 94, 84, sky.body, sky.inkMuted, 2.5);
 
-          // Centered Sone mark & wordmark
-          drawDampedSineMark(ctx, 504, 136, 2.2, sky.ink, sky.accent);
+          // Centered Sone circular emblem & wordmark
+          drawDampedSineMark(ctx, 520, 158, 32, sky.ink, sky.accent, sky.rust);
           ctx.save();
           ctx.globalCompositeOperation = 'multiply';
           ctx.fillStyle = sky.ink;
           ctx.font = '400 84px "EB Garamond", Georgia, serif';
           ctx.textBaseline = 'middle';
           ctx.textAlign = 'left';
-          ctx.fillText('Sone', 582, 158);
+          ctx.fillText('Sone', 576, 158);
           ctx.restore();
 
           // Mode-specific capillary ink-bleed hero sine wave
