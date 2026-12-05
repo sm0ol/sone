@@ -10,6 +10,7 @@ macos/.build/
 ios/Sone/WebDist/
 ios/build/
 ios/Sone.xcodeproj/xcuserdata/
+ios/Sone.xcodeproj/project.xcworkspace/xcuserdata/
 *.local
 
 # Logs

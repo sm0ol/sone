@@ -1,0 +1,9 @@
+{
+  "id" : "5f7d3434-1fac-402e-9e5d-92ecec42db08",
+  "targets" : [
+    {
+      "id" : "e7de8d10-0942-4fc8-b64e-c38bde868d13",
+      "name" : "Sone"
+    }
+  ]
+}

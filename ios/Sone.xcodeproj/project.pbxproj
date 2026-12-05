@@ -14,12 +14,12 @@
 		F10000052B00000100000105 /* NowPlayingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000052B00000200000205 /* NowPlayingBridge.swift */; };
 		F10000062B00000100000106 /* HapticBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000062B00000200000206 /* HapticBridge.swift */; };
 		F10000072B00000100000107 /* SoneWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000072B00000200000207 /* SoneWebViewController.swift */; };
-		F100000B2B0000010000010B /* GlassMiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200000C2B0000020000020C /* GlassMiniPlayerView.swift */; };
-		F100000C2B0000010000010C /* GlassToastBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200000D2B0000020000020D /* GlassToastBanner.swift */; };
-		F100000D2B0000010000010D /* SoneRootTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200000E2B0000020000020E /* SoneRootTabBarController.swift */; };
 		F10000082B00000100000108 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000082B00000200000208 /* Assets.xcassets */; };
 		F10000092B00000100000109 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = F20000092B00000200000209 /* LaunchScreen.storyboard */; };
 		F100000A2B0000010000010A /* WebDist in Resources */ = {isa = PBXBuildFile; fileRef = F200000A2B0000020000020A /* WebDist */; };
+		F100000B2B0000010000010B /* GlassMiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200000C2B0000020000020C /* GlassMiniPlayerView.swift */; };
+		F100000C2B0000010000010C /* GlassToastBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200000D2B0000020000020D /* GlassToastBanner.swift */; };
+		F100000D2B0000010000010D /* SoneRootTabBarController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200000E2B0000020000020E /* SoneRootTabBarController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,13 +31,13 @@
 		F20000052B00000200000205 /* NowPlayingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingBridge.swift; sourceTree = "<group>"; };
 		F20000062B00000200000206 /* HapticBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticBridge.swift; sourceTree = "<group>"; };
 		F20000072B00000200000207 /* SoneWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWebViewController.swift; sourceTree = "<group>"; };
-		F200000C2B0000020000020C /* GlassMiniPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassMiniPlayerView.swift; sourceTree = "<group>"; };
-		F200000D2B0000020000020D /* GlassToastBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassToastBanner.swift; sourceTree = "<group>"; };
-		F200000E2B0000020000020E /* SoneRootTabBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneRootTabBarController.swift; sourceTree = "<group>"; };
 		F20000082B00000200000208 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F20000092B00000200000209 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		F200000A2B0000020000020A /* WebDist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WebDist; sourceTree = "<group>"; };
 		F200000B2B0000020000020B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F200000C2B0000020000020C /* GlassMiniPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassMiniPlayerView.swift; sourceTree = "<group>"; };
+		F200000D2B0000020000020D /* GlassToastBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassToastBanner.swift; sourceTree = "<group>"; };
+		F200000E2B0000020000020E /* SoneRootTabBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneRootTabBarController.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
