@@ -642,7 +642,7 @@ export class NoiseMixer {
         gain: brownGain,
         buffer: null,
         buildBuffer: () => this.buildBrownBuffer(),
-        trim: 0.42,
+        trim: 0.95,
         onStartExtra: (now) => {
           if (!this.brownLfosStarted) {
             brownSwellLfo.start(now);
@@ -657,7 +657,7 @@ export class NoiseMixer {
         gain: pinkGain,
         buffer: null,
         buildBuffer: () => this.buildPinkBuffer(),
-        trim: 0.24,
+        trim: 0.48,
         onStartExtra: (now) => {
           if (!this.pinkLfosStarted) {
             pinkSwellLfo.start(now);
@@ -672,7 +672,7 @@ export class NoiseMixer {
         gain: whiteGain,
         buffer: null,
         buildBuffer: () => this.buildWhiteBuffer(),
-        trim: 0.16,
+        trim: 0.32,
         onStartExtra: (now) => {
           if (!this.whiteLfosStarted) {
             whiteSwellLfo.start(now);
@@ -687,7 +687,7 @@ export class NoiseMixer {
         gain: rainGain,
         buffer: null,
         buildBuffer: () => this.buildRainBuffer(),
-        trim: 0.36,
+        trim: 0.64,
         onStartExtra: (now) => {
           if (!this.rainLfosStarted) {
             rainSwellLfo.start(now);
@@ -702,7 +702,7 @@ export class NoiseMixer {
         gain: vinylGain,
         buffer: null,
         buildBuffer: () => this.buildVinylBuffer(),
-        trim: 0.44,
+        trim: 0.64,
       },
       fire: {
         key: 'fire',
@@ -710,7 +710,7 @@ export class NoiseMixer {
         gain: fireGain,
         buffer: null,
         buildBuffer: () => this.buildFireBuffer(),
-        trim: 0.85,
+        trim: 1.18,
       },
       wind: {
         key: 'wind',
@@ -718,7 +718,7 @@ export class NoiseMixer {
         gain: windGain,
         buffer: null,
         buildBuffer: () => this.buildWindBuffer(),
-        trim: 0.4,
+        trim: 0.7,
         onStartExtra: (now) => {
           if (!this.windLfosStarted) {
             windLfoL.start(now);
@@ -734,7 +734,7 @@ export class NoiseMixer {
         gain: wavesGain,
         buffer: null,
         buildBuffer: () => this.buildWavesBuffer(),
-        trim: 0.42,
+        trim: 0.74,
         onStartExtra: (now) => {
           if (!this.wavesLfosStarted) {
             wavesSwellLfo.start(now);
@@ -749,7 +749,7 @@ export class NoiseMixer {
         gain: thunderGain,
         buffer: null,
         buildBuffer: () => this.buildThunderBuffer(),
-        trim: 0.52,
+        trim: 0.92,
       },
     };
   }
@@ -993,7 +993,7 @@ export class NoiseMixer {
         }
         this.ensureBufferChannelStarted(fireCh, now);
         const level = this.config.fire;
-        const target = Math.pow(clamp(level, 0, 1), 1.45) * fireCh.trim;
+        const target = Math.pow(clamp(level, 0, 1), 1.25) * fireCh.trim;
         smoothParam(fireCh.gain.gain, target, now, 0.08);
       }
     } catch {
@@ -1078,20 +1078,25 @@ export class NoiseMixer {
 
   private applyGains(tau: number): void {
     const now = this.ctx.currentTime;
-    const curve = (v: number): number => Math.pow(clamp(v, 0, 1), 1.45);
+    const curve = (v: number): number => Math.pow(clamp(v, 0, 1), 1.25);
+    const brownTone = this.getEffectiveSculpt('brown').effTone;
+    const brownWarmMakeup = brownTone < 0.5 ? 1 + (0.5 - brownTone) * 1.1 : 1;
 
     for (const key of ATMOSPHERE_KEYS) {
       const level = this.config[key];
       if (key === 'bowl') {
-        const target = this.running && level > 0.005 ? curve(level) * 0.26 : 0;
+        const target = this.running && level > 0.005 ? curve(level) * 0.54 : 0;
         smoothParam(this.bowlGain.gain, target, now, tau);
       } else {
         const ch = this.channels[key];
         const firePending =
           key === 'fire' &&
           (this.fireSampleState === 'idle' || this.fireSampleState === 'loading');
+        const makeup = key === 'brown' ? brownWarmMakeup : 1;
         const target =
-          this.running && level > 0.005 && !firePending ? curve(level) * ch.trim : 0;
+          this.running && level > 0.005 && !firePending
+            ? curve(level) * ch.trim * makeup
+            : 0;
         smoothParam(ch.gain.gain, target, now, tau);
       }
     }

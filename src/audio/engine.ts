@@ -390,7 +390,7 @@ export class OpenBrainAudioEngine {
     musicBusGain.channelCountMode = 'explicit';
 
     const noiseBusGain = ctx.createGain();
-    noiseBusGain.gain.value = 1;
+    noiseBusGain.gain.value = this.getNoiseBusTargetGain();
     noiseBusGain.channelCount = 2;
     noiseBusGain.channelCountMode = 'explicit';
 
@@ -406,11 +406,11 @@ export class OpenBrainAudioEngine {
 
     // Stereo-linked master safety limiter (prevents digital clipping without L/R crosstalk)
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -3;
-    limiter.knee.value = 6;
+    limiter.threshold.value = -1.5;
+    limiter.knee.value = 4;
     limiter.ratio.value = 12;
     limiter.attack.value = 0.003;
-    limiter.release.value = 0.15;
+    limiter.release.value = 0.14;
 
     // Side-branch analysers (never alter audio signal path)
     const masterAnalyser = ctx.createAnalyser();
@@ -621,6 +621,14 @@ export class OpenBrainAudioEngine {
     return this.config.mode === 'pure';
   }
 
+  private getNoiseBusTargetGain(): number {
+    return this.isPureMode() ? 2.25 : 1.15;
+  }
+
+  private getMasterTargetGain(masterVolume: number): number {
+    return Math.pow(clamp(masterVolume, 0, 1), 1.15) * 1.35;
+  }
+
   private startMusicSubsystems(now: number): void {
     const { music, neural } = this.config;
     const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
@@ -714,6 +722,10 @@ export class OpenBrainAudioEngine {
 
     this.noiseMixer?.start(noise, noiseTone ?? DEFAULT_NOISE_TONE);
 
+    if (this.noiseBusGain) {
+      smoothParam(this.noiseBusGain.gain, this.getNoiseBusTargetGain(), now, 0.06);
+    }
+
     if (this.isPureMode()) {
       // True Pure mode power-down: zero music/binaural/neural/clock activity overnight
       this.stopMusicSubsystems(now);
@@ -723,7 +735,7 @@ export class OpenBrainAudioEngine {
 
     // Gentle 3-second ease-in glide when pressing Play instead of abrupt start
     if (this.mixMasterGain) {
-      const targetMaster = Math.pow(clamp(masterVolume, 0, 1), 1.2);
+      const targetMaster = this.getMasterTargetGain(masterVolume);
       this.mixMasterGain.gain.cancelScheduledValues(now);
       this.mixMasterGain.gain.setValueAtTime(this.mixMasterGain.gain.value, now);
       this.mixMasterGain.gain.setTargetAtTime(targetMaster, now, 0.85);
@@ -814,6 +826,10 @@ export class OpenBrainAudioEngine {
       const now = this.ctx.currentTime;
       this.noiseMixer?.update(noise, this.isPlaying, noiseTone ?? DEFAULT_NOISE_TONE);
 
+      if (this.noiseBusGain) {
+        smoothParam(this.noiseBusGain.gain, this.getNoiseBusTargetGain(), now, 0.06);
+      }
+
       if (isNowPure) {
         if (!wasPure) {
           this.stopMusicSubsystems(now);
@@ -862,7 +878,7 @@ export class OpenBrainAudioEngine {
           this.easeInUntilTime = 0;
           smoothParam(
             this.mixMasterGain.gain,
-            Math.pow(clamp(masterVolume, 0, 1), 1.2),
+            this.getMasterTargetGain(masterVolume),
             now,
             0.055
           );
