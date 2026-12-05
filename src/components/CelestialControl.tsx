@@ -79,6 +79,12 @@ export interface CelestialFlightTargets {
   sunRaysEl: SVGGElement | null;
   sunHorizonEl: SVGPathElement | null;
   sunRayEls: (SVGLineElement | null)[];
+  sunHaloOuterEl: SVGCircleElement | null;
+  sunHaloInnerEl: SVGCircleElement | null;
+  sunDogLeftEl: SVGCircleElement | null;
+  sunDogRightEl: SVGCircleElement | null;
+  sunWhiskerLeftEl: SVGLineElement | null;
+  sunWhiskerRightEl: SVGLineElement | null;
 }
 
 /**
@@ -96,6 +102,12 @@ export function resolveCelestialFlightTargets(
       sunRaysEl: null,
       sunHorizonEl: null,
       sunRayEls: [],
+      sunHaloOuterEl: null,
+      sunHaloInnerEl: null,
+      sunDogLeftEl: null,
+      sunDogRightEl: null,
+      sunWhiskerLeftEl: null,
+      sunWhiskerRightEl: null,
     };
   }
   const sunRayEls: (SVGLineElement | null)[] = new Array(SUN_RAY_ANGLES.length);
@@ -109,6 +121,12 @@ export function resolveCelestialFlightTargets(
     sunRaysEl: root.querySelector<SVGGElement>('[data-sun-rays]'),
     sunHorizonEl: root.querySelector<SVGPathElement>('[data-sun-horizon]'),
     sunRayEls,
+    sunHaloOuterEl: root.querySelector<SVGCircleElement>('[data-sun-halo-outer]'),
+    sunHaloInnerEl: root.querySelector<SVGCircleElement>('[data-sun-halo-inner]'),
+    sunDogLeftEl: root.querySelector<SVGCircleElement>('[data-sun-dog-left]'),
+    sunDogRightEl: root.querySelector<SVGCircleElement>('[data-sun-dog-right]'),
+    sunWhiskerLeftEl: root.querySelector<SVGLineElement>('[data-sun-whisker-left]'),
+    sunWhiskerRightEl: root.querySelector<SVGLineElement>('[data-sun-whisker-right]'),
   };
 }
 
@@ -170,12 +188,13 @@ export function applyCelestialFlightFrame(
     return;
   }
 
-  // Sun shining animation: 0 at both t=0 and t=1, peaks mid-flight at t=0.5
+  // Sun-Dog Atmospheric Halo (22° Parhelion) + Solar Roll: 0 at both t=0 and t=1, peaks mid-flight at t=0.5
   const env = reducedMotion ? 0 : Math.sin(t * Math.PI);
+  const haloEnv = env > 0 ? Math.pow(env, 0.85) : 0;
   const baseOuter = getSunBaseRayOuter(sunAltitude);
   const baseHorizonOp = getSunHorizonOpacity(sunAltitude);
   // Whenever lower rays are clipped (sunAltitude < 0.44), use a gentle ±8deg rock so hidden bottom
-  // rays never rotate to top; during full-ray daytime, do the full 45deg 8-fold symmetric roll.
+  // rays never rotate to top; during full-ray daytime, do the full 45deg 8-fold symmetric quarter-turn.
   const rotDeg = reducedMotion
     ? 0
     : sunAltitude < 0.44
@@ -196,7 +215,64 @@ export function applyCelestialFlightFrame(
     targets.sunHorizonEl.setAttribute('opacity', liveHorizonOp.toFixed(3));
   }
 
-  const rInner = SUN_BASE_RAY_INNER + 0.25 * env;
+  // Sun-Dog 22° Atmospheric Halo + Inner Dotted Refraction Ring + Vermilion 3 & 9 o'clock Parhelia
+  const haloOuterR = 6.2 + 6.0 * env;
+  const haloInnerR = 5.4 + 4.0 * env;
+  const dogR = 0.1 + 1.25 * env;
+  const dogOp = 0.94 * haloEnv;
+  const whiskerOp = 0.52 * haloEnv;
+
+  if (targets.sunHaloOuterEl) {
+    targets.sunHaloOuterEl.setAttribute('r', haloOuterR.toFixed(3));
+    targets.sunHaloOuterEl.setAttribute('opacity', (0.56 * haloEnv).toFixed(3));
+  }
+
+  if (targets.sunHaloInnerEl) {
+    targets.sunHaloInnerEl.setAttribute('r', haloInnerR.toFixed(3));
+    targets.sunHaloInnerEl.setAttribute('opacity', (0.36 * haloEnv).toFixed(3));
+    targets.sunHaloInnerEl.setAttribute(
+      'transform',
+      `rotate(${(-30 * (reducedMotion ? 0 : t)).toFixed(2)} 8 8)`,
+    );
+  }
+
+  if (targets.sunDogLeftEl) {
+    targets.sunDogLeftEl.setAttribute('cx', (8 - haloOuterR).toFixed(3));
+    targets.sunDogLeftEl.setAttribute('r', dogR.toFixed(3));
+    targets.sunDogLeftEl.setAttribute('opacity', dogOp.toFixed(3));
+  }
+
+  if (targets.sunDogRightEl) {
+    targets.sunDogRightEl.setAttribute('cx', (8 + haloOuterR).toFixed(3));
+    targets.sunDogRightEl.setAttribute('r', dogR.toFixed(3));
+    targets.sunDogRightEl.setAttribute('opacity', dogOp.toFixed(3));
+  }
+
+  if (targets.sunWhiskerLeftEl) {
+    targets.sunWhiskerLeftEl.setAttribute(
+      'x1',
+      (8 - (haloOuterR + 1.4)).toFixed(3),
+    );
+    targets.sunWhiskerLeftEl.setAttribute(
+      'x2',
+      (8 - (haloOuterR + 3.0)).toFixed(3),
+    );
+    targets.sunWhiskerLeftEl.setAttribute('opacity', whiskerOp.toFixed(3));
+  }
+
+  if (targets.sunWhiskerRightEl) {
+    targets.sunWhiskerRightEl.setAttribute(
+      'x1',
+      (8 + (haloOuterR + 1.4)).toFixed(3),
+    );
+    targets.sunWhiskerRightEl.setAttribute(
+      'x2',
+      (8 + (haloOuterR + 3.0)).toFixed(3),
+    );
+    targets.sunWhiskerRightEl.setAttribute('opacity', whiskerOp.toFixed(3));
+  }
+
+  const rInner = SUN_BASE_RAY_INNER + 0.2 * env;
   const shimmerWave = Math.sin(t * Math.PI * 2);
 
   for (let i = 0; i < SUN_RAY_ANGLES.length; i += 1) {
@@ -205,7 +281,7 @@ export function applyCelestialFlightFrame(
     const angleRad = (SUN_RAY_ANGLES[i] * Math.PI) / 180;
     const isCardinal = i % 2 === 0;
     const shimmer = isCardinal ? shimmerWave : -shimmerWave;
-    const rOuter = baseOuter + env * (1.25 + 0.55 * shimmer);
+    const rOuter = baseOuter + env * (0.85 + 0.3 * shimmer);
     const cos = Math.cos(angleRad);
     const sin = Math.sin(angleRad);
 
@@ -237,6 +313,69 @@ const SunGlyph = memo(function SunGlyph({
       strokeLinecap="round"
       aria-hidden="true"
     >
+      {/* Sun-Dog Atmospheric Halo (22° Parhelion) — invisible at rest (t=0, t=1), blooms cleanly mid-flight */}
+      <circle
+        data-sun-halo-outer=""
+        cx="8"
+        cy="8"
+        r="6.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="0.65"
+        opacity="0"
+      />
+      <circle
+        data-sun-halo-inner=""
+        cx="8"
+        cy="8"
+        r="5.4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="0.55"
+        strokeDasharray="0.9 1.65"
+        opacity="0"
+      />
+      <line
+        data-sun-whisker-left=""
+        x1="0.4"
+        y1="8"
+        x2="-1.2"
+        y2="8"
+        stroke="var(--accent-warm, var(--rust, #9E4428))"
+        strokeWidth="0.6"
+        strokeLinecap="round"
+        opacity="0"
+      />
+      <line
+        data-sun-whisker-right=""
+        x1="15.6"
+        y1="8"
+        x2="17.2"
+        y2="8"
+        stroke="var(--accent-warm, var(--rust, #9E4428))"
+        strokeWidth="0.6"
+        strokeLinecap="round"
+        opacity="0"
+      />
+      <circle
+        data-sun-dog-left=""
+        cx="1.8"
+        cy="8"
+        r="0.1"
+        fill="var(--accent-warm, var(--rust, #9E4428))"
+        stroke="none"
+        opacity="0"
+      />
+      <circle
+        data-sun-dog-right=""
+        cx="14.2"
+        cy="8"
+        r="0.1"
+        fill="var(--accent-warm, var(--rust, #9E4428))"
+        stroke="none"
+        opacity="0"
+      />
+
       <circle data-sun-core="" cx="8" cy="8" r={SUN_BASE_CORE_R} />
       <g data-sun-rays="">
         {SUN_RAY_ANGLES.map((deg, idx) => {

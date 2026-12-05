@@ -67,8 +67,8 @@ const UNDOCK_SCROLL_Y = 8;
 const DOCK_SCROLL_Y = 3;
 const LOGO_UNDOCK_MS = 360;
 const LOGO_DOCK_MS = 320;
-const CEL_UNDOCK_MS = 580;
-const CEL_DOCK_MS = 500;
+const CEL_UNDOCK_MS = 680;
+const CEL_DOCK_MS = 560;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
