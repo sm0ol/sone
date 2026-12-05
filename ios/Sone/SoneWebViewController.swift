@@ -15,6 +15,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     var onStateUpdated: ((SoneState) -> Void)?
     var onToastRequested: ((String, String, String) -> Void)?
     var onBridgeReady: (() -> Void)?
+    var onTerminate: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -31,8 +32,17 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.audioSession.shutdown()
+                self?.onTerminate?()
             }
         }
+    }
+
+    func play() {
+        callBridge("play()")
+    }
+
+    func pause() {
+        callBridge("pause()")
     }
 
     func togglePlay() {
@@ -41,6 +51,22 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     func nextVariation() {
         callBridge("nextVariation()")
+    }
+
+    func startMode(_ mode: String, enablePomodoro: Bool) {
+        let allowed = Set(["pure", "relax", "focus", "adhd-beta", "adhd-gamma"])
+        let safeMode = allowed.contains(mode) ? mode : "focus"
+        let pomoJs = (enablePomodoro && safeMode != "pure")
+            ? "if (window.__soneBridge.togglePomodoro) { window.__soneBridge.togglePomodoro(); }"
+            : ""
+        let js = """
+        if (window.__soneBridge) {
+          window.__soneBridge.setMode('\(safeMode)');
+          \(pomoJs)
+          setTimeout(function() { window.__soneBridge && window.__soneBridge.play(); }, 60);
+        }
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func selectTab(_ tab: String) {

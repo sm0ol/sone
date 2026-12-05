@@ -40,3 +40,11 @@ All audio samples bundled in `public/samples/` are 100% open-licensed (MIT, CC-B
   - Source: [**Fireplace**](https://freesound.org/people/inchadney/sounds/132534/) by **inchadney** (Freesound #132534)
   - License: **Creative Commons 0 (CC0 1.0 Public Domain)**
   - Processing: Settled late-ember section (`t=175–201s`) gently pitch-slowed to `0.80×` for unhurried hearth warmth, `48 Hz` high-pass, `7 kHz` warm rolloff, loudness normalized (`-19 LUFS` target), transcoded to `112 kbps` 44.1 kHz stereo MP3 via FFmpeg (`libmp3lame`) for universal iOS/desktop Web Audio playback and offline PWA precaching; trimmed and equal-power crossfaded at runtime in `NoiseMixer` for a zero-click seamless loop.
+- **Steady Rain** (`atmosphere/rain.mp3`):
+  - Source: [**Rain Falling On The Greenhouse**](https://freesound.org/people/WhiteNoiseSleeper/sounds/725603/) by **WhiteNoiseSleeper** (Freesound #725603)
+  - License: **Creative Commons 0 (CC0 1.0 Public Domain)**
+  - Processing: Cleanest uninterrupted steady rainfall window (`t=148–178s`, `30.0s`, RMS std `0.26 dB`, stereo `L-R` within `0.6 dB`), 2-pole `48 Hz` high-pass, `-3.5 dB` low-shelf at `110 Hz`, smooth `9.0 kHz` warm rolloff, two-pass linear loudness normalization (`-19 LUFS` / `-2.0 dBTP` target), transcoded to `112 kbps` 44.1 kHz stereo MP3 (`411 KB`) via FFmpeg (`libmp3lame`); trimmed (`80 ms`) and equal-power crossfaded (`1.2 s`) at runtime in `NoiseMixer` for a zero-click seamless loop.
+- **Gentle Ocean Waves** (`atmosphere/waves.mp3`):
+  - Source: [**Gentle Waves - Quiet Beach**](https://freesound.org/people/amholma/sounds/376795/) by **amholma** (Freesound #376795)
+  - License: **Creative Commons 0 (CC0 1.0 Public Domain)**
+  - Processing: Calm trough-to-trough shoreline swell window (`t=22.5–56.0s`, `33.5s`, spanning three unhurried waves), 2-pole `42 Hz` high-pass, `-5.0 dB` low-shelf at `95 Hz` to tame mic sub-rumble, smooth `8.0 kHz` warm rolloff, two-pass linear loudness normalization (`-19 LUFS` / `-2.0 dBTP` target), transcoded to `112 kbps` 44.1 kHz stereo MP3 (`459 KB`) via FFmpeg (`libmp3lame`); trimmed (`80 ms`) and equal-power crossfaded (`1.2 s`) at runtime in `NoiseMixer` for a zero-click seamless loop.

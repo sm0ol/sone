@@ -76,6 +76,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         return v
     }()
 
+    private let liveActivity = SoneLiveActivityManager()
     private var toastBanner: GlassToastBanner?
     private var currentPaperHex: String = "#F1EDE4"
     private var isDarkSky: Bool = false
@@ -119,6 +120,51 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         webEngine.onBridgeReady = { [weak self] in
             guard let self else { return }
             self.syncSelectedTabToWeb()
+            SoneActionBus.shared.register { [weak self] action in
+                self?.performPendingAction(action)
+            }
+        }
+        webEngine.onTerminate = { [weak self] in
+            self?.liveActivity.endAll()
+        }
+    }
+
+    private func performPendingAction(_ action: SonePendingAction) {
+        switch action {
+        case .togglePlay:
+            webEngine.triggerHaptic("seal")
+            webEngine.togglePlay()
+        case .play:
+            webEngine.triggerHaptic("seal")
+            webEngine.play()
+        case .pause:
+            webEngine.triggerHaptic("tap")
+            webEngine.pause()
+        case .nextVariation:
+            webEngine.triggerHaptic("tap")
+            webEngine.nextVariation()
+        case let .startMode(mode, enablePomodoro):
+            selectTabIndex(0)
+            webEngine.triggerHaptic("seal")
+            webEngine.startMode(mode, enablePomodoro: enablePomodoro)
+        case let .openTab(slug):
+            switch slug {
+            case "lab": selectTabIndex(1)
+            case "seals": selectTabIndex(2)
+            default: selectTabIndex(0)
+            }
+        }
+    }
+
+    private func selectTabIndex(_ index: Int) {
+        guard let vcs = viewControllers, index >= 0, index < vcs.count else { return }
+        selectedIndex = index
+        let targetVC = vcs[index]
+        if let hostVC = targetVC as? SoneTabHostViewController {
+            hostVC.loadViewIfNeeded()
+            hostVC.attachWebView(webEngine.webView)
+            webEngine.selectTab(hostVC.tabSlug)
+            updateBottomAccessory(for: hostVC.tabSlug, animated: true)
         }
     }
 
@@ -155,6 +201,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
 
     private func applyLiveState(_ state: SoneState) {
         miniPlayerView.update(state: state)
+        liveActivity.sync(with: state)
 
         let accentColor = UIColor(soneHex: state.accentHex)
         tabBar.tintColor = accentColor

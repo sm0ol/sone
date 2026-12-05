@@ -34,5 +34,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = SoneRootTabBarController()
         window.makeKeyAndVisible()
         self.window = window
+
+        for context in connectionOptions.urlContexts {
+            handleIncomingURL(context.url)
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts {
+            handleIncomingURL(context.url)
+        }
+    }
+
+    private func handleIncomingURL(_ url: URL) {
+        if let action = SonePendingAction.parse(url: url) {
+            SoneActionBus.shared.dispatch(action)
+        }
     }
 }

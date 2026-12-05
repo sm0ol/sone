@@ -23,9 +23,18 @@ interface BowlOscVoice {
   panner: StereoPannerNode;
 }
 
-type FireSampleState = 'idle' | 'loading' | 'loaded' | 'failed';
+type SampledAtmosphereKey = 'fire' | 'rain' | 'waves';
+type AtmosphereSampleState = 'idle' | 'loading' | 'loaded' | 'failed';
 
-const FIRE_SAMPLE_PATH = '/samples/atmosphere/fire.mp3';
+const ATMOSPHERE_SAMPLE_PATHS: Record<SampledAtmosphereKey, string> = {
+  fire: '/samples/atmosphere/fire.mp3',
+  rain: '/samples/atmosphere/rain.mp3',
+  waves: '/samples/atmosphere/waves.mp3',
+};
+
+function isSampledAtmosphere(key: AtmosphereKey): key is SampledAtmosphereKey {
+  return key === 'fire' || key === 'rain' || key === 'waves';
+}
 
 function resolveAtmosphereUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
@@ -198,15 +207,21 @@ export class NoiseMixer {
   private readonly extraNodes: AudioNode[] = [];
   private readonly lfos: OscillatorNode[] = [];
 
-  // Lazy start flags for channel-specific LFOs & real Fire recording state
+  // Lazy start flags for channel-specific LFOs & real CC0 atmosphere recording states
   private brownLfosStarted = false;
   private pinkLfosStarted = false;
   private whiteLfosStarted = false;
   private rainLfosStarted = false;
   private windLfosStarted = false;
   private wavesLfosStarted = false;
-  private fireSampleState: FireSampleState = 'idle';
-  private fireAbortController: AbortController | null = null;
+  private readonly sampleStates: Record<SampledAtmosphereKey, AtmosphereSampleState> = {
+    fire: 'idle',
+    rain: 'idle',
+    waves: 'idle',
+  };
+  private readonly sampleAbortControllers: Partial<
+    Record<SampledAtmosphereKey, AbortController>
+  > = {};
 
   // Real-time Warmth (tone) & Motion sculpting node references across all 10 channels
   private readonly brownFilter: BiquadFilterNode;
@@ -405,13 +420,13 @@ export class NoiseMixer {
     );
     this.lfos.push(whiteSwellLfo, whitePanLfo);
 
-    // 4. Rain: 650 Hz – 5.8 kHz airy bed + wind-gust swell + stereo sway
+    // 4. Rain: warm 56 Hz HP -> sweepable LP + wind-gust swell + stereo sway for real CC0 rain recording
     const rainGain = ctx.createGain();
     rainGain.gain.value = 0;
     const rainHp = ctx.createBiquadFilter();
     rainHp.type = 'highpass';
-    rainHp.frequency.value = 650;
-    rainHp.Q.value = 0.6;
+    rainHp.frequency.value = 56;
+    rainHp.Q.value = 0.65;
     const rainLp = ctx.createBiquadFilter();
     rainLp.type = 'lowpass';
     rainLp.frequency.value = 5800;
@@ -687,7 +702,7 @@ export class NoiseMixer {
         gain: rainGain,
         buffer: null,
         buildBuffer: () => this.buildRainBuffer(),
-        trim: 0.64,
+        trim: 1.12,
         onStartExtra: (now) => {
           if (!this.rainLfosStarted) {
             rainSwellLfo.start(now);
@@ -734,7 +749,7 @@ export class NoiseMixer {
         gain: wavesGain,
         buffer: null,
         buildBuffer: () => this.buildWavesBuffer(),
-        trim: 0.74,
+        trim: 1.22,
         onStartExtra: (now) => {
           if (!this.wavesLfosStarted) {
             wavesSwellLfo.start(now);
@@ -920,14 +935,12 @@ export class NoiseMixer {
       if (this.config[key] <= 0.005) continue;
       if (key === 'bowl') {
         this.ensureBowlStarted(now);
-      } else if (key === 'fire') {
-        if (this.fireSampleState === 'idle') {
-          void this.loadFireSample();
-        } else if (
-          this.fireSampleState === 'loaded' ||
-          this.fireSampleState === 'failed'
-        ) {
-          this.ensureBufferChannelStarted(this.channels.fire, now);
+      } else if (isSampledAtmosphere(key)) {
+        const state = this.sampleStates[key];
+        if (state === 'idle') {
+          void this.loadAtmosphereSample(key);
+        } else if (state === 'loaded' || state === 'failed') {
+          this.ensureBufferChannelStarted(this.channels[key], now);
         }
       } else {
         this.ensureBufferChannelStarted(this.channels[key], now);
@@ -935,23 +948,25 @@ export class NoiseMixer {
     }
   }
 
-  private async loadFireSample(): Promise<void> {
-    if (this.disposed || this.fireSampleState !== 'idle') return;
+  private async loadAtmosphereSample(key: SampledAtmosphereKey): Promise<void> {
+    if (this.disposed || this.sampleStates[key] !== 'idle') return;
+    const ch = this.channels[key];
+
     if (typeof fetch !== 'function') {
-      this.fireSampleState = 'failed';
-      if (this.running && this.config.fire > 0.005) {
-        this.ensureBufferChannelStarted(this.channels.fire, this.ctx.currentTime);
+      this.sampleStates[key] = 'failed';
+      if (this.running && this.config[key] > 0.005) {
+        this.ensureBufferChannelStarted(ch, this.ctx.currentTime);
         this.applyGains(0.08);
       }
       return;
     }
 
-    this.fireSampleState = 'loading';
+    this.sampleStates[key] = 'loading';
     const controller = new AbortController();
-    this.fireAbortController = controller;
+    this.sampleAbortControllers[key] = controller;
 
     try {
-      const response = await fetch(resolveAtmosphereUrl(FIRE_SAMPLE_PATH), {
+      const response = await fetch(resolveAtmosphereUrl(ATMOSPHERE_SAMPLE_PATHS[key]), {
         signal: controller.signal,
       });
       if (!response.ok) {
@@ -959,12 +974,12 @@ export class NoiseMixer {
       }
       const contentType = response.headers.get('content-type') ?? '';
       if (contentType.includes('text/html')) {
-        throw new Error('Unexpected HTML response for fire sample');
+        throw new Error(`Unexpected HTML response for ${key} sample`);
       }
 
       const arrayBuffer = await response.arrayBuffer();
       if (arrayBuffer.byteLength < 1024 || this.disposed) {
-        throw new Error('Empty fire sample buffer');
+        throw new Error(`Empty ${key} sample buffer`);
       }
 
       const decoded = await this.ctx.decodeAudioData(arrayBuffer);
@@ -973,42 +988,41 @@ export class NoiseMixer {
       const wrapped = createSeamlessLoopFromDecoded(this.ctx, decoded, 0.08, 1.2);
       if (this.disposed) return;
 
-      const fireCh = this.channels.fire;
-      fireCh.buffer = wrapped;
-      this.fireSampleState = 'loaded';
+      ch.buffer = wrapped;
+      this.sampleStates[key] = 'loaded';
 
-      if (this.running && this.config.fire > 0.005) {
+      if (this.running && this.config[key] > 0.005) {
         const now = this.ctx.currentTime;
         // Start cleanly at gain 0 and smoothly ramp over 0.08s so there is zero pop
-        fireCh.gain.gain.cancelScheduledValues(now);
-        fireCh.gain.gain.setValueAtTime(0, now);
-        if (fireCh.source) {
+        ch.gain.gain.cancelScheduledValues(now);
+        ch.gain.gain.setValueAtTime(0, now);
+        if (ch.source) {
           try {
-            fireCh.source.stop();
+            ch.source.stop();
           } catch {
             // ignore
           }
-          fireCh.source.disconnect();
-          fireCh.source = null;
+          ch.source.disconnect();
+          ch.source = null;
         }
-        this.ensureBufferChannelStarted(fireCh, now);
-        const level = this.config.fire;
-        const target = Math.pow(clamp(level, 0, 1), 1.25) * fireCh.trim;
-        smoothParam(fireCh.gain.gain, target, now, 0.08);
+        this.ensureBufferChannelStarted(ch, now);
+        const level = this.config[key];
+        const target = Math.pow(clamp(level, 0, 1), 1.25) * ch.trim;
+        smoothParam(ch.gain.gain, target, now, 0.08);
       }
     } catch {
       if (this.disposed) return;
-      this.fireSampleState = 'failed';
-      // Offline / uncached fallback: use procedural cedar fireplace buffer cleanly
-      if (this.running && this.config.fire > 0.005) {
+      this.sampleStates[key] = 'failed';
+      // Offline / uncached fallback: use procedural synthesis buffer cleanly
+      if (this.running && this.config[key] > 0.005) {
         const now = this.ctx.currentTime;
-        this.channels.fire.gain.gain.setValueAtTime(0, now);
-        this.ensureBufferChannelStarted(this.channels.fire, now);
+        ch.gain.gain.setValueAtTime(0, now);
+        this.ensureBufferChannelStarted(ch, now);
         this.applyGains(0.08);
       }
     } finally {
-      if (this.fireAbortController === controller) {
-        this.fireAbortController = null;
+      if (this.sampleAbortControllers[key] === controller) {
+        delete this.sampleAbortControllers[key];
       }
     }
   }
@@ -1089,12 +1103,12 @@ export class NoiseMixer {
         smoothParam(this.bowlGain.gain, target, now, tau);
       } else {
         const ch = this.channels[key];
-        const firePending =
-          key === 'fire' &&
-          (this.fireSampleState === 'idle' || this.fireSampleState === 'loading');
+        const samplePending =
+          isSampledAtmosphere(key) &&
+          (this.sampleStates[key] === 'idle' || this.sampleStates[key] === 'loading');
         const makeup = key === 'brown' ? brownWarmMakeup : 1;
         const target =
-          this.running && level > 0.005 && !firePending
+          this.running && level > 0.005 && !samplePending
             ? curve(level) * ch.trim * makeup
             : 0;
         smoothParam(ch.gain.gain, target, now, tau);
@@ -1704,9 +1718,9 @@ export class NoiseMixer {
     this.disposed = true;
     this.running = false;
 
-    if (this.fireAbortController) {
-      this.fireAbortController.abort();
-      this.fireAbortController = null;
+    for (const key of Object.keys(this.sampleAbortControllers) as SampledAtmosphereKey[]) {
+      this.sampleAbortControllers[key]?.abort();
+      delete this.sampleAbortControllers[key];
     }
 
     for (const key of ATMOSPHERE_KEYS) {
