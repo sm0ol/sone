@@ -481,14 +481,14 @@ export function SanctuaryView({
           aria-label="Playback and Session Timer"
           className="flex flex-col items-center gap-4"
         >
-          {/* Fixed-height Brainwave Session Arc Thread — fades smoothly into the natural gap between wave & Play Seal */}
+          {/* Fixed-height Brainwave Session Arc Thread — balanced optical bridge between wave & Play Seal */}
           <div
             aria-label="Brainwave Session Arc"
             aria-hidden={isPureMode || !sessionArc.active}
-            className={`max-w-[360px] w-full h-[24px] -mt-2 sm:-mt-3 flex flex-col justify-center gap-1.5 transition-opacity duration-500 ease-out ${
+            className={`pointer-events-none select-none max-w-[360px] w-full h-[24px] -mt-9 sm:-mt-10 mb-2 sm:mb-2.5 flex flex-col justify-center gap-1.5 transition-opacity duration-500 ease-out ${
               !isPureMode && sessionArc.active
                 ? 'opacity-100'
-                : 'opacity-0 pointer-events-none select-none'
+                : 'opacity-0'
             }`}
           >
             <div className="flex items-baseline justify-between gap-3 font-mono-tech text-[10px] leading-none text-[var(--ink-faint)]">
