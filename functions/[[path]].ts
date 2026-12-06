@@ -23,9 +23,75 @@ interface CfHTMLRewriter {
 
 declare const HTMLRewriter: new () => CfHTMLRewriter;
 
+interface AnalyticsEngineDataset {
+  writeDataPoint(point: {
+    blobs?: string[];
+    doubles?: number[];
+    indexes?: string[];
+  }): void;
+}
+
+interface CfRequest extends Request {
+  cf?: {
+    country?: string;
+  };
+}
+
+interface PagesEnv {
+  SONE_HITS?: AnalyticsEngineDataset;
+}
+
 interface PagesContext {
-  request: Request;
+  request: CfRequest;
+  env?: PagesEnv;
   next: (input?: Request | string, init?: RequestInit) => Promise<Response>;
+}
+
+const BOT_UA_RE =
+  /(bot|crawler|spider|slurp|facebookexternalhit|twitterbot|discordbot|whatsapp|telegrambot|linkedinbot|pinterest|lighthouse|headless|curl|wget|python-requests|go-http-client|uptime|pingdom|ahrefs|semrush|mj12bot|bytespider|gptbot|claudebot)/i;
+
+const SELF_HOSTS = new Set(['sone.audio', 'www.sone.audio', 'hearsone.com', 'www.hearsone.com', 'sone.srob.dev']);
+
+function extractReferrerHost(rawReferer: string | null): string {
+  if (!rawReferer) return 'direct';
+  try {
+    const host = new URL(rawReferer).hostname.toLowerCase();
+    if (!host) return 'direct';
+    if (SELF_HOSTS.has(host)) return 'internal';
+    return host.startsWith('www.') ? host.slice(4) : host;
+  } catch {
+    return 'direct';
+  }
+}
+
+function recordAnonymousTurnstileHit(
+  context: PagesContext,
+  normalizedPath: string,
+): void {
+  const dataset = context.env?.SONE_HITS;
+  if (!dataset || context.request.method !== 'GET') return;
+
+  const ua = context.request.headers.get('user-agent') ?? '';
+  if (!ua || BOT_UA_RE.test(ua)) return;
+
+  // Ignore non-document prefetches/asset fetches
+  const secFetchDest = context.request.headers.get('sec-fetch-dest');
+  if (secFetchDest && secFetchDest !== 'document' && secFetchDest !== 'iframe') {
+    return;
+  }
+
+  const refHost = extractReferrerHost(context.request.headers.get('referer'));
+  const country = context.request.cf?.country ?? 'XX';
+
+  try {
+    dataset.writeDataPoint({
+      blobs: [normalizedPath, refHost, country],
+      doubles: [1],
+      indexes: [normalizedPath],
+    });
+  } catch {
+    // Never block or break page delivery on telemetry write errors
+  }
 }
 
 interface SeoRouteMeta {
@@ -65,6 +131,14 @@ const ABOUT_FAQ_LD = {
       acceptedAnswer: {
         '@type': 'Answer',
         text: 'Headphones are best for stereo binaural beats because each ear needs its own tone. Over laptop or phone speakers, Sone switches to soft isochronic pulses and keeps the atmospheres and music intact.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'Is the music generated with AI?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'No. Sone uses procedural WebAudio synthesis, music-theory voice leading, and open-licensed instrument and field recordings running directly on your device. No AI audio models are used.',
       },
     },
     {
@@ -272,6 +346,7 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   }
 
   const normalizedPath = normalizePathname(url.pathname);
+  recordAnonymousTurnstileHit(context, normalizedPath);
   const seoRoute = SEO_ROUTE_META[normalizedPath] ?? null;
   const parsedMinutes = parseMinutesParam(url.searchParams.get('m'));
   const rawSky = url.searchParams.get('sky');

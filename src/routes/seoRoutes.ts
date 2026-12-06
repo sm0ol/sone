@@ -198,6 +198,11 @@ export const ABOUT_FAQ: readonly FaqEntry[] = [
       'Headphones are best for stereo binaural beats because each ear needs its own tone. Over laptop or phone speakers, Sone switches to soft isochronic pulses and keeps the atmospheres and music intact.',
   },
   {
+    question: 'Is the music generated with AI?',
+    answer:
+      'No. Sone uses procedural WebAudio synthesis, music-theory voice leading, and open-licensed instrument and field recordings running directly on your device. No AI audio models are used.',
+  },
+  {
     question: 'Does Sone work offline?',
     answer:
       'Yes. Sone caches its audio engine and micro-samples in your browser as a PWA, and the macOS and iOS apps run completely offline with no network connection required.',
