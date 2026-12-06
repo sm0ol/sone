@@ -60,12 +60,8 @@ codesign --force --deep --options runtime --timestamp \
   "$APP_BUNDLE"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 
-echo "5/6 Creating & signing $DMG_OUT..."
-mkdir -p "$DMG_STAGING"
-cp -R "$APP_BUNDLE" "$DMG_STAGING/Sone.app"
-ln -s /Applications "$DMG_STAGING/Applications"
-hdiutil create -volname "Sone" -srcfolder "$DMG_STAGING" -ov -format UDZO "$DMG_OUT"
-rm -rf "$DMG_STAGING"
+echo "5/6 Packaging & signing Four-Skies $DMG_OUT..."
+bash "$MACOS_DIR/scripts/package-dmg.sh"
 codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_OUT"
 
 echo "6/6 Submitting $DMG_OUT to Apple Notary Service (profile: $NOTARY_PROFILE)..."

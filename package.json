@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "mac:build": "bash macos/scripts/build-app.sh",
+    "mac:dmg": "bash macos/scripts/package-dmg.sh",
     "mac:release": "bash macos/scripts/release-dmg.sh",
     "mac:open": "open dist-mac/Sone.app",
     "ios:sync": "bash ios/scripts/sync-web.sh",
