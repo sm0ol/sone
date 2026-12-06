@@ -73,6 +73,14 @@ body {
   }
 }
 
+/* Compensate for classic desktop scrollbars when @ui-sdk dialogs lock scroll on <html>.
+   Unlayered !important overrides inline scrollbar-gutter: stable (which WebKit ignores on
+   overflow: hidden) with exact --scrollbar-width padding so centered layout shifts by 0px. */
+html[style*='--scrollbar-width'] {
+  scrollbar-gutter: auto !important;
+  padding-right: var(--scrollbar-width) !important;
+}
+
 .pwa-safe-frame {
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
