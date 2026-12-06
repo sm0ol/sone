@@ -32,6 +32,8 @@ import {
   isIOSNativeApp,
   isNativeApp,
   postMacState,
+  postNativeCloudPull,
+  postNativeCloudPush,
   postNativeHaptic,
   postNativeNotificationPermissionRequest,
   postNativeToast,
@@ -39,6 +41,17 @@ import {
   type NativeIOSTab,
 } from './native/macBridge';
 import { encodeMixToHash } from './storage/durability';
+import {
+  generateSyncPhrase,
+  mergeSyncSnapshots,
+  normalizeSyncPhrase,
+  parseSyncSnapshotJson,
+  pullEncryptedSyncSnapshot,
+  pushEncryptedSyncSnapshot,
+  readSyncPhrase,
+  writeSyncPhrase,
+  type SoneSyncSnapshot,
+} from './storage/sync';
 import {
   ATMOSPHERE_KEYS,
   DEFAULT_NOISE_TONE,
@@ -183,6 +196,38 @@ export function App() {
   const [use24HourClock, setUse24HourClock] = useState<boolean>(() =>
     readUse24HourClock(),
   );
+  const [iCloudAvailable, setICloudAvailable] = useState<boolean>(false);
+  const [syncPhrase, setSyncPhrase] = useState<string | null>(() =>
+    readSyncPhrase(),
+  );
+  const [syncBusy, setSyncBusy] = useState<boolean>(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [prefsSyncTick, setPrefsSyncTick] = useState<number>(0);
+  const prefsUpdatedAtRef = useRef<number>((() => {
+    try {
+      const n = Number(localStorage.getItem('sone:prefs-updated-at') ?? '0');
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    } catch {
+      return 0;
+    }
+  })());
+  const standardBuildUpdatedAtRef = useRef<number>((() => {
+    try {
+      const n = Number(localStorage.getItem('sone:standard-build-updated-at') ?? '0');
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    } catch {
+      return 0;
+    }
+  })());
+  const isApplyingRemoteSyncRef = useRef<boolean>(false);
+  const pendingCloudJsonRef = useRef<string | null>(null);
+  const syncPhraseRef = useRef<string | null>(syncPhrase);
+  const iCloudAvailableRef = useRef<boolean>(iCloudAvailable);
+  const use24HourClockRef = useRef<boolean>(use24HourClock);
+  syncPhraseRef.current = syncPhrase;
+  iCloudAvailableRef.current = iCloudAvailable;
+  use24HourClockRef.current = use24HourClock;
   const [standardBuildSec, setStandardBuildSec] = useState<number>(() => {
     try {
       const raw = Number(localStorage.getItem('sone:standard-seal-build-sec') ?? '0');
@@ -482,11 +527,13 @@ export function App() {
         const remainder = nextBuild % STANDARD_SEAL_GOAL_SEC;
         const nextChain = standardChainCountRef.current + 1;
         standardBuildSecRef.current = remainder;
+        standardBuildUpdatedAtRef.current = now;
         standardChainCountRef.current = nextChain;
         setStandardBuildSec(remainder);
         setStandardChainCount(nextChain);
         try {
           localStorage.setItem('sone:standard-seal-build-sec', String(remainder));
+          localStorage.setItem('sone:standard-build-updated-at', String(now));
         } catch {
           // Ignore storage quota errors
         }
@@ -516,9 +563,11 @@ export function App() {
         });
       } else {
         standardBuildSecRef.current = nextBuild;
+        standardBuildUpdatedAtRef.current = now;
         setStandardBuildSec(nextBuild);
         try {
           localStorage.setItem('sone:standard-seal-build-sec', String(nextBuild));
+          localStorage.setItem('sone:standard-build-updated-at', String(now));
         } catch {
           // Ignore storage quota errors
         }
@@ -662,13 +711,275 @@ export function App() {
     postNativeHaptic('tap');
     writeAutoRelaxOnBreak(enabled);
     setAutoRelaxOnBreak(enabled);
+    const now = Date.now();
+    prefsUpdatedAtRef.current = now;
+    try {
+      localStorage.setItem('sone:prefs-updated-at', String(now));
+    } catch {
+      // Ignore
+    }
+    setPrefsSyncTick((t) => t + 1);
   }, []);
 
   const handleSetUse24HourClock = useCallback((enabled: boolean) => {
     postNativeHaptic('tap');
     writeUse24HourClock(enabled);
     setUse24HourClock(enabled);
+    const now = Date.now();
+    prefsUpdatedAtRef.current = now;
+    try {
+      localStorage.setItem('sone:prefs-updated-at', String(now));
+    } catch {
+      // Ignore
+    }
+    setPrefsSyncTick((t) => t + 1);
   }, []);
+
+  // Unified CRDT Sync Engine (Apple iCloud KVS + Zero-Account Encrypted Sync Phrase)
+  const buildLocalSyncSnapshot = useCallback((): SoneSyncSnapshot => {
+    return persistence.buildSyncSnapshot({
+      preferences: {
+        use24HourClock: use24HourClockRef.current,
+        autoRelaxOnBreak: autoRelaxRef.current,
+        updatedAt: prefsUpdatedAtRef.current,
+      },
+      standardBuildSec: standardBuildSecRef.current,
+      standardBuildUpdatedAt: standardBuildUpdatedAtRef.current,
+    });
+  }, [persistence.buildSyncSnapshot]);
+
+  const mergeAndApplyRemoteSnapshot = useCallback(
+    async (remote: SoneSyncSnapshot): Promise<SoneSyncSnapshot> => {
+      const local = buildLocalSyncSnapshot();
+      const merged = mergeSyncSnapshots(local, remote);
+      isApplyingRemoteSyncRef.current = true;
+      try {
+        await persistence.applySyncedSnapshot(merged);
+        if (merged.preferences.updatedAt > prefsUpdatedAtRef.current) {
+          prefsUpdatedAtRef.current = merged.preferences.updatedAt;
+          try {
+            localStorage.setItem(
+              'sone:prefs-updated-at',
+              String(merged.preferences.updatedAt),
+            );
+          } catch {
+            // Ignore
+          }
+          writeUse24HourClock(merged.preferences.use24HourClock);
+          setUse24HourClock(merged.preferences.use24HourClock);
+          writeAutoRelaxOnBreak(merged.preferences.autoRelaxOnBreak);
+          setAutoRelaxOnBreak(merged.preferences.autoRelaxOnBreak);
+        }
+        if (merged.standardBuildUpdatedAt > standardBuildUpdatedAtRef.current) {
+          standardBuildUpdatedAtRef.current = merged.standardBuildUpdatedAt;
+          standardBuildSecRef.current = merged.standardBuildSec;
+          setStandardBuildSec(merged.standardBuildSec);
+          try {
+            localStorage.setItem(
+              'sone:standard-seal-build-sec',
+              String(merged.standardBuildSec),
+            );
+            localStorage.setItem(
+              'sone:standard-build-updated-at',
+              String(merged.standardBuildUpdatedAt),
+            );
+          } catch {
+            // Ignore
+          }
+        }
+        setLastSyncedAt(Date.now());
+      } finally {
+        window.setTimeout(() => {
+          isApplyingRemoteSyncRef.current = false;
+        }, 400);
+      }
+      return merged;
+    },
+    [buildLocalSyncSnapshot, persistence.applySyncedSnapshot],
+  );
+
+  const handleReceiveNativeCloudSnapshot = useCallback(
+    async (jsonString: string) => {
+      if (!persistence.ready) {
+        pendingCloudJsonRef.current = jsonString;
+        return;
+      }
+      const remote = parseSyncSnapshotJson(jsonString);
+      if (!remote) return;
+      const merged = await mergeAndApplyRemoteSnapshot(remote);
+      if (iCloudAvailableRef.current) {
+        postNativeCloudPush(JSON.stringify(merged));
+      }
+    },
+    [persistence.ready, mergeAndApplyRemoteSnapshot],
+  );
+
+  const runPhraseSync = useCallback(
+    async (phrase: string, silent = true): Promise<boolean> => {
+      setSyncBusy(true);
+      setSyncError(null);
+      try {
+        const pulled = await pullEncryptedSyncSnapshot(phrase);
+        if (pulled.error) {
+          setSyncError(pulled.error);
+          if (!silent) showToast(pulled.error);
+          return false;
+        }
+        const toPush = pulled.snapshot
+          ? await mergeAndApplyRemoteSnapshot(pulled.snapshot)
+          : buildLocalSyncSnapshot();
+
+        const pushed = await pushEncryptedSyncSnapshot(toPush, phrase);
+        if (!pushed.ok) {
+          setSyncError(pushed.error ?? 'Sync upload failed');
+          if (!silent) showToast(pushed.error ?? 'Sync upload failed');
+          return false;
+        }
+        setLastSyncedAt(Date.now());
+        if (iCloudAvailableRef.current) {
+          postNativeCloudPush(JSON.stringify(toPush));
+        }
+        return true;
+      } finally {
+        setSyncBusy(false);
+      }
+    },
+    [buildLocalSyncSnapshot, mergeAndApplyRemoteSnapshot, showToast],
+  );
+
+  const handleCreateSyncPhrase = useCallback(async () => {
+    postNativeHaptic('tap');
+    const fresh = generateSyncPhrase();
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      const snapshot = buildLocalSyncSnapshot();
+      const pushed = await pushEncryptedSyncSnapshot(snapshot, fresh);
+      if (!pushed.ok) {
+        setSyncError(pushed.error ?? 'Could not create sync phrase');
+        showToast(pushed.error ?? 'Could not create sync phrase');
+        return;
+      }
+      writeSyncPhrase(fresh);
+      setSyncPhrase(fresh);
+      setLastSyncedAt(Date.now());
+      showToast('Encrypted sync phrase created');
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [buildLocalSyncSnapshot, showToast]);
+
+  const handleConnectSyncPhrase = useCallback(
+    async (rawPhrase: string) => {
+      const normalized = normalizeSyncPhrase(rawPhrase);
+      if (normalized.length < 8) {
+        setSyncError('Phrase must be at least 8 characters');
+        return;
+      }
+      postNativeHaptic('tap');
+      const ok = await runPhraseSync(normalized, false);
+      if (ok) {
+        writeSyncPhrase(normalized);
+        setSyncPhrase(normalized);
+        showToast('Devices synced with phrase');
+      }
+    },
+    [runPhraseSync, showToast],
+  );
+
+  const handleDisconnectSyncPhrase = useCallback(() => {
+    postNativeHaptic('tap');
+    writeSyncPhrase(null);
+    setSyncPhrase(null);
+    setSyncError(null);
+    showToast('Sync phrase disconnected');
+  }, [showToast]);
+
+  const handleManualSync = useCallback(async () => {
+    postNativeHaptic('tap');
+    if (iCloudAvailableRef.current) {
+      postNativeCloudPull();
+      postNativeCloudPush(JSON.stringify(buildLocalSyncSnapshot()));
+      setLastSyncedAt(Date.now());
+    }
+    const phrase = syncPhraseRef.current;
+    if (phrase) {
+      const ok = await runPhraseSync(phrase, false);
+      if (ok) showToast('Synced cleanly');
+    } else if (iCloudAvailableRef.current) {
+      showToast('iCloud synced');
+    }
+  }, [buildLocalSyncSnapshot, runPhraseSync, showToast]);
+
+  // Process any iCloud snapshot that arrived before IndexedDB finished hydrating + initial phrase pull
+  const initialSyncDoneRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (!persistence.ready) return;
+    if (pendingCloudJsonRef.current) {
+      const queued = pendingCloudJsonRef.current;
+      pendingCloudJsonRef.current = null;
+      void handleReceiveNativeCloudSnapshot(queued);
+    }
+    if (!initialSyncDoneRef.current) {
+      initialSyncDoneRef.current = true;
+      if (iCloudAvailableRef.current) {
+        postNativeCloudPull();
+      }
+      if (syncPhraseRef.current) {
+        void runPhraseSync(syncPhraseRef.current, true);
+      }
+    }
+  }, [persistence.ready, handleReceiveNativeCloudSnapshot, runPhraseSync]);
+
+  // Re-sync cleanly when returning to foreground
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible' || !persistence.ready) return;
+      if (iCloudAvailableRef.current) {
+        postNativeCloudPull();
+      }
+      if (syncPhraseRef.current) {
+        void runPhraseSync(syncPhraseRef.current, true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [persistence.ready, runPhraseSync]);
+
+  // Debounced auto-push whenever local Seals, Presets, Archive, Pins, or Settings change
+  useEffect(() => {
+    if (!persistence.ready || isApplyingRemoteSyncRef.current) return;
+    if (persistence.syncRevision === 0 && prefsSyncTick === 0) return;
+    if (!iCloudAvailable && !syncPhrase) return;
+
+    const timerId = window.setTimeout(() => {
+      if (isApplyingRemoteSyncRef.current) return;
+      const snapshot = buildLocalSyncSnapshot();
+      if (iCloudAvailableRef.current) {
+        postNativeCloudPush(JSON.stringify(snapshot));
+        setLastSyncedAt(Date.now());
+      }
+      if (syncPhraseRef.current) {
+        void pushEncryptedSyncSnapshot(snapshot, syncPhraseRef.current).then(
+          (res) => {
+            if (res.ok) {
+              setLastSyncedAt(Date.now());
+              setSyncError(null);
+            }
+          },
+        );
+      }
+    }, 3500);
+
+    return () => window.clearTimeout(timerId);
+  }, [
+    persistence.ready,
+    persistence.syncRevision,
+    prefsSyncTick,
+    iCloudAvailable,
+    syncPhrase,
+    buildLocalSyncSnapshot,
+  ]);
 
   // Drive neuro-acoustic Brainwave Session Arc smoothly during timed work sessions
   const setSessionArcProgress = audio.setSessionArcProgress;
@@ -1219,6 +1530,8 @@ export function App() {
     setTab: (tab: NativeIOSTab) => void;
     scrollToTop: () => void;
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
+    setICloudAvailable: (available: boolean) => void;
+    receiveCloudSnapshot: (jsonString: string) => void;
   }>({
     togglePlay: () => {},
     play: () => {},
@@ -1231,6 +1544,8 @@ export function App() {
     setTab: () => {},
     scrollToTop: () => {},
     setNotificationPermission: () => {},
+    setICloudAvailable: () => {},
+    receiveCloudSnapshot: () => {},
   });
 
   const transitionToIosTab = useCallback((nextTab: NativeIOSTab) => {
@@ -1341,6 +1656,12 @@ export function App() {
         }
       }
     },
+    setICloudAvailable: (available: boolean) => {
+      setICloudAvailable(available);
+    },
+    receiveCloudSnapshot: (jsonString: string) => {
+      void handleReceiveNativeCloudSnapshot(jsonString);
+    },
   };
 
   useEffect(() => {
@@ -1357,6 +1678,10 @@ export function App() {
       scrollToTop: () => macActionsRef.current.scrollToTop(),
       setNotificationPermission: (permission) =>
         macActionsRef.current.setNotificationPermission(permission),
+      setICloudAvailable: (available) =>
+        macActionsRef.current.setICloudAvailable(available),
+      receiveCloudSnapshot: (jsonString) =>
+        macActionsRef.current.receiveCloudSnapshot(jsonString),
     });
   }, []);
 
@@ -1541,6 +1866,7 @@ export function App() {
           inlinePage={true}
           onOpenChange={() => transitionToIosTab('home')}
           isIOSNative={isIOSNative}
+          isNative={isNative}
           notificationsSupported={notificationsSupported}
           notificationsDenied={notificationsDenied}
           notificationsEnabled={notificationsEnabled}
@@ -1553,6 +1879,15 @@ export function App() {
           onToggleAutoRelax={handleSetAutoRelaxOnBreak}
           use24HourClock={use24HourClock}
           onToggleUse24HourClock={handleSetUse24HourClock}
+          iCloudAvailable={iCloudAvailable}
+          syncPhrase={syncPhrase}
+          syncBusy={syncBusy}
+          syncError={syncError}
+          lastSyncedAt={lastSyncedAt}
+          onCreateSyncPhrase={handleCreateSyncPhrase}
+          onConnectSyncPhrase={handleConnectSyncPhrase}
+          onDisconnectSyncPhrase={handleDisconnectSyncPhrase}
+          onManualSync={handleManualSync}
         />
       ) : activeView === 'sanctuary' ? (
         <SanctuaryView
@@ -1744,6 +2079,7 @@ export function App() {
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
             isIOSNative={isIOSNative}
+            isNative={isNative}
             notificationsSupported={notificationsSupported}
             notificationsDenied={notificationsDenied}
             notificationsEnabled={notificationsEnabled}
@@ -1756,6 +2092,15 @@ export function App() {
             onToggleAutoRelax={handleSetAutoRelaxOnBreak}
             use24HourClock={use24HourClock}
             onToggleUse24HourClock={handleSetUse24HourClock}
+            iCloudAvailable={iCloudAvailable}
+            syncPhrase={syncPhrase}
+            syncBusy={syncBusy}
+            syncError={syncError}
+            lastSyncedAt={lastSyncedAt}
+            onCreateSyncPhrase={handleCreateSyncPhrase}
+            onConnectSyncPhrase={handleConnectSyncPhrase}
+            onDisconnectSyncPhrase={handleDisconnectSyncPhrase}
+            onManualSync={handleManualSync}
           />
         </>
       ) : null}

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Security
 import WebKit
 
 /// Owns the single persistent WKWebView running Sone's Web Audio engine and UI.
@@ -12,9 +13,23 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     var onStateUpdated: (() -> Void)?
 
     private var pendingCalls: [String] = []
+    private var cloudObserver: NSObjectProtocol?
+    private let cloudSyncKey = "sone.sync.v1"
+    private let iCloudEntitled: Bool
+
+    private static func checkICloudKVSEntitlement() -> Bool {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let val = SecTaskCopyValueForEntitlement(
+            task,
+            "com.apple.developer.ubiquity-kvstore-identifier" as CFString,
+            nil
+        )
+        return val != nil
+    }
 
     init(state: SoneState, webRootURL: URL) {
         self.state = state
+        self.iCloudEntitled = Self.checkICloudKVSEntitlement()
 
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -39,10 +54,52 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         view.navigationDelegate = self
         view.uiDelegate = self
         view.load(URLRequest(url: SoneSchemeHandler.entryURL))
+
+        if iCloudEntitled {
+            cloudObserver = NotificationCenter.default.addObserver(
+                forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+                object: NSUbiquitousKeyValueStore.default,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.pushCurrentCloudSnapshotToWeb()
+                }
+            }
+        }
     }
 
     func shutdown() {
+        if let obs = cloudObserver {
+            NotificationCenter.default.removeObserver(obs)
+            cloudObserver = nil
+        }
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "sone")
+    }
+
+    private func syncICloudStatusAndPull() {
+        let available = iCloudEntitled && (FileManager.default.ubiquityIdentityToken != nil)
+        evalBridge("window.__soneBridge?.setICloudAvailable(\(available ? "true" : "false"))")
+        if available {
+            NSUbiquitousKeyValueStore.default.synchronize()
+            pushCurrentCloudSnapshotToWeb()
+        }
+    }
+
+    private func pushCurrentCloudSnapshotToWeb() {
+        guard iCloudEntitled,
+              let raw = NSUbiquitousKeyValueStore.default.string(forKey: cloudSyncKey),
+              !raw.isEmpty,
+              let data = raw.data(using: .utf8) else {
+            return
+        }
+        let b64 = data.base64EncodedString()
+        evalBridge("window.__soneBridge?.receiveCloudSnapshot('\(b64)')")
+    }
+
+    private func saveCloudSnapshot(_ json: String) {
+        guard iCloudEntitled, FileManager.default.ubiquityIdentityToken != nil else { return }
+        NSUbiquitousKeyValueStore.default.set(json, forKey: cloudSyncKey)
+        NSUbiquitousKeyValueStore.default.synchronize()
     }
 
     // MARK: - Native -> Web Commands
@@ -110,10 +167,15 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         if msgType == "ready" {
             state.isBridgeReady = true
             flushPendingCalls()
+            syncICloudStatusAndPull()
         } else if msgType == "state", let payload {
             state.isBridgeReady = true
             state.applySnapshot(payload)
             onStateUpdated?()
+        } else if msgType == "cloudPush", let json = body["payload"] as? String, !json.isEmpty {
+            saveCloudSnapshot(json)
+        } else if msgType == "cloudPull" {
+            syncICloudStatusAndPull()
         }
     }
 

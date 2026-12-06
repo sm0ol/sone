@@ -26,6 +26,8 @@ interface NativeWebKitWindow extends Window {
     setTab: (tab: NativeIOSTab) => void;
     scrollToTop: () => void;
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
+    setICloudAvailable: (available: boolean) => void;
+    receiveCloudSnapshot: (base64Json: string) => void;
   };
 }
 
@@ -104,6 +106,8 @@ export interface MacBridgeActions {
   setTab?: (tab: NativeIOSTab) => void;
   scrollToTop?: () => void;
   setNotificationPermission?: (permission: 'default' | 'granted' | 'denied') => void;
+  setICloudAvailable?: (available: boolean) => void;
+  receiveCloudSnapshot?: (jsonString: string) => void;
 }
 
 let lastPostedStateJson: string | null = null;
@@ -157,6 +161,18 @@ export function postNativeNotification(opts: {
     body: opts.body,
     silent: Boolean(opts.silent),
   });
+  return true;
+}
+
+export function postNativeCloudPush(snapshotJson: string): boolean {
+  if (!isNativeApp()) return false;
+  postRawToSwift({ type: 'cloudPush', payload: snapshotJson });
+  return true;
+}
+
+export function postNativeCloudPull(): boolean {
+  if (!isNativeApp()) return false;
+  postRawToSwift({ type: 'cloudPull' });
   return true;
 }
 
@@ -221,6 +237,23 @@ export function registerMacBridgeActions(
         permission === 'denied'
       ) {
         actions.setNotificationPermission?.(permission);
+      }
+    },
+    setICloudAvailable: (available: boolean) => {
+      actions.setICloudAvailable?.(Boolean(available));
+    },
+    receiveCloudSnapshot: (base64Json: string) => {
+      if (typeof base64Json !== 'string' || base64Json.length === 0) return;
+      try {
+        const binary = atob(base64Json);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const json = new TextDecoder().decode(bytes);
+        actions.receiveCloudSnapshot?.(json);
+      } catch {
+        // Ignore malformed cloud payloads
       }
     },
   };

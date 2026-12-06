@@ -13,7 +13,9 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     private(set) var webView: WKWebView!
     private var terminateObserver: NSObjectProtocol?
+    private var cloudObserver: NSObjectProtocol?
     private var lastRemoteToggleAt: TimeInterval = 0
+    private let cloudSyncKey = "sone.sync.v1"
 
     var onStateUpdated: ((SoneState) -> Void)?
     var onToastRequested: ((String, String, String) -> Void)?
@@ -36,6 +38,16 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             Task { @MainActor [weak self] in
                 self?.audioSession.shutdown()
                 self?.onTerminate?()
+            }
+        }
+
+        cloudObserver = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: NSUbiquitousKeyValueStore.default,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pushCurrentCloudSnapshotToWeb()
             }
         }
     }
@@ -89,6 +101,31 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     func triggerHaptic(_ kind: String) {
         haptics.trigger(kind)
+    }
+
+    func syncICloudStatusAndPull() {
+        let signedIn = FileManager.default.ubiquityIdentityToken != nil
+        callBridge("setICloudAvailable(\(signedIn ? "true" : "false"))")
+        if signedIn {
+            NSUbiquitousKeyValueStore.default.synchronize()
+            pushCurrentCloudSnapshotToWeb()
+        }
+    }
+
+    private func pushCurrentCloudSnapshotToWeb() {
+        guard let raw = NSUbiquitousKeyValueStore.default.string(forKey: cloudSyncKey),
+              !raw.isEmpty,
+              let data = raw.data(using: .utf8) else {
+            return
+        }
+        let b64 = data.base64EncodedString()
+        callBridge("receiveCloudSnapshot('\(b64)')")
+    }
+
+    private func saveCloudSnapshot(_ json: String) {
+        guard FileManager.default.ubiquityIdentityToken != nil else { return }
+        NSUbiquitousKeyValueStore.default.set(json, forKey: cloudSyncKey)
+        NSUbiquitousKeyValueStore.default.synchronize()
     }
 
     func syncNotificationPermissionStatus() {
@@ -292,7 +329,16 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
                 scheduleNativeNotification(title: title, body: body, silent: silent)
             }
 
+        case "cloudPush":
+            if let payload = dict["payload"] as? String, !payload.isEmpty {
+                saveCloudSnapshot(payload)
+            }
+
+        case "cloudPull":
+            syncICloudStatusAndPull()
+
         case "ready":
+            syncICloudStatusAndPull()
             onBridgeReady?()
 
         default:

@@ -12,23 +12,36 @@ import {
   createEmptyListeningArchive,
   db,
   ensureDatabaseReady,
+  getArchiveByDevice,
+  getDeletedPresetIds,
   getKv,
   getListeningArchive,
   getModeConfigs,
   getPinnedAtmospheres,
+  getSyncMeta,
   getViewMode,
   sanitizePinnedAtmospheres,
+  setArchiveByDevice as persistArchiveByDevice,
+  setDeletedPresetIds as persistDeletedPresetIds,
   setKv,
   setListeningArchive as persistListeningArchive,
   setModeConfigs as persistModeConfigs,
   setPinnedAtmospheres as persistPinnedAtmospheres,
+  setSyncMeta as persistSyncMeta,
   setViewMode as persistViewMode,
   type ListeningArchive,
   type ModeConfigMap,
   type PinnedAtmospheres,
   type SkyBucket,
+  type SyncMeta,
   type ViewMode,
 } from '../storage/db';
+import {
+  getOrCreateDeviceId,
+  sumArchivesByDevice,
+  type SoneSyncSnapshot,
+  type SyncPreferences,
+} from '../storage/sync';
 import {
   decodeMixFromHash,
   exportBackupJson,
@@ -347,6 +360,13 @@ export interface UsePersistenceResult {
   requestPersistence: () => Promise<boolean>;
   exportJson: () => Promise<string>;
   importJson: (raw: string) => Promise<{ presets: number; sessions: number }>;
+  syncRevision: number;
+  buildSyncSnapshot: (extras: {
+    preferences: SyncPreferences;
+    standardBuildSec: number;
+    standardBuildUpdatedAt: number;
+  }) => SoneSyncSnapshot;
+  applySyncedSnapshot: (snapshot: SoneSyncSnapshot) => Promise<void>;
 }
 
 export function usePersistence(): UsePersistenceResult {
@@ -363,16 +383,31 @@ export function usePersistence(): UsePersistenceResult {
   const [viewMode, setViewModeState] = useState<ViewMode>('sanctuary');
   const [pinnedAtmospheres, setPinnedAtmospheresState] =
     useState<PinnedAtmospheres>(() => [...DEFAULT_PINNED_ATMOSPHERES]);
+  const deviceIdRef = useRef<string>(getOrCreateDeviceId());
   const [presets, setPresets] = useState<SavedPreset[]>([]);
   const [sessions, setSessions] = useState<FocusSessionRecord[]>([]);
-  const [archive, setArchive] = useState<ListeningArchive>(() =>
-    createEmptyListeningArchive(),
-  );
-  const archiveRef = useRef<ListeningArchive>(archive);
+  const [archiveByDevice, setArchiveByDeviceState] = useState<
+    Record<string, ListeningArchive>
+  >({});
+  const archiveByDeviceRef = useRef<Record<string, ListeningArchive>>({});
+  const deletedPresetIdsRef = useRef<Record<string, number>>({});
+  const syncMetaRef = useRef<SyncMeta>({
+    pinnedUpdatedAt: 0,
+    modeConfigsUpdatedAt: 0,
+  });
+  const presetsRef = useRef<SavedPreset[]>([]);
+  const sessionsRef = useRef<FocusSessionRecord[]>([]);
+  const pinnedAtmospheresRef = useRef<PinnedAtmospheres>([
+    ...DEFAULT_PINNED_ATMOSPHERES,
+  ]);
+  const [syncRevision, setSyncRevision] = useState<number>(0);
   const archiveSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(
     DEFAULT_STORAGE_STATUS,
   );
+  presetsRef.current = presets;
+  sessionsRef.current = sessions;
+  pinnedAtmospheresRef.current = pinnedAtmospheres;
 
   const autoPersistAttemptedRef = useRef(false);
   const viewModeOverriddenRef = useRef(false);
@@ -422,6 +457,9 @@ export function usePersistence(): UsePersistenceResult {
           storedViewMode,
           storedPinned,
           storedArchive,
+          storedArchiveByDevice,
+          storedDeletedPresets,
+          storedSyncMeta,
           status,
         ] = await Promise.all([
           db.presets.toArray(),
@@ -431,6 +469,9 @@ export function usePersistence(): UsePersistenceResult {
           getViewMode(),
           getPinnedAtmospheres(),
           getListeningArchive(),
+          getArchiveByDevice(),
+          getDeletedPresetIds(),
+          getSyncMeta(),
           getStorageStatus(),
         ]);
 
@@ -438,10 +479,21 @@ export function usePersistence(): UsePersistenceResult {
           return;
         }
 
+        const myId = deviceIdRef.current;
+        const hydratedByDevice: Record<string, ListeningArchive> = {
+          ...storedArchiveByDevice,
+        };
+        if (!hydratedByDevice[myId] && storedArchive.totalSec > 0) {
+          hydratedByDevice[myId] = storedArchive;
+          void persistArchiveByDevice(hydratedByDevice);
+        }
+
         setPresets(sortPresets(allPresets));
         setSessions(allSessions);
-        archiveRef.current = storedArchive;
-        setArchive(storedArchive);
+        archiveByDeviceRef.current = hydratedByDevice;
+        setArchiveByDeviceState(hydratedByDevice);
+        deletedPresetIdsRef.current = storedDeletedPresets;
+        syncMetaRef.current = storedSyncMeta;
         setStorageStatus(status);
         if (!viewModeOverriddenRef.current) {
           setViewModeState(storedViewMode);
@@ -493,7 +545,8 @@ export function usePersistence(): UsePersistenceResult {
       if (archiveSaveTimerRef.current !== null) {
         clearTimeout(archiveSaveTimerRef.current);
         archiveSaveTimerRef.current = null;
-        void persistListeningArchive(archiveRef.current);
+        void persistArchiveByDevice(archiveByDeviceRef.current);
+        void persistListeningArchive(sumArchivesByDevice(archiveByDeviceRef.current));
       }
       if (saveTimerRef.current !== null) {
         clearTimeout(saveTimerRef.current);
@@ -536,6 +589,13 @@ export function usePersistence(): UsePersistenceResult {
       pendingConfigRef.current = null;
       pendingModeConfigsRef.current = null;
       if (toPersist || modesToPersist) {
+        if (modesToPersist) {
+          syncMetaRef.current = {
+            ...syncMetaRef.current,
+            modeConfigsUpdatedAt: Date.now(),
+          };
+          setSyncRevision((r) => r + 1);
+        }
         void ensureDatabaseReady()
           .then(async () => {
             if (toPersist) {
@@ -543,6 +603,7 @@ export function usePersistence(): UsePersistenceResult {
             }
             if (modesToPersist) {
               await persistModeConfigs(modesToPersist);
+              await persistSyncMeta(syncMetaRef.current);
             }
           })
           .catch(() => {
@@ -586,7 +647,14 @@ export function usePersistence(): UsePersistenceResult {
       };
 
       await db.presets.put(preset);
+      if (deletedPresetIdsRef.current[preset.id]) {
+        const nextDel = { ...deletedPresetIdsRef.current };
+        delete nextDel[preset.id];
+        deletedPresetIdsRef.current = nextDel;
+        await persistDeletedPresetIds(nextDel);
+      }
       await refreshCollections();
+      setSyncRevision((r) => r + 1);
       void silentlyRequestPersistenceOnce();
       void refreshStorageStatus();
       return preset;
@@ -607,6 +675,7 @@ export function usePersistence(): UsePersistenceResult {
         updatedAt: Date.now(),
       });
       await refreshCollections();
+      setSyncRevision((r) => r + 1);
     },
     [refreshCollections],
   );
@@ -615,7 +684,14 @@ export function usePersistence(): UsePersistenceResult {
     async (id: string): Promise<void> => {
       await ensureDatabaseReady();
       await db.presets.delete(id);
+      const nextDel = {
+        ...deletedPresetIdsRef.current,
+        [id]: Date.now(),
+      };
+      deletedPresetIdsRef.current = nextDel;
+      await persistDeletedPresetIds(nextDel);
       await refreshCollections();
+      setSyncRevision((r) => r + 1);
       void refreshStorageStatus();
     },
     [refreshCollections, refreshStorageStatus],
@@ -666,6 +742,7 @@ export function usePersistence(): UsePersistenceResult {
         return db.sessions.add(record);
       });
       await refreshCollections();
+      setSyncRevision((r) => r + 1);
       void silentlyRequestPersistenceOnce();
       void refreshStorageStatus();
       return typeof id === 'number' ? id : 0;
@@ -713,8 +790,16 @@ export function usePersistence(): UsePersistenceResult {
     const sanitized = sanitizePinnedAtmospheres(slots);
     pinnedAtmospheresOverriddenRef.current = true;
     setPinnedAtmospheresState(sanitized);
+    syncMetaRef.current = {
+      ...syncMetaRef.current,
+      pinnedUpdatedAt: Date.now(),
+    };
+    setSyncRevision((r) => r + 1);
     void ensureDatabaseReady()
-      .then(() => persistPinnedAtmospheres(sanitized))
+      .then(async () => {
+        await persistPinnedAtmospheres(sanitized);
+        await persistSyncMeta(syncMetaRef.current);
+      })
       .catch(() => {
         // Ignore transient IndexedDB write errors.
       });
@@ -724,8 +809,14 @@ export function usePersistence(): UsePersistenceResult {
     if (archiveSaveTimerRef.current !== null) return;
     archiveSaveTimerRef.current = setTimeout(() => {
       archiveSaveTimerRef.current = null;
+      setSyncRevision((r) => r + 1);
       void ensureDatabaseReady()
-        .then(() => persistListeningArchive(archiveRef.current))
+        .then(async () => {
+          await persistArchiveByDevice(archiveByDeviceRef.current);
+          await persistListeningArchive(
+            sumArchivesByDevice(archiveByDeviceRef.current),
+          );
+        })
         .catch(() => {
           // Ignore transient IndexedDB write errors.
         });
@@ -740,10 +831,12 @@ export function usePersistence(): UsePersistenceResult {
       stretchSec: number,
     ) => {
       if (!Number.isFinite(deltaSec) || deltaSec <= 0) return;
-      const cur = archiveRef.current;
+      const myId = deviceIdRef.current;
+      const cur =
+        archiveByDeviceRef.current[myId] ?? createEmptyListeningArchive();
       const dayKey = toLocalDayKey(Date.now());
       const sky = normalizeSkyBucket(skyPhase);
-      const next: ListeningArchive = {
+      const nextLocal: ListeningArchive = {
         totalSec: cur.totalSec + deltaSec,
         byModeSec: {
           ...cur.byModeSec,
@@ -760,27 +853,163 @@ export function usePersistence(): UsePersistenceResult {
         longestStretchSec: Math.max(cur.longestStretchSec, Math.round(stretchSec)),
         stretchesCount: cur.stretchesCount,
       };
-      archiveRef.current = next;
-      setArchive(next);
+      const nextMap = {
+        ...archiveByDeviceRef.current,
+        [myId]: nextLocal,
+      };
+      archiveByDeviceRef.current = nextMap;
+      setArchiveByDeviceState(nextMap);
       scheduleArchivePersist();
     },
     [scheduleArchivePersist],
   );
 
   const recordStretchStarted = useCallback(() => {
-    const cur = archiveRef.current;
-    const next: ListeningArchive = {
+    const myId = deviceIdRef.current;
+    const cur =
+      archiveByDeviceRef.current[myId] ?? createEmptyListeningArchive();
+    const nextLocal: ListeningArchive = {
       ...cur,
       stretchesCount: cur.stretchesCount + 1,
     };
-    archiveRef.current = next;
-    setArchive(next);
+    const nextMap = {
+      ...archiveByDeviceRef.current,
+      [myId]: nextLocal,
+    };
+    archiveByDeviceRef.current = nextMap;
+    setArchiveByDeviceState(nextMap);
     scheduleArchivePersist();
   }, [scheduleArchivePersist]);
 
+  const buildSyncSnapshot = useCallback(
+    (extras: {
+      preferences: SyncPreferences;
+      standardBuildSec: number;
+      standardBuildUpdatedAt: number;
+    }): SoneSyncSnapshot => {
+      return {
+        schemaVersion: 1,
+        updatedAt: Date.now(),
+        deviceId: deviceIdRef.current,
+        preferences: extras.preferences,
+        pinnedAtmospheres: [...pinnedAtmospheresRef.current],
+        pinnedUpdatedAt: syncMetaRef.current.pinnedUpdatedAt,
+        modeConfigs: { ...modeConfigsRef.current },
+        modeConfigsUpdatedAt: syncMetaRef.current.modeConfigsUpdatedAt,
+        presets: presetsRef.current,
+        deletedPresetIds: { ...deletedPresetIdsRef.current },
+        sessions: sessionsRef.current,
+        archiveByDevice: { ...archiveByDeviceRef.current },
+        standardBuildSec: extras.standardBuildSec,
+        standardBuildUpdatedAt: extras.standardBuildUpdatedAt,
+      };
+    },
+    [],
+  );
+
+  const applySyncedSnapshot = useCallback(
+    async (merged: SoneSyncSnapshot): Promise<void> => {
+      await ensureDatabaseReady();
+
+      const sanitizedPins = sanitizePinnedAtmospheres(merged.pinnedAtmospheres);
+      const sanitizedModes: ModeConfigMap = {};
+      for (const mode of ALL_MODES) {
+        const entry = merged.modeConfigs[mode];
+        const valid = sanitizeAudioMixConfig(entry);
+        if (valid && valid.mode === mode) {
+          sanitizedModes[mode] = valid;
+        }
+      }
+
+      const validPresets: SavedPreset[] = [];
+      for (const p of merged.presets) {
+        if (!p || typeof p.id !== 'string' || typeof p.name !== 'string') {
+          continue;
+        }
+        const cfg = sanitizeAudioMixConfig(p.config);
+        if (!cfg) continue;
+        validPresets.push({
+          id: p.id,
+          name: p.name.slice(0, 120),
+          favorite: Boolean(p.favorite),
+          createdAt: p.createdAt || Date.now(),
+          updatedAt: p.updatedAt || Date.now(),
+          config: cfg,
+        });
+      }
+
+      const validSessions: Omit<FocusSessionRecord, 'id'>[] = [];
+      for (const s of merged.sessions) {
+        if (
+          !s ||
+          typeof s.startedAt !== 'number' ||
+          typeof s.durationSec !== 'number'
+        ) {
+          continue;
+        }
+        const wave = sanitizeWaveSignature(s.waveSignature);
+        validSessions.push({
+          mode: ALL_MODES.includes(s.mode) ? s.mode : 'focus',
+          source: s.source ?? 'hybrid',
+          binauralHz: typeof s.binauralHz === 'number' ? s.binauralHz : 0,
+          startedAt: s.startedAt,
+          endedAt: s.endedAt || s.startedAt,
+          durationSec: Math.max(0, Math.round(s.durationSec)),
+          completed: Boolean(s.completed),
+          ...(typeof s.stampSeed === 'number' ? { stampSeed: s.stampSeed } : {}),
+          ...(wave ? { waveSignature: wave } : {}),
+          ...(s.timerMode ? { timerMode: s.timerMode } : {}),
+          ...(typeof s.cycleNumber === 'number'
+            ? { cycleNumber: s.cycleNumber }
+            : {}),
+        });
+      }
+
+      await db.transaction('rw', db.presets, db.sessions, db.kv, async () => {
+        await db.presets.clear();
+        if (validPresets.length > 0) {
+          await db.presets.bulkPut(validPresets);
+        }
+        await db.sessions.clear();
+        if (validSessions.length > 0) {
+          await db.sessions.bulkAdd(validSessions);
+        }
+      });
+
+      const nextMeta: SyncMeta = {
+        pinnedUpdatedAt: merged.pinnedUpdatedAt,
+        modeConfigsUpdatedAt: merged.modeConfigsUpdatedAt,
+      };
+      syncMetaRef.current = nextMeta;
+      deletedPresetIdsRef.current = { ...merged.deletedPresetIds };
+      archiveByDeviceRef.current = { ...merged.archiveByDevice };
+      modeConfigsRef.current = sanitizedModes;
+
+      await Promise.all([
+        persistPinnedAtmospheres(sanitizedPins),
+        persistModeConfigs(sanitizedModes),
+        persistArchiveByDevice(merged.archiveByDevice),
+        persistListeningArchive(sumArchivesByDevice(merged.archiveByDevice)),
+        persistDeletedPresetIds(merged.deletedPresetIds),
+        persistSyncMeta(nextMeta),
+      ]);
+
+      setPinnedAtmospheresState(sanitizedPins);
+      setModeConfigsState(sanitizedModes);
+      setArchiveByDeviceState({ ...merged.archiveByDevice });
+      await refreshCollections();
+    },
+    [refreshCollections],
+  );
+
+  const combinedArchive = useMemo(
+    () => sumArchivesByDevice(archiveByDevice),
+    [archiveByDevice],
+  );
+
   const stats = useMemo(
-    () => computeWeeklyStats(sessions, archive),
-    [sessions, archive],
+    () => computeWeeklyStats(sessions, combinedArchive),
+    [sessions, combinedArchive],
   );
 
   return {
@@ -805,5 +1034,8 @@ export function usePersistence(): UsePersistenceResult {
     requestPersistence,
     exportJson,
     importJson,
+    syncRevision,
+    buildSyncSnapshot,
+    applySyncedSnapshot,
   };
 }

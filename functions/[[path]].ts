@@ -98,6 +98,7 @@ function isHtmlPagePath(pathname: string): boolean {
     return true;
   }
   if (
+    pathname.startsWith('/api/') ||
     pathname.startsWith('/assets/') ||
     pathname.startsWith('/samples/') ||
     pathname.startsWith('/og/') ||

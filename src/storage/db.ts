@@ -76,6 +76,14 @@ const VIEW_MODE_KEY = 'viewMode';
 const PINNED_ATMOSPHERES_KEY = 'pinnedAtmospheres_v1';
 const MODE_CONFIGS_KEY = 'modeConfigs_v1';
 const LISTENING_ARCHIVE_KEY = 'listeningArchive_v1';
+const ARCHIVE_BY_DEVICE_KEY = 'listeningArchiveByDevice_v1';
+const DELETED_PRESETS_KEY = 'deletedPresetIds_v1';
+const SYNC_META_KEY = 'syncMeta_v1';
+
+export interface SyncMeta {
+  pinnedUpdatedAt: number;
+  modeConfigsUpdatedAt: number;
+}
 
 export function cloneNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
   const source = raw ?? DEFAULT_NOISE_TONE;
@@ -315,4 +323,54 @@ export async function setListeningArchive(
   archive: ListeningArchive,
 ): Promise<void> {
   await setKv<ListeningArchive>(LISTENING_ARCHIVE_KEY, archive);
+}
+
+export async function getArchiveByDevice(): Promise<
+  Record<string, ListeningArchive>
+> {
+  const stored = await getKv<unknown>(ARCHIVE_BY_DEVICE_KEY);
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) {
+    return {};
+  }
+  return stored as Record<string, ListeningArchive>;
+}
+
+export async function setArchiveByDevice(
+  map: Record<string, ListeningArchive>,
+): Promise<void> {
+  await setKv<Record<string, ListeningArchive>>(ARCHIVE_BY_DEVICE_KEY, map);
+}
+
+export async function getDeletedPresetIds(): Promise<Record<string, number>> {
+  const stored = await getKv<unknown>(DELETED_PRESETS_KEY);
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) {
+    return {};
+  }
+  return stored as Record<string, number>;
+}
+
+export async function setDeletedPresetIds(
+  map: Record<string, number>,
+): Promise<void> {
+  await setKv<Record<string, number>>(DELETED_PRESETS_KEY, map);
+}
+
+export async function getSyncMeta(): Promise<SyncMeta> {
+  const stored = await getKv<unknown>(SYNC_META_KEY);
+  const obj =
+    typeof stored === 'object' && stored !== null
+      ? (stored as Partial<SyncMeta>)
+      : {};
+  return {
+    pinnedUpdatedAt:
+      typeof obj.pinnedUpdatedAt === 'number' ? obj.pinnedUpdatedAt : 0,
+    modeConfigsUpdatedAt:
+      typeof obj.modeConfigsUpdatedAt === 'number'
+        ? obj.modeConfigsUpdatedAt
+        : 0,
+  };
+}
+
+export async function setSyncMeta(meta: SyncMeta): Promise<void> {
+  await setKv<SyncMeta>(SYNC_META_KEY, meta);
 }
