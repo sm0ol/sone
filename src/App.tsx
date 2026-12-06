@@ -35,7 +35,6 @@ import {
   postNativeCloudPull,
   postNativeCloudPush,
   postNativeHaptic,
-  postNativeMixWithOtherAudio,
   postNativeNotificationPermissionRequest,
   postNativeToast,
   registerMacBridgeActions,
@@ -85,7 +84,6 @@ import {
   readAutoRelaxOnBreak,
   readLiveActivitiesEnabled,
   readMasterWarmth,
-  readMixWithOtherAudio,
   readNotificationsEnabled,
   readSleepFadeEnabled,
   readUse24HourClock,
@@ -96,7 +94,6 @@ import {
   writeAutoRelaxOnBreak,
   writeLiveActivitiesEnabled,
   writeMasterWarmth,
-  writeMixWithOtherAudio,
   writeNotificationsEnabled,
   writeSleepFadeEnabled,
   writeUse24HourClock,
@@ -208,9 +205,6 @@ export function App() {
   );
   const [masterWarmth, setMasterWarmth] = useState<number>(() =>
     readMasterWarmth(),
-  );
-  const [mixWithOtherAudio, setMixWithOtherAudio] = useState<boolean>(() =>
-    readMixWithOtherAudio(),
   );
   const [sleepFadeEnabled, setSleepFadeEnabled] = useState<boolean>(() =>
     readSleepFadeEnabled(),
@@ -325,8 +319,6 @@ export function App() {
     persistence.lastConfig,
     persistence.saveLastConfig,
     persistence.modeConfigs,
-    null,
-    isIOSNative && mixWithOtherAudio,
   );
 
   // Refs for timer callbacks so they always read fresh config & handlers
@@ -355,18 +347,11 @@ export function App() {
   stopAudioRef.current = audio.stop;
   logSessionRef.current = persistence.logSession;
 
-  // Apply persisted Ear-Warmth master tilt and iOS Mix-With-Other-Audio on mount / change
+  // Apply persisted Ear-Warmth master tilt on mount / change
   const setEngineMasterWarmth = audio.setMasterWarmth;
   useEffect(() => {
     setEngineMasterWarmth(masterWarmth);
   }, [masterWarmth, setEngineMasterWarmth]);
-
-  useEffect(() => {
-    audioEngine.setMixWithOtherAudio(mixWithOtherAudio);
-    if (isIOSNative) {
-      postNativeMixWithOtherAudio(mixWithOtherAudio);
-    }
-  }, [isIOSNative, mixWithOtherAudio]);
 
   const triggerUiFoley = useCallback((kind: UiFoleyKind) => {
     if (!isPlayingRef.current) return;
@@ -800,21 +785,6 @@ export function App() {
     }
     setPrefsSyncTick((t) => t + 1);
   }, []);
-
-  const handleToggleMixWithOtherAudio = useCallback(
-    (enabled: boolean) => {
-      postNativeHaptic('tap');
-      writeMixWithOtherAudio(enabled);
-      setMixWithOtherAudio(enabled);
-      postNativeMixWithOtherAudio(enabled);
-      showToast(
-        enabled
-          ? 'Mixing enabled — Sone can play under other audio'
-          : 'Standalone audio mode',
-      );
-    },
-    [showToast],
-  );
 
   const handleToggleSleepFade = useCallback((enabled: boolean) => {
     postNativeHaptic('tap');
@@ -2115,8 +2085,6 @@ export function App() {
           }}
           liveActivitiesEnabled={liveActivitiesEnabled}
           onToggleLiveActivities={handleToggleLiveActivities}
-          mixWithOtherAudio={mixWithOtherAudio}
-          onToggleMixWithOtherAudio={handleToggleMixWithOtherAudio}
           masterWarmth={masterWarmth}
           onMasterWarmthChange={handleMasterWarmthChange}
           autoRelaxOnBreak={autoRelaxOnBreak}
@@ -2335,8 +2303,6 @@ export function App() {
             }}
             liveActivitiesEnabled={liveActivitiesEnabled}
             onToggleLiveActivities={handleToggleLiveActivities}
-            mixWithOtherAudio={mixWithOtherAudio}
-            onToggleMixWithOtherAudio={handleToggleMixWithOtherAudio}
             masterWarmth={masterWarmth}
             onMasterWarmthChange={handleMasterWarmthChange}
             autoRelaxOnBreak={autoRelaxOnBreak}

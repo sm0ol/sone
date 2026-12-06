@@ -23,8 +23,6 @@ interface SettingsDialogProps {
   onToggleNotifications: () => void;
   liveActivitiesEnabled: boolean;
   onToggleLiveActivities: (enabled: boolean) => void;
-  mixWithOtherAudio: boolean;
-  onToggleMixWithOtherAudio: (enabled: boolean) => void;
   masterWarmth: number;
   onMasterWarmthChange: (tilt: number) => void;
   autoRelaxOnBreak: boolean;
@@ -69,8 +67,6 @@ export function SettingsDialog({
   onToggleNotifications,
   liveActivitiesEnabled,
   onToggleLiveActivities,
-  mixWithOtherAudio,
-  onToggleMixWithOtherAudio,
   masterWarmth,
   onMasterWarmthChange,
   autoRelaxOnBreak,
@@ -180,31 +176,7 @@ export function SettingsDialog({
         </div>
       ) : null}
 
-      {/* 2b. iOS Mix With Other Audio (layer Sone under Spotify, podcasts, or lectures) */}
-      {isIOSNative ? (
-        <div className="py-4 flex items-center justify-between gap-4">
-          <div className="flex flex-col gap-1 min-w-0">
-            <span className="font-mono-tech text-xs text-[var(--ink)]">
-              Mix with other audio
-            </span>
-            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
-              Play Sone under Spotify or podcasts. Other apps keep Lock Screen controls.
-            </span>
-          </div>
-          <Switch
-            checked={mixWithOtherAudio}
-            onCheckedChange={(checked) => {
-              onToggleMixWithOtherAudio(checked);
-            }}
-            aria-label="Toggle mix with other audio"
-            className="shrink-0"
-          >
-            <SwitchThumb />
-          </Switch>
-        </div>
-      ) : null}
-
-      {/* 2c. Master Ear-Warmth Tilt (Comfort EQ for bright headphones or dark speakers) */}
+      {/* 2b. Master Ear-Warmth Tilt (Comfort EQ for bright headphones or dark speakers) */}
       <div className="py-4 flex flex-col gap-2.5">
         <div className="flex items-baseline justify-between gap-3">
           <div className="flex flex-col gap-0.5 min-w-0">

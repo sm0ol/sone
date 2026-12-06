@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import MediaPlayer
 import UIKit
 
 /// Owns iOS AVAudioSession (.playback) on a dedicated background queue so we never block
@@ -12,8 +11,6 @@ final class AudioSessionCoordinator {
     var onRequestPause: (() -> Void)?
     var onRouteChanged: ((String) -> Void)?
 
-    private static let mixWithOthersDefaultsKey = "sone.mixWithOtherAudio"
-
     private let sessionQueue = DispatchQueue(
         label: "dev.srob.sone.audio-session",
         qos: .userInitiated
@@ -21,14 +18,8 @@ final class AudioSessionCoordinator {
 
     private var isPlaying = false
     private var pausedByInterruption = false
-    private var mixWithOthers: Bool = UserDefaults.standard.bool(
-        forKey: AudioSessionCoordinator.mixWithOthersDefaultsKey
-    )
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
-    private var mixKeepAlivePlayer: AVAudioPlayer?
-
-    var isMixingWithOthers: Bool { mixWithOthers }
 
     init() {
         configureAndActivateOnce()
@@ -40,93 +31,20 @@ final class AudioSessionCoordinator {
         if isPlaying {
             pausedByInterruption = false
         }
-        syncMixKeepAlivePlayer()
-    }
-
-    /// Generates a tiny 1-second silent 8 kHz 8-bit PCM WAV buffer in memory.
-    /// Playing this at volume 0 under `.playback + [.mixWithOthers]` keeps iOS background audio
-    /// alive when switching to Spotify or locking the screen while WebKit runs in `'ambient'` mode.
-    private static func makeSilentWavData() -> Data {
-        let sampleRate: UInt32 = 8000
-        let dataSize: UInt32 = sampleRate // 1 second of 8-bit mono silence
-        let chunkSize: UInt32 = 36 + dataSize
-        var data = Data(capacity: 44 + Int(dataSize))
-        func appendLE<T: FixedWidthInteger>(_ val: T) {
-            var le = val.littleEndian
-            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
-        }
-        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // RIFF
-        appendLE(chunkSize)
-        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // WAVE
-        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // fmt
-        appendLE(UInt32(16))
-        appendLE(UInt16(1)) // PCM
-        appendLE(UInt16(1)) // mono
-        appendLE(sampleRate)
-        appendLE(sampleRate) // byteRate
-        appendLE(UInt16(1)) // blockAlign
-        appendLE(UInt16(8)) // bitsPerSample
-        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // data
-        appendLE(dataSize)
-        data.append(Data(repeating: 0x80, count: Int(dataSize))) // exact digital silence
-        return data
-    }
-
-    private func syncMixKeepAlivePlayer() {
-        let shouldRun = isPlaying && mixWithOthers
-        if shouldRun {
-            if mixKeepAlivePlayer == nil {
-                if let player = try? AVAudioPlayer(data: Self.makeSilentWavData()) {
-                    player.numberOfLoops = -1
-                    player.volume = 0.0
-                    mixKeepAlivePlayer = player
-                }
-            }
-            if let player = mixKeepAlivePlayer, !player.isPlaying {
-                player.play()
-            }
-        } else if let player = mixKeepAlivePlayer, player.isPlaying {
-            player.stop()
-        }
     }
 
     /// Re-activates AVAudioSession cleanly (e.g. right before a Home Screen widget launches playback).
     func ensureActiveForPlayback(completion: @escaping @Sendable () -> Void) {
-        let shouldMix = mixWithOthers
         sessionQueue.async {
             let session = AVAudioSession.sharedInstance()
-            let options: AVAudioSession.CategoryOptions = shouldMix ? [.mixWithOthers] : []
             do {
-                try session.setCategory(.playback, mode: .default, options: options)
+                try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)
             } catch {
                 NSLog("Sone AudioSession activate warning: %@", error.localizedDescription)
             }
             completion()
         }
-    }
-
-    func setMixWithOthers(_ enabled: Bool) {
-        let changed = (enabled != mixWithOthers)
-        mixWithOthers = enabled
-        UserDefaults.standard.set(enabled, forKey: Self.mixWithOthersDefaultsKey)
-
-        // Yield Lock Screen media controls to Spotify/podcasts while mixing underneath them
-        let center = MPRemoteCommandCenter.shared()
-        let enableRemote = !enabled
-        center.playCommand.isEnabled = enableRemote
-        center.pauseCommand.isEnabled = enableRemote
-        center.togglePlayPauseCommand.isEnabled = enableRemote
-        center.nextTrackCommand.isEnabled = enableRemote
-        if enabled {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-            MPNowPlayingInfoCenter.default().playbackState = .stopped
-        }
-
-        if changed {
-            configureAndActivateOnce()
-        }
-        syncMixKeepAlivePlayer()
     }
 
     func currentOutputRouteKind() -> String {
@@ -143,8 +61,6 @@ final class AudioSessionCoordinator {
     }
 
     func shutdown() {
-        mixKeepAlivePlayer?.stop()
-        mixKeepAlivePlayer = nil
         endBackgroundTransitionTask()
         for token in observers {
             NotificationCenter.default.removeObserver(token)
@@ -152,19 +68,13 @@ final class AudioSessionCoordinator {
         observers.removeAll()
     }
 
-    /// Configure `.playback` (Bluetooth A2DP & AirPlay are automatic for `.playback`;
-    /// passing `.allowBluetoothA2DP`/`.allowAirPlay` throws OSStatus -50 on iOS!).
+    /// Configure `.playback` and activate ONCE at launch on a background queue,
+    /// before WKWebView starts its AudioContext. (Bluetooth A2DP & AirPlay are automatic on `.playback`.)
     private func configureAndActivateOnce() {
-        let shouldMix = mixWithOthers
         sessionQueue.async {
             let session = AVAudioSession.sharedInstance()
-            let options: AVAudioSession.CategoryOptions = shouldMix ? [.mixWithOthers] : []
             do {
-                try session.setCategory(
-                    .playback,
-                    mode: .default,
-                    options: options
-                )
+                try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)
             } catch {
                 NSLog("Sone AudioSession setCategory error: %@", error.localizedDescription)
@@ -265,15 +175,13 @@ final class AudioSessionCoordinator {
         }
         switch type {
         case .began:
-            if isPlaying && !mixWithOthers {
+            if isPlaying {
                 pausedByInterruption = true
                 onRequestPause?()
             }
         case .ended:
             let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
-            if mixWithOthers && isPlaying {
-                reactivateAfterInterruption { }
-            } else if pausedByInterruption && options.contains(.shouldResume) {
+            if pausedByInterruption && options.contains(.shouldResume) {
                 pausedByInterruption = false
                 reactivateAfterInterruption { [weak self] in
                     Task { @MainActor [weak self] in

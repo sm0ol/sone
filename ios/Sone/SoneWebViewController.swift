@@ -193,9 +193,8 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     /// always execute reliably even while the iPhone screen is locked and JS timers are throttled.
     private func registerRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
-        let enableRemote = !audioSession.isMixingWithOthers
 
-        center.playCommand.isEnabled = enableRemote
+        center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.play()
@@ -203,7 +202,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             return .success
         }
 
-        center.pauseCommand.isEnabled = enableRemote
+        center.pauseCommand.isEnabled = true
         center.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.pause()
@@ -211,7 +210,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             return .success
         }
 
-        center.togglePlayPauseCommand.isEnabled = enableRemote
+        center.togglePlayPauseCommand.isEnabled = true
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -223,7 +222,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             return .success
         }
 
-        center.nextTrackCommand.isEnabled = enableRemote
+        center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.nextVariation()
@@ -345,10 +344,6 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
         case "cloudPull":
             syncICloudStatusAndPull()
-
-        case "setMixWithOtherAudio":
-            let enabled = (dict["enabled"] as? Bool) ?? false
-            audioSession.setMixWithOthers(enabled)
 
         case "ready":
             syncICloudStatusAndPull()
