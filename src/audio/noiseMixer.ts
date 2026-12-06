@@ -383,6 +383,8 @@ export class NoiseMixer {
   private readonly bowlFilter: BiquadFilterNode;
   private readonly bowlSwellLfo: OscillatorNode;
   private readonly bowlSwellDepth: GainNode;
+  private readonly bowlSwellLfoB: OscillatorNode;
+  private readonly bowlSwellDepthB: GainNode;
   private readonly bowlVoices: BowlOscVoice[] = [];
   private bowlStarted = false;
 
@@ -889,11 +891,19 @@ export class NoiseMixer {
     this.bowlSwellGain.gain.value = 0.9;
     this.bowlSwellLfo = ctx.createOscillator();
     this.bowlSwellLfo.type = 'sine';
-    this.bowlSwellLfo.frequency.value = 0.075;
+    this.bowlSwellLfo.frequency.value = 0.073;
     this.bowlSwellDepth = ctx.createGain();
-    this.bowlSwellDepth.gain.value = 0.12;
+    this.bowlSwellDepth.gain.value = 0.08;
     this.bowlSwellLfo.connect(this.bowlSwellDepth);
     this.bowlSwellDepth.connect(this.bowlSwellGain.gain);
+
+    this.bowlSwellLfoB = ctx.createOscillator();
+    this.bowlSwellLfoB.type = 'sine';
+    this.bowlSwellLfoB.frequency.value = 0.047;
+    this.bowlSwellDepthB = ctx.createGain();
+    this.bowlSwellDepthB.gain.value = 0.06;
+    this.bowlSwellLfoB.connect(this.bowlSwellDepthB);
+    this.bowlSwellDepthB.connect(this.bowlSwellGain.gain);
     this.bowlFilter = ctx.createBiquadFilter();
     this.bowlFilter.type = 'lowpass';
     this.bowlFilter.frequency.value = 2200;
@@ -1280,7 +1290,8 @@ export class NoiseMixer {
     const bowlSwell = motionScale(bowl.effMotion, 0.12, 0.24);
     smoothParam(this.bowlFilter.frequency, expLerp3(420, 2200, 6000, bowl.effTone), now, tau);
     smoothParam(this.bowlSwellGain.gain, 0.96 - bowlSwell * 0.5, now, tau);
-    smoothParam(this.bowlSwellDepth.gain, bowlSwell, now, tau);
+    smoothParam(this.bowlSwellDepth.gain, bowlSwell * 0.6, now, tau);
+    smoothParam(this.bowlSwellDepthB.gain, bowlSwell * 0.4, now, tau);
   }
 
   /**
@@ -1530,16 +1541,17 @@ export class NoiseMixer {
     this.bowlStarted = true;
 
     const baseHz = 136.1;
+    // Mutually-irrational slow acoustic beat frequencies prevent periodic 10.7s re-phasing
     const partials: readonly {
       hz: number;
       beatHz: number;
       gain: number;
       panSpread: number;
     }[] = [
-      { hz: baseHz * 1.0, beatHz: 0.28, gain: 0.44, panSpread: 0.22 },
-      { hz: baseHz * 2.76, beatHz: 0.45, gain: 0.17, panSpread: 0.36 },
-      { hz: baseHz * 5.4, beatHz: 0.62, gain: 0.068, panSpread: 0.48 },
-      { hz: baseHz * 8.93, beatHz: 0.38, gain: 0.026, panSpread: 0.56 },
+      { hz: baseHz * 1.0, beatHz: 0.173, gain: 0.44, panSpread: 0.24 },
+      { hz: baseHz * 2.76, beatHz: 0.291, gain: 0.17, panSpread: 0.38 },
+      { hz: baseHz * 5.4, beatHz: 0.467, gain: 0.068, panSpread: 0.48 },
+      { hz: baseHz * 8.93, beatHz: 0.313, gain: 0.026, panSpread: 0.56 },
     ];
 
     for (const p of partials) {
@@ -1566,6 +1578,7 @@ export class NoiseMixer {
     }
 
     this.bowlSwellLfo.start(now);
+    this.bowlSwellLfoB.start(now);
   }
 
   /**
@@ -2286,6 +2299,7 @@ export class NoiseMixer {
     if (this.bowlStarted) {
       try {
         this.bowlSwellLfo.stop();
+        this.bowlSwellLfoB.stop();
       } catch {
         // ignore
       }
@@ -2306,6 +2320,8 @@ export class NoiseMixer {
     this.eventBus.disconnect();
     this.bowlSwellLfo.disconnect();
     this.bowlSwellDepth.disconnect();
+    this.bowlSwellLfoB.disconnect();
+    this.bowlSwellDepthB.disconnect();
     this.bowlSwellGain.disconnect();
     this.bowlFilter.disconnect();
     this.bowlGain.disconnect();

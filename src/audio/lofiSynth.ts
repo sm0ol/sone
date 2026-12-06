@@ -236,7 +236,8 @@ export class LofiSynth {
   private readonly drumBus: GainNode;
   private readonly drumDustFilter: BiquadFilterNode;
 
-  // Master tape warmth chain: sum -> gentle saturation -> micro-drift tape delay -> warmth LP -> output
+  // Master tape warmth chain: keysSidechainGain -> preTapeBus -> gentle saturation -> micro-drift -> warmth LP -> output
+  private readonly keysSidechainGain: GainNode;
   private readonly preTapeBus: GainNode;
   private readonly tapeSaturator: WaveShaperNode;
   private readonly tapeDelay: DelayNode;
@@ -377,7 +378,10 @@ export class LofiSynth {
     this.drumDustFilter.frequency.value = 3600;
     this.drumDustFilter.Q.value = 0.55;
 
-    // 5. Master tape chain (< 2.5 cents silky analog micro-drift, zero vibrato wobble)
+    // 5. Master tape chain + subtle analog kick-to-keys sidechain breath (~1.7 dB room glue)
+    this.keysSidechainGain = ctx.createGain();
+    this.keysSidechainGain.gain.value = 1.0;
+
     this.preTapeBus = ctx.createGain();
     this.preTapeBus.gain.value = 0.92;
 
@@ -403,20 +407,21 @@ export class LofiSynth {
     this.warmthFilter.frequency.value = 3200;
     this.warmthFilter.Q.value = 0.62;
 
-    // Wire Felt Piano chain -> preTapeBus + modulated studio reverb
+    // Wire Felt Piano chain -> keysSidechainGain -> preTapeBus + modulated studio reverb
     this.pianoBus.connect(this.pianoWarmBody);
     this.pianoWarmBody.connect(this.pianoFeltFilter);
-    this.pianoFeltFilter.connect(this.preTapeBus);
+    this.pianoFeltFilter.connect(this.keysSidechainGain);
     this.pianoFeltFilter.connect(this.rhodesReverbBus.input);
 
-    // Wire Rhodes chain -> preTapeBus + chorus + modulated reverb
-    this.rhodesBus.connect(this.preTapeBus);
+    // Wire Rhodes chain -> keysSidechainGain + chorus + modulated reverb
+    this.rhodesBus.connect(this.keysSidechainGain);
     this.rhodesBus.connect(this.rhodesChorusDelay);
     this.rhodesChorusDelay.connect(this.rhodesChorusWet);
-    this.rhodesChorusWet.connect(this.preTapeBus);
+    this.rhodesChorusWet.connect(this.keysSidechainGain);
     this.rhodesBus.connect(this.rhodesReverbBus.input);
 
-    this.rhodesReverbBus.wetGain.connect(this.preTapeBus);
+    this.rhodesReverbBus.wetGain.connect(this.keysSidechainGain);
+    this.keysSidechainGain.connect(this.preTapeBus);
 
     // Wire Bass & Drums -> preTapeBus
     this.bassBus.connect(this.bassWarmFilter);
@@ -1622,6 +1627,17 @@ export class LofiSynth {
   }
 
   private triggerKick(startTime: number, velocity: number, softnessHz: number): void {
+    // Subtle analog console kick-to-keys sidechain breath (~1.6 dB max on strong kicks)
+    if (velocity >= 0.45) {
+      const dip = 1 - clamp((velocity - 0.35) * 0.28, 0.05, 0.18);
+      const sc = this.keysSidechainGain.gain;
+      const t0 = Math.max(this.ctx.currentTime, startTime);
+      sc.cancelScheduledValues(t0);
+      sc.setValueAtTime(1.0, t0);
+      sc.linearRampToValueAtTime(dip, t0 + 0.014);
+      sc.setTargetAtTime(1.0, t0 + 0.022, 0.095);
+    }
+
     if (this.sampleLoader?.hasDrum('kick')) {
       const rate = 0.94 + Math.random() * 0.08;
       const lpHz = softnessHz < 190 ? softnessHz : 220 + velocity * 340;
@@ -1937,6 +1953,7 @@ export class LofiSynth {
     this.bassWarmFilter.disconnect();
     this.drumBus.disconnect();
     this.drumDustFilter.disconnect();
+    this.keysSidechainGain.disconnect();
     this.preTapeBus.disconnect();
     this.tapeSaturator.disconnect();
     this.tapeDelay.disconnect();

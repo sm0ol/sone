@@ -36,10 +36,16 @@ const ALL_SCENARIOS = [
     sampleRate: 44100,
     needsSamples: ['/samples/atmosphere/waves.mp3', '/samples/atmosphere/wind.mp3'],
   },
-  { id: 'drift-ambient', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl' },
-  { id: 'steady-hybrid', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain' },
-  { id: 'pulse-lofi', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl' },
-  { id: 'pulse-lofi-sessionB', durationSec: 36, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl' },
+  {
+    id: 'pure-thunder-bowl',
+    durationSec: 66,
+    sampleRate: 44100,
+    needsSamples: ['/samples/atmosphere/thunder.mp3'],
+  },
+  { id: 'drift-ambient', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl', targetAmHz: 6 },
+  { id: 'steady-hybrid', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain', bpm: 74, targetAmHz: 14 },
+  { id: 'pulse-lofi', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl', bpm: 80, targetAmHz: 18 },
+  { id: 'pulse-lofi-sessionB', durationSec: 36, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl', bpm: 80, targetAmHz: 18 },
   { id: 'binaural-iso-check', durationSec: 6, sampleRate: 44100, needsSamples: [] },
 ];
 
@@ -366,7 +372,10 @@ function toDb(power) {
   return 10 * Math.log10(Math.max(1e-14, power));
 }
 
-function analyzeAudio(wavBuf, scenarioId) {
+function analyzeAudio(wavBuf, scenario) {
+  const scenarioId = typeof scenario === 'string' ? scenario : scenario.id;
+  const targetBpm = typeof scenario === 'object' ? scenario.bpm ?? null : null;
+  const targetAmHz = typeof scenario === 'object' ? scenario.targetAmHz ?? null : null;
   const { sampleRate, left, right, length } = parseWav(wavBuf);
   // Skip first 1.0s fade-in settle
   const startIdx = Math.min(Math.floor(sampleRate * 1.0), Math.floor(length * 0.1));
@@ -548,7 +557,280 @@ function analyzeAudio(wavBuf, scenarioId) {
     }
   }
 
-  // 5. Binaural Channel Separation Check (for binaural-iso-check)
+  // 5. Musicality & MIR Suite (Plomp-Levelt Roughness, 12-Bin Chroma SSM, Onset Micro-Timing, Neural AM SNR)
+  let musicality = null;
+  if (scenarioId !== 'binaural-iso-check') {
+    // 5a. Plomp-Levelt / Vassilakis Sensory Roughness & 12-Bin Chroma Vectors
+    const mFft = 4096;
+    const mRe = new Float64Array(mFft);
+    const mIm = new Float64Array(mFft);
+    const mHann = new Float64Array(mFft);
+    for (let i = 0; i < mFft; i++) mHann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / mFft));
+    const mBinHz = sampleRate / mFft;
+
+    const roughFrames = [];
+    const roughHop = Math.max(mFft >> 1, Math.floor(sampleRate * 0.25));
+    const minPeakBin = Math.max(2, Math.floor(90 / mBinHz));
+    const maxPeakBin = Math.min(mFft / 2 - 2, Math.ceil(4200 / mBinHz));
+
+    for (let pos = startIdx; pos + mFft <= length; pos += roughHop) {
+      for (let i = 0; i < mFft; i++) {
+        mRe[i] = 0.5 * (left[pos + i] + right[pos + i]) * mHann[i];
+        mIm[i] = 0;
+      }
+      fftInPlace(mRe, mIm);
+      const mag = new Float64Array(mFft / 2);
+      let maxMag = 1e-12;
+      for (let k = minPeakBin - 1; k <= maxPeakBin + 1; k++) {
+        mag[k] = Math.hypot(mRe[k], mIm[k]);
+        if (mag[k] > maxMag) maxMag = mag[k];
+      }
+      const peaks = [];
+      const thresh = maxMag * 0.02; // -34 dB below frame max
+      for (let k = minPeakBin; k <= maxPeakBin; k++) {
+        if (mag[k] > thresh && mag[k] >= mag[k - 1] && mag[k] >= mag[k + 1]) {
+          peaks.push([k * mBinHz, mag[k] / maxMag]);
+        }
+      }
+      peaks.sort((a, b) => b[1] - a[1]);
+      const top = peaks.slice(0, 18);
+      let diss = 0;
+      for (let i = 0; i < top.length; i++) {
+        const [f1, a1] = top[i];
+        for (let j = i + 1; j < top.length; j++) {
+          const [f2, a2] = top[j];
+          const fMin = f1 < f2 ? f1 : f2;
+          const df = Math.abs(f2 - f1);
+          const s = 0.24 / (0.021 * fMin + 19);
+          const x = s * df;
+          if (x > 2.5) continue;
+          const minA = a1 < a2 ? a1 : a2;
+          const ampW = Math.pow(a1 * a2, 0.1) * 0.5 * Math.pow((2 * minA) / (a1 + a2), 3.11);
+          diss += ampW * (Math.exp(-3.5 * x) - Math.exp(-5.75 * x));
+        }
+      }
+      roughFrames.push(diss);
+    }
+    roughFrames.sort((a, b) => a - b);
+    const roughnessMean =
+      roughFrames.reduce((a, b) => a + b, 0) / Math.max(1, roughFrames.length);
+    const roughnessP95 = roughFrames[Math.min(roughFrames.length - 1, Math.floor(roughFrames.length * 0.95))] ?? 0;
+
+    // 5b. 1-Second 12-Bin Chroma Self-Similarity Matrix (SSM) & Foote Novelty
+    const secStep = sampleRate;
+    const chromaFrames = [];
+    const minChBin = Math.max(2, Math.floor(65 / mBinHz));
+    const maxChBin = Math.min(mFft / 2 - 1, Math.ceil(1975 / mBinHz));
+    for (let pos = startIdx; pos + mFft <= length; pos += secStep) {
+      const ch = new Float64Array(12);
+      for (const off of [0, Math.floor(secStep * 0.45)]) {
+        if (pos + off + mFft > length) continue;
+        for (let i = 0; i < mFft; i++) {
+          mRe[i] = 0.5 * (left[pos + off + i] + right[pos + off + i]) * mHann[i];
+          mIm[i] = 0;
+        }
+        fftInPlace(mRe, mIm);
+        for (let k = minChBin; k <= maxChBin; k++) {
+          const hz = k * mBinHz;
+          const pc = ((Math.round(69 + 12 * Math.log2(hz / 440)) % 12) + 12) % 12;
+          ch[pc] += Math.hypot(mRe[k], mIm[k]);
+        }
+      }
+      let norm = 0;
+      for (let p = 0; p < 12; p++) norm += ch[p] * ch[p];
+      norm = Math.sqrt(norm);
+      if (norm > 1e-12) {
+        for (let p = 0; p < 12; p++) ch[p] /= norm;
+      }
+      chromaFrames.push(ch);
+    }
+
+    const nCh = chromaFrames.length;
+    let themeSum = 0;
+    let themeCnt = 0;
+    let shortLagSum = 0;
+    let shortLagCnt = 0;
+    let midLagSum = 0;
+    let midLagCnt = 0;
+    const ssm = Array.from({ length: nCh }, () => new Float64Array(nCh));
+    for (let i = 0; i < nCh; i++) {
+      for (let j = i; j < nCh; j++) {
+        let dot = 0;
+        for (let p = 0; p < 12; p++) dot += chromaFrames[i][p] * chromaFrames[j][p];
+        ssm[i][j] = dot;
+        ssm[j][i] = dot;
+        const lag = j - i;
+        if (lag >= 4) {
+          themeSum += dot;
+          themeCnt++;
+        }
+        if (lag >= 4 && lag <= 8) {
+          midLagSum += dot;
+          midLagCnt++;
+        }
+        if (lag >= 11 && lag <= 14) {
+          shortLagSum += dot;
+          shortLagCnt++;
+        }
+      }
+    }
+    const chromaThemeCoherence = themeCnt > 0 ? themeSum / themeCnt : 0;
+    const chromaShortLoop =
+      (shortLagCnt > 0 ? shortLagSum / shortLagCnt : 0) -
+      (midLagCnt > 0 ? midLagSum / midLagCnt : 0);
+
+    // Foote checkerboard novelty (radius = 4s => 8s window)
+    let footeNoveltyMax = 0;
+    const rad = 4;
+    if (nCh >= rad * 2 + 2) {
+      let kNorm = 0;
+      for (let a = -rad; a <= rad; a++) {
+        for (let b = -rad; b <= rad; b++) {
+          if (a === 0 || b === 0) continue;
+          kNorm += Math.exp(-(a * a + b * b) / (2 * 2.2 * 2.2));
+        }
+      }
+      for (let c = rad; c < nCh - rad; c++) {
+        let nov = 0;
+        for (let a = -rad; a <= rad; a++) {
+          for (let b = -rad; b <= rad; b++) {
+            if (a === 0 || b === 0) continue;
+            const sign = a * b > 0 ? 1 : -1;
+            const g = Math.exp(-(a * a + b * b) / (2 * 2.2 * 2.2));
+            nov += sign * g * ssm[c + a][c + b];
+          }
+        }
+        const scaled = nov / Math.max(1e-9, kNorm);
+        if (scaled > footeNoveltyMax) footeNoveltyMax = scaled;
+      }
+    }
+
+    // 5c. Onset Micro-Timing Tightness (for rhythmic modes) & 1.2-5.5 kHz Neural AM Envelope SNR
+    let onsetMeanMs = null;
+    let onsetStdMs = null;
+    let neuralAmSnrDb = null;
+
+    if (targetBpm || targetAmHz) {
+      const sFft = 512;
+      const sHop = 256;
+      const sHann = new Float64Array(sFft);
+      for (let i = 0; i < sFft; i++) sHann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / sFft));
+      const sRe = new Float64Array(sFft);
+      const sIm = new Float64Array(sFft);
+      const sBinHz = sampleRate / sFft;
+      const kAmLo = Math.max(1, Math.floor(1200 / sBinHz));
+      const kAmHi = Math.min(sFft / 2 - 1, Math.ceil(5500 / sBinHz));
+      const kFluxLo = Math.max(1, Math.floor(150 / sBinHz));
+      const kFluxHi = Math.min(sFft / 2 - 1, Math.ceil(6000 / sBinHz));
+
+      const numSFrames = Math.floor((usableLen - sFft) / sHop);
+      const amEnv = new Float64Array(Math.max(0, numSFrames));
+      const flux = new Float64Array(Math.max(0, numSFrames));
+      const prevMag = new Float64Array(sFft / 2);
+
+      for (let f = 0; f < numSFrames; f++) {
+        const base = startIdx + f * sHop;
+        for (let i = 0; i < sFft; i++) {
+          sRe[i] = 0.5 * (left[base + i] + right[base + i]) * sHann[i];
+          sIm[i] = 0;
+        }
+        fftInPlace(sRe, sIm);
+        let amSum = 0;
+        let flSum = 0;
+        for (let k = kFluxLo; k <= kFluxHi; k++) {
+          const m = Math.hypot(sRe[k], sIm[k]);
+          if (k >= kAmLo && k <= kAmHi) amSum += m * m;
+          const lm = Math.log1p(10 * m);
+          const diff = lm - prevMag[k];
+          if (diff > 0) flSum += diff;
+          prevMag[k] = lm;
+        }
+        amEnv[f] = Math.sqrt(amSum);
+        flux[f] = flSum;
+      }
+
+      if (targetBpm && numSFrames > 32) {
+        const fMean = flux.reduce((a, b) => a + b, 0) / numSFrames;
+        let fVar = 0;
+        for (let i = 0; i < numSFrames; i++) fVar += (flux[i] - fMean) ** 2;
+        const fStd = Math.sqrt(fVar / numSFrames);
+        const fThresh = fMean + 1.45 * fStd;
+        const stepSec = 60 / targetBpm / 4;
+        const errs = [];
+        let lastOnsetT = -1;
+        for (let i = 2; i < numSFrames - 2; i++) {
+          if (
+            flux[i] > fThresh &&
+            flux[i] >= flux[i - 1] &&
+            flux[i] >= flux[i + 1]
+          ) {
+            const tSec = (startIdx + i * sHop) / sampleRate;
+            if (tSec - lastOnsetT < 0.095) continue;
+            lastOnsetT = tSec;
+            // Distance from nearest 16th-note grid (0.06s scheduler offset)
+            const rel = tSec - 0.06;
+            const gridIdx = Math.round(rel / stepSec);
+            const errMs = (rel - gridIdx * stepSec) * 1000;
+            errs.push(errMs);
+          }
+        }
+        if (errs.length >= 6) {
+          const meanE = errs.reduce((a, b) => a + b, 0) / errs.length;
+          const stdE = Math.sqrt(
+            errs.reduce((a, b) => a + (b - meanE) ** 2, 0) / errs.length
+          );
+          onsetMeanMs = Number(meanE.toFixed(1));
+          onsetStdMs = Number(stdE.toFixed(1));
+        }
+      }
+
+      if (targetAmHz && numSFrames >= 256) {
+        let eFft = 256;
+        while (eFft * 2 <= numSFrames && eFft < 8192) eFft <<= 1;
+        const eRe = new Float64Array(eFft);
+        const eIm = new Float64Array(eFft);
+        let eMean = 0;
+        for (let i = 0; i < eFft; i++) eMean += amEnv[i];
+        eMean /= eFft;
+        for (let i = 0; i < eFft; i++) {
+          const w = 0.5 * (1 - Math.cos((2 * Math.PI * i) / eFft));
+          eRe[i] = (amEnv[i] - eMean) * w;
+        }
+        fftInPlace(eRe, eIm);
+        const envRate = sampleRate / sHop;
+        const eBinHz = envRate / eFft;
+        let peakPow = 1e-18;
+        const bgPows = [];
+        const kLo = Math.max(2, Math.floor((targetAmHz - 3.5) / eBinHz));
+        const kHi = Math.min(eFft / 2 - 1, Math.ceil((targetAmHz + 3.5) / eBinHz));
+        for (let k = kLo; k <= kHi; k++) {
+          const f = k * eBinHz;
+          const p = eRe[k] * eRe[k] + eIm[k] * eIm[k];
+          if (Math.abs(f - targetAmHz) <= 0.65) {
+            if (p > peakPow) peakPow = p;
+          } else if (Math.abs(f - targetAmHz) >= 1.0) {
+            bgPows.push(p);
+          }
+        }
+        bgPows.sort((a, b) => a - b);
+        const medBg = bgPows[Math.floor(bgPows.length / 2)] ?? 1e-18;
+        neuralAmSnrDb = Number(toDb(peakPow / Math.max(1e-18, medBg)).toFixed(2));
+      }
+    }
+
+    musicality = {
+      roughnessMean: Number(roughnessMean.toFixed(3)),
+      roughnessP95: Number(roughnessP95.toFixed(3)),
+      chromaThemeCoherence: Number(chromaThemeCoherence.toFixed(3)),
+      chromaShortLoop: Number(chromaShortLoop.toFixed(3)),
+      footeNoveltyMax: Number(footeNoveltyMax.toFixed(3)),
+      onsetMeanMs,
+      onsetStdMs,
+      neuralAmSnrDb,
+    };
+  }
+
+  // 6. Binaural Channel Separation Check (for binaural-iso-check)
   let binauralReport = null;
   if (scenarioId === 'binaural-iso-check') {
     const bFft = 32768;
@@ -598,6 +880,7 @@ function analyzeAudio(wavBuf, scenarioId) {
     maxEnvLoopCorr: Number(maxEnvCorr.toFixed(3)),
     maxEnvLoopLagSec: Number(maxEnvLagSec.toFixed(2)),
     octaveDb,
+    musicality,
     binaural: binauralReport,
   };
 }
@@ -630,7 +913,7 @@ async function main() {
     fs.writeFileSync(wavPath, wavBuf);
     encodeMp3(wavPath, mp3Path);
 
-    const metrics = analyzeAudio(wavBuf, sc.id);
+    const metrics = analyzeAudio(wavBuf, sc);
     if (meta && meta.keyLabel) {
       metrics.sessionMeta = meta;
     }
@@ -640,8 +923,11 @@ async function main() {
       meta && meta.keyLabel
         ? ` | Key=${meta.keyLabel} (${meta.modalFamily}) [${(meta.chords ?? []).slice(0, 6).join('->')}]`
         : '';
+    const musStr = metrics.musicality
+      ? ` | RoughP95=${metrics.musicality.roughnessP95} ChromaCoh=${metrics.musicality.chromaThemeCoherence} ShortLoop=${metrics.musicality.chromaShortLoop}${metrics.musicality.onsetMeanMs !== null ? ` Pocket=${metrics.musicality.onsetMeanMs}±${metrics.musicality.onsetStdMs}ms` : ''}${metrics.musicality.neuralAmSnrDb !== null ? ` AM_SNR=${metrics.musicality.neuralAmSnrDb}dB` : ''}`
+      : '';
     console.log(
-      `done (${elapsed}s) | Tilt=${metrics.spectralTiltDbPerOct} dB/oct | 2-5kFatigue=${metrics.fatigueIndexDb} dB | WaveLoop=${metrics.maxWaveLoopCorr}@${metrics.maxWaveLoopLagSec}s | EnvLoop=${metrics.maxEnvLoopCorr}@${metrics.maxEnvLoopLagSec}s${metaStr}`
+      `done (${elapsed}s) | Tilt=${metrics.spectralTiltDbPerOct} dB/oct | 2-5kFatigue=${metrics.fatigueIndexDb} dB | WaveLoop=${metrics.maxWaveLoopCorr}@${metrics.maxWaveLoopLagSec}s | EnvLoop=${metrics.maxEnvLoopCorr}@${metrics.maxEnvLoopLagSec}s${musStr}${metaStr}`
     );
   }
 

@@ -448,7 +448,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
     music: {
       source: 'lofi',
       hybridBalance: 0.8,
-      volume: 0.74,
+      volume: 0.78,
       bpm: 80,
       brightness: 0.68,
       keyIndex: 1,
@@ -464,7 +464,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       carrierHz: 220,
       harmonicLock: true,
       toneStyle: 'velvet',
-      volume: 0.42,
+      volume: 0.31,
     },
     neural: {
       enabled: true,

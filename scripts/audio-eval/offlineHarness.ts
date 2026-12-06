@@ -136,6 +136,14 @@ function buildScenarioConfig(id: string): {
     base.noiseTone = { warmth: 0.5, motion: 0.5, meander: true, perSound: {} };
     return { config: base };
   }
+  if (id === 'pure-thunder-bowl') {
+    const base = structuredClone(MODE_PRESETS.pure);
+    base.noise.brown = 0;
+    base.noise.thunder = 0.38;
+    base.noise.bowl = 0.32;
+    base.noiseTone = { warmth: 0.5, motion: 0.5, meander: true, perSound: {} };
+    return { config: base };
+  }
   if (id === 'drift-ambient') {
     return { config: structuredClone(MODE_PRESETS.relax) };
   }
