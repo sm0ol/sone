@@ -1,4 +1,9 @@
-import type { BinauralConfig, BinauralToneStyle } from '../types/audio';
+import type {
+  AudioOutputRoute,
+  BinauralConfig,
+  BinauralDeliveryMode,
+  BinauralToneStyle,
+} from '../types/audio';
 import { clamp, computeHarmonicCarrierHz, smoothParam } from './utils';
 
 export interface BinauralStateSnapshot {
@@ -6,6 +11,8 @@ export interface BinauralStateSnapshot {
   rightEarHz: number;
   activeCarrierHz: number;
   activeBeatHz: number;
+  activeDeliveryMode: 'binaural' | 'isochronic';
+  audioOutputRoute: AudioOutputRoute;
 }
 
 const VELVET_SUB_GAIN = 0.126; // -18 dB stereo-isolated sub-octave warmth bed
@@ -13,6 +20,8 @@ const VELVET_LP_HZ = 520; // Warm low-pass roll-off per ear
 const PURE_LP_HZ = 18000; // Wide-open transparent pass-through in Pure Sine mode
 const VELVET_BREATH_DEPTH = 0.04; // +/- 4% gentle amplitude drift at 0.06 Hz
 const AUTO_TUCK_GAIN = 0.7943; // ~ -2 dB gentle tuck during quiet or pure-ambient playback
+const ISO_VELVET_DEPTH = 0.34; // Smooth speaker-safe pulse (0.32..1.0)
+const ISO_PURE_DEPTH = 0.44; // Crisp speaker-safe pulse (0.12..1.0)
 
 /**
  * First-class true-stereo Binaural Beats synthesis engine (v2 with Velvet Comfort Mode).
@@ -51,6 +60,11 @@ export class BinauralEngine {
   private readonly breathLfo: OscillatorNode;
   private readonly breathLfoDepth: GainNode;
 
+  // Speaker-safe Isochronic pulse VCA (transparent 1.0 in binaural mode; velvety sine pulse on speakers)
+  private readonly isoGain: GainNode;
+  private readonly isoLfo: OscillatorNode;
+  private readonly isoLfoDepth: GainNode;
+
   // Master binaural output gain
   private readonly outputGain: GainNode;
 
@@ -58,6 +72,7 @@ export class BinauralEngine {
   private disposed = false;
   private active = false;
   private autoTuck = false;
+  private outputRoute: AudioOutputRoute = 'headphones';
 
   private config: BinauralConfig = {
     enabled: true,
@@ -65,6 +80,7 @@ export class BinauralEngine {
     carrierHz: 196,
     harmonicLock: true,
     toneStyle: 'velvet',
+    deliveryMode: 'auto',
     volume: 0.34,
   };
 
@@ -74,6 +90,8 @@ export class BinauralEngine {
     rightEarHz: 203,
     activeCarrierHz: 196,
     activeBeatHz: 14,
+    activeDeliveryMode: 'binaural',
+    audioOutputRoute: 'headphones',
   };
 
   constructor(ctx: AudioContext) {
@@ -149,6 +167,23 @@ export class BinauralEngine {
     this.breathLfo.connect(this.breathLfoDepth);
     this.breathLfoDepth.connect(this.breathGain.gain);
 
+    // Speaker-safe Isochronic pulse VCA
+    this.isoGain = ctx.createGain();
+    this.isoGain.gain.value = 1;
+    this.isoGain.channelCount = 2;
+    this.isoGain.channelCountMode = 'explicit';
+    this.isoGain.channelInterpretation = 'speakers';
+
+    this.isoLfo = ctx.createOscillator();
+    this.isoLfo.type = 'sine';
+    this.isoLfo.frequency.value = 14;
+
+    this.isoLfoDepth = ctx.createGain();
+    this.isoLfoDepth.gain.value = 0;
+
+    this.isoLfo.connect(this.isoLfoDepth);
+    this.isoLfoDepth.connect(this.isoGain.gain);
+
     // Master stereo output gain
     this.outputGain = ctx.createGain();
     this.outputGain.gain.value = 0;
@@ -170,9 +205,10 @@ export class BinauralEngine {
     this.rightChannelGain.connect(this.rightFilter);
     this.rightFilter.connect(this.merger, 0, 1);
 
-    // Wire stereo merger -> breathGain -> outputGain
+    // Wire stereo merger -> breathGain -> isoGain -> outputGain
     this.merger.connect(this.breathGain);
-    this.breathGain.connect(this.outputGain);
+    this.breathGain.connect(this.isoGain);
+    this.isoGain.connect(this.outputGain);
   }
 
   get output(): AudioNode {
@@ -186,7 +222,11 @@ export class BinauralEngine {
   start(config: BinauralConfig, musicalRootHz: number, autoTuck = false): void {
     if (this.disposed) return;
 
-    this.config = { ...config, toneStyle: config.toneStyle ?? 'velvet' };
+    this.config = {
+      ...config,
+      toneStyle: config.toneStyle ?? 'velvet',
+      deliveryMode: config.deliveryMode ?? 'auto',
+    };
     this.musicalRootHz = musicalRootHz;
     this.autoTuck = autoTuck;
     this.active = true;
@@ -206,6 +246,7 @@ export class BinauralEngine {
       this.leftSubOsc.start(now);
       this.rightSubOsc.start(now);
       this.breathLfo.start(now);
+      this.isoLfo.start(now);
       this.started = true;
     }
 
@@ -221,7 +262,11 @@ export class BinauralEngine {
 
   update(config: BinauralConfig, musicalRootHz?: number, autoTuck?: boolean): void {
     if (this.disposed) return;
-    this.config = { ...config, toneStyle: config.toneStyle ?? 'velvet' };
+    this.config = {
+      ...config,
+      toneStyle: config.toneStyle ?? 'velvet',
+      deliveryMode: config.deliveryMode ?? 'auto',
+    };
     if (musicalRootHz !== undefined && Number.isFinite(musicalRootHz)) {
       this.musicalRootHz = musicalRootHz;
     }
@@ -229,6 +274,12 @@ export class BinauralEngine {
       this.autoTuck = autoTuck;
     }
     this.applyParameters(0.055);
+  }
+
+  setOutputRoute(route: AudioOutputRoute): void {
+    if (this.disposed || route === this.outputRoute) return;
+    this.outputRoute = route;
+    this.applyParameters(0.14);
   }
 
   setMusicalRootHz(musicalRootHz: number): void {
@@ -239,36 +290,66 @@ export class BinauralEngine {
     this.applyParameters(0.075);
   }
 
+  private resolveDeliveryMode(): 'binaural' | 'isochronic' {
+    const mode: BinauralDeliveryMode = this.config.deliveryMode ?? 'auto';
+    if (mode === 'binaural' || mode === 'isochronic') return mode;
+    return this.outputRoute === 'speakers' ? 'isochronic' : 'binaural';
+  }
+
   private computeFrequencies(): BinauralStateSnapshot {
     const activeBeatHz = clamp(this.config.beatHz, 1, 45);
     const activeCarrierHz = this.config.harmonicLock
       ? computeHarmonicCarrierHz(this.musicalRootHz, 140, 240)
       : clamp(this.config.carrierHz, 100, 350);
+    const activeDeliveryMode = this.resolveDeliveryMode();
 
-    const leftEarHz = Math.max(40, activeCarrierHz - activeBeatHz * 0.5);
-    const rightEarHz = activeCarrierHz + activeBeatHz * 0.5;
+    // In speaker-safe isochronic mode, both channels lock cleanly to the exact harmonic center carrier
+    // so there is zero muddy air-beating cancellation between L & R speakers.
+    const leftEarHz =
+      activeDeliveryMode === 'isochronic'
+        ? activeCarrierHz
+        : Math.max(40, activeCarrierHz - activeBeatHz * 0.5);
+    const rightEarHz =
+      activeDeliveryMode === 'isochronic'
+        ? activeCarrierHz
+        : activeCarrierHz + activeBeatHz * 0.5;
 
     this.snapshot = {
       leftEarHz,
       rightEarHz,
       activeCarrierHz,
       activeBeatHz,
+      activeDeliveryMode,
+      audioOutputRoute: this.outputRoute,
     };
 
     return this.snapshot;
   }
 
   private applyParameters(timeConstant: number): void {
-    const { leftEarHz, rightEarHz } = this.computeFrequencies();
+    const { leftEarHz, rightEarHz, activeBeatHz, activeDeliveryMode } =
+      this.computeFrequencies();
     const now = this.ctx.currentTime;
     const style: BinauralToneStyle = this.config.toneStyle ?? 'velvet';
     const isVelvet = style === 'velvet';
+    const isIsochronic = activeDeliveryMode === 'isochronic';
 
     // Smoothly ramp primary and sub-octave oscillators (strictly L/2 and R/2)
     smoothParam(this.leftOsc.frequency, leftEarHz, now, timeConstant);
     smoothParam(this.rightOsc.frequency, rightEarHz, now, timeConstant);
     smoothParam(this.leftSubOsc.frequency, leftEarHz * 0.5, now, timeConstant);
     smoothParam(this.rightSubOsc.frequency, rightEarHz * 0.5, now, timeConstant);
+
+    // Speaker-safe Isochronic pulse envelope (transparent 1.0 when in true binaural mode)
+    const isoDepth = isIsochronic
+      ? isVelvet
+        ? ISO_VELVET_DEPTH
+        : ISO_PURE_DEPTH
+      : 0;
+    const isoBase = 1 - isoDepth;
+    smoothParam(this.isoLfo.frequency, activeBeatHz, now, timeConstant);
+    smoothParam(this.isoGain.gain, isoBase, now, 0.08);
+    smoothParam(this.isoLfoDepth.gain, isoDepth, now, 0.08);
 
     // Velvet comfort layer parameters
     const subGain = isVelvet ? VELVET_SUB_GAIN : 0;
@@ -284,11 +365,12 @@ export class BinauralEngine {
     // Musical gain curve with gentle ~2 dB auto-tuck during quiet or pure-ambient listening
     const normVol = clamp(this.config.volume, 0, 1);
     const tuckMul = this.autoTuck ? AUTO_TUCK_GAIN : 1;
-    // Slight compensation (~0.96) when sub-bed is on so Pure <-> Velvet feels equal in loudness
+    // Slight compensation so Pure <-> Velvet and Binaural <-> Isochronic feel equal in loudness
     const styleNorm = isVelvet ? 0.96 : 1.0;
+    const isoNorm = isIsochronic ? 1.12 : 1.0;
     const targetGain =
       this.active && this.config.enabled
-        ? 0.25 * Math.pow(normVol, 1.4) * tuckMul * styleNorm
+        ? 0.25 * Math.pow(normVol, 1.4) * tuckMul * styleNorm * isoNorm
         : 0;
 
     smoothParam(this.outputGain.gain, targetGain, now, timeConstant);
@@ -306,6 +388,7 @@ export class BinauralEngine {
         this.leftSubOsc.stop();
         this.rightSubOsc.stop();
         this.breathLfo.stop();
+        this.isoLfo.stop();
       } catch {
         // Oscillators may already be stopped
       }
@@ -325,6 +408,9 @@ export class BinauralEngine {
     this.breathLfo.disconnect();
     this.breathLfoDepth.disconnect();
     this.breathGain.disconnect();
+    this.isoLfo.disconnect();
+    this.isoLfoDepth.disconnect();
+    this.isoGain.disconnect();
     this.outputGain.disconnect();
   }
 }

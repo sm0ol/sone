@@ -8,6 +8,10 @@ export type BinauralBand = 'delta' | 'theta' | 'alpha' | 'beta' | 'gamma';
 
 export type BinauralToneStyle = 'pure' | 'velvet';
 
+export type BinauralDeliveryMode = 'auto' | 'binaural' | 'isochronic';
+
+export type AudioOutputRoute = 'headphones' | 'speakers';
+
 export type UiFoleyKind = 'mode' | 'toggle' | 'skip' | 'stamp';
 
 export interface PressingTrack {
@@ -79,6 +83,8 @@ export interface BinauralConfig {
   harmonicLock: boolean;
   /** Binaural tone texture: 'velvet' adds soft sub-warmth & breathing, 'pure' is raw clinical sine */
   toneStyle: BinauralToneStyle;
+  /** Entrainment delivery: 'auto' uses binaural on headphones and velvety isochronic pulses on speakers */
+  deliveryMode?: BinauralDeliveryMode;
   /** Binaural layer volume 0 - 1 */
   volume: number;
 }
@@ -236,7 +242,8 @@ export type AmbientChapterSetting =
   | 'warm-analog-cloud'
   | 'fifths-shimmer'
   | 'deep-sub-ocean'
-  | 'crystalline-pulse';
+  | 'crystalline-pulse'
+  | 'felt-piano';
 
 export interface MusicConfig {
   source: SoundSourceMode;
@@ -274,6 +281,8 @@ export interface NoiseToneConfig {
   warmth: number;
   /** Master bedside Motion dial (0 = Still, 0.5 = Balanced, 1 = Drift) */
   motion: number;
+  /** Optional slow organic fader meander across active atmospheres */
+  meander?: boolean;
   /** Per-sound optional fine-tuning baselines edited inside The Lab */
   perSound: Partial<Record<AtmosphereKey, Partial<AtmosphereVoiceSculpt>>>;
 }
@@ -281,6 +290,7 @@ export interface NoiseToneConfig {
 export const DEFAULT_NOISE_TONE: NoiseToneConfig = {
   warmth: 0.5,
   motion: 0.5,
+  meander: false,
   perSound: {},
 };
 
@@ -328,6 +338,8 @@ export interface AudioTelemetry {
   rightEarHz: number;
   activeCarrierHz: number;
   activeBeatHz: number;
+  activeDeliveryMode: 'binaural' | 'isochronic';
+  audioOutputRoute: AudioOutputRoute;
   musicalRootHz: number;
   currentChordName: string;
   sampleKitLoaded: boolean;

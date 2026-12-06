@@ -3,6 +3,7 @@ import {
   DEFAULT_NOISE_TONE,
   MODE_PRESETS,
   type AudioMixConfig,
+  type AudioOutputRoute,
   type AudioTelemetry,
   type BinauralConfig,
   type NoiseToneConfig,
@@ -143,6 +144,7 @@ function cloneNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
   return {
     warmth: clamp(raw?.warmth ?? DEFAULT_NOISE_TONE.warmth, 0, 1),
     motion: clamp(raw?.motion ?? DEFAULT_NOISE_TONE.motion, 0, 1),
+    meander: Boolean(raw?.meander),
     perSound,
   };
 }
@@ -159,7 +161,11 @@ function cloneConfig(config: AudioMixConfig): AudioMixConfig {
       melodyEnabled: config.music.melodyEnabled ?? true,
       ambientChapter: config.music.ambientChapter ?? 'auto',
     },
-    binaural: { ...config.binaural, toneStyle: config.binaural.toneStyle ?? 'velvet' },
+    binaural: {
+      ...config.binaural,
+      toneStyle: config.binaural.toneStyle ?? 'velvet',
+      deliveryMode: config.binaural.deliveryMode ?? 'auto',
+    },
     neural: { ...config.neural },
     noise: {
       brown: config.noise.brown ?? 0,
@@ -232,6 +238,9 @@ export class OpenBrainAudioEngine {
   private musicBusGain: GainNode | null = null;
   private noiseBusGain: GainNode | null = null;
   private mixMasterGain: GainNode | null = null;
+  private sleepFadeGain: GainNode | null = null;
+  private masterWarmLowShelf: BiquadFilterNode | null = null;
+  private masterWarmHighShelf: BiquadFilterNode | null = null;
   private chimeBus: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
   private stereoSplitter: ChannelSplitterNode | null = null;
@@ -242,12 +251,16 @@ export class OpenBrainAudioEngine {
   private config: AudioMixConfig = cloneConfig(MODE_PRESETS.focus);
   private isPlaying = false;
   private neuralBypass = false;
+  private masterWarmthTilt = 0; // -1 (Warm) .. 0 (Neutral) .. +1 (Crisp)
+  private sleepFadeMultiplier = 1; // 1.0 normal .. 0.0 silent sleep fade-out
+  private audioOutputRoute: AudioOutputRoute = 'headphones';
   private activePressingId: string | null = null;
   private pressingStreaming = false;
   private startSequence = 0;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private skipTimer: ReturnType<typeof setTimeout> | null = null;
   private modeMorphTimer: ReturnType<typeof setTimeout> | null = null;
+  private pureMeanderTimer: ReturnType<typeof setInterval> | null = null;
 
   // Gentle 3-second ease-in guard so non-volume updates during ease-in don't cut it short
   private easeInUntilTime = 0;
@@ -261,6 +274,7 @@ export class OpenBrainAudioEngine {
   // Brainwave Session Arc state (non-mutating ramp over timed sessions)
   private sessionArcProgress: number | null = null;
   private sessionArcDurationSec = 0;
+  private sessionArcSleepDescent = false;
   private sessionArc: SessionArcState = computeSessionArc(
     MODE_PRESETS.focus.mode,
     MODE_PRESETS.focus.binaural.beatHz,
@@ -500,8 +514,21 @@ export class OpenBrainAudioEngine {
 
     // Instantiate sub-engines
     const binaural = new BinauralEngine(ctx);
+    binaural.setOutputRoute(this.audioOutputRoute);
     const neuralDsp = new NeuralDspRack(ctx);
     neuralDsp.setBypass(this.neuralBypass);
+
+    // Master Ear-Warmth Tilt (Baxandall-style dual shelf) + non-destructive Sleep Fade stage
+    const sleepFadeGain = ctx.createGain();
+    sleepFadeGain.gain.value = this.sleepFadeMultiplier;
+
+    const masterWarmLowShelf = ctx.createBiquadFilter();
+    masterWarmLowShelf.type = 'lowshelf';
+    masterWarmLowShelf.frequency.value = 220;
+
+    const masterWarmHighShelf = ctx.createBiquadFilter();
+    masterWarmHighShelf.type = 'highshelf';
+    masterWarmHighShelf.frequency.value = 3800;
 
     const noiseMixer = new NoiseMixer(ctx);
     const ambientSynth = new AmbientSynth(
@@ -536,8 +563,11 @@ export class OpenBrainAudioEngine {
     // Wire True-Stereo Binaural Engine directly to mixMasterGain (zero bleed!)
     binaural.output.connect(mixMasterGain);
 
-    // Wire mixMasterGain + chimeBus -> Master Limiter -> Destination
-    mixMasterGain.connect(limiter);
+    // Wire mixMasterGain -> sleepFadeGain -> Ear-Warmth Tilt -> Master Limiter -> Destination
+    mixMasterGain.connect(sleepFadeGain);
+    sleepFadeGain.connect(masterWarmLowShelf);
+    masterWarmLowShelf.connect(masterWarmHighShelf);
+    masterWarmHighShelf.connect(limiter);
     chimeBus.connect(limiter);
     limiter.connect(ctx.destination);
 
@@ -551,12 +581,17 @@ export class OpenBrainAudioEngine {
     this.musicBusGain = musicBusGain;
     this.noiseBusGain = noiseBusGain;
     this.mixMasterGain = mixMasterGain;
+    this.sleepFadeGain = sleepFadeGain;
+    this.masterWarmLowShelf = masterWarmLowShelf;
+    this.masterWarmHighShelf = masterWarmHighShelf;
     this.chimeBus = chimeBus;
     this.limiter = limiter;
     this.stereoSplitter = stereoSplitter;
     this.leftAnalyser = leftAnalyser;
     this.rightAnalyser = rightAnalyser;
     this.masterAnalyser = masterAnalyser;
+
+    this.applyMasterWarmthFilters(ctx.currentTime, 0.01);
 
     this.sampleLoader = sampleLoader;
     this.pressingsPlayer = pressingsPlayer;
@@ -575,6 +610,28 @@ export class OpenBrainAudioEngine {
     if (this.suspendTimer !== null) {
       clearTimeout(this.suspendTimer);
       this.suspendTimer = null;
+    }
+  }
+
+  private syncPureMeanderTimer(): void {
+    const shouldRun =
+      this.isPlaying &&
+      this.isPureMode() &&
+      Boolean(this.config.noiseTone?.meander);
+    if (shouldRun) {
+      if (this.pureMeanderTimer === null) {
+        this.pureMeanderTimer = setInterval(() => {
+          if (!this.isPlaying || !this.isPureMode() || !this.config.noiseTone?.meander) {
+            return;
+          }
+          this.macroElapsedSec =
+            (this.macroElapsedSec + 1.2) % TOTAL_MACRO_CYCLE_SEC;
+          this.noiseMixer?.stepMeander(this.macroElapsedSec);
+        }, 1200);
+      }
+    } else if (this.pureMeanderTimer !== null) {
+      clearInterval(this.pureMeanderTimer);
+      this.pureMeanderTimer = null;
     }
   }
 
@@ -668,11 +725,12 @@ export class OpenBrainAudioEngine {
 
     this.ambientSynth?.setMacroState(openness, density, padRichness);
     this.lofiSynth?.setMacroState(openness, density);
+    this.noiseMixer?.stepMeander(this.macroElapsedSec);
 
     if (current.label !== this.macroPhaseLabel) {
       this.macroPhaseLabel = current.label;
-      // Rotate AmbientSynth smoothly through its 4 Sonic Chapters across Macro-Director arcs
-      const chapterByPhase = [0, 3, 1, 2]; // Settling->Cloud, Deep Flow->Crystalline, Open Drift->Fifths, Warm Sustain->Sub-Ocean
+      // Rotate AmbientSynth smoothly through its 5 Sonic Chapters (including Felt Piano!)
+      const chapterByPhase = [0, 4, 3, 1]; // Settling->Cloud, Deep Flow->Felt Piano, Open Drift->Crystalline, Warm Sustain->Fifths
       this.ambientSynth?.setChapter(chapterByPhase[phaseIndex] ?? phaseIndex);
       this.emitTelemetry();
     }
@@ -745,6 +803,7 @@ export class OpenBrainAudioEngine {
 
   private stopMusicSubsystems(now: number): void {
     this.clearSkipTimer();
+    this.syncPureMeanderTimer();
     this.clock?.stop();
     this.lastMacroTickMs = 0;
     this.pressingStreaming = false;
@@ -779,6 +838,11 @@ export class OpenBrainAudioEngine {
     this.isPlaying = true;
     const now = ctx.currentTime;
     const { noise, noiseTone, masterVolume } = this.config;
+    this.sleepFadeMultiplier = 1;
+    if (this.sleepFadeGain) {
+      this.sleepFadeGain.gain.cancelScheduledValues(now);
+      this.sleepFadeGain.gain.setValueAtTime(1, now);
+    }
     this.refreshSessionArc();
 
     this.noiseMixer?.start(noise, noiseTone ?? DEFAULT_NOISE_TONE);
@@ -793,6 +857,7 @@ export class OpenBrainAudioEngine {
     } else {
       this.startMusicSubsystems(now);
     }
+    this.syncPureMeanderTimer();
 
     // Gentle 3-second ease-in glide when pressing Play instead of abrupt start
     if (this.mixMasterGain) {
@@ -812,6 +877,7 @@ export class OpenBrainAudioEngine {
     this.easeInUntilTime = 0;
     this.lastMacroTickMs = 0;
     this.clearSkipTimer();
+    this.syncPureMeanderTimer();
     this.clock?.stop();
     this.pressingStreaming = false;
     this.pressingsPlayer?.stop(0.22);
@@ -998,6 +1064,7 @@ export class OpenBrainAudioEngine {
       }
     }
 
+    this.syncPureMeanderTimer();
     this.emitTelemetry();
   }
 
@@ -1006,7 +1073,8 @@ export class OpenBrainAudioEngine {
       this.config.mode,
       this.config.binaural.beatHz,
       this.sessionArcProgress,
-      this.sessionArcDurationSec
+      this.sessionArcDurationSec,
+      this.sessionArcSleepDescent
     );
     return this.sessionArc;
   }
@@ -1022,13 +1090,18 @@ export class OpenBrainAudioEngine {
   }
 
   /**
-   * Drives the non-mutating Brainwave Session Arc (Entry -> Sustain -> Landing) across timed sessions.
+   * Drives the non-mutating Brainwave Session Arc (Entry -> Sustain -> Landing, or Bedside Delta Descent).
    * Pass `(null, 0)` when no timed arc is active to restore the user's direct target beatHz.
    */
-  setSessionArcProgress(progress: number | null, totalDurationSec: number): void {
+  setSessionArcProgress(
+    progress: number | null,
+    totalDurationSec: number,
+    sleepDescent = false
+  ): void {
     const prev = this.sessionArc;
     this.sessionArcProgress = progress;
     this.sessionArcDurationSec = totalDurationSec;
+    this.sessionArcSleepDescent = Boolean(sleepDescent);
 
     const next = this.refreshSessionArc();
     const beatChanged =
@@ -1054,6 +1127,52 @@ export class OpenBrainAudioEngine {
     if (phaseChanged || beatChanged || progressChanged) {
       this.emitTelemetry();
     }
+  }
+
+  /**
+   * Non-destructive master sleep fade-out multiplier (`1` normal -> `0` silent rest).
+   * Leaves the user's masterVolume slider untouched so the next session wakes at full volume.
+   */
+  setSleepFadeGain(multiplier: number): void {
+    const next = clamp(multiplier, 0, 1);
+    if (Math.abs(next - this.sleepFadeMultiplier) < 0.002) return;
+    this.sleepFadeMultiplier = next;
+    if (this.ctx && this.sleepFadeGain) {
+      smoothParam(this.sleepFadeGain.gain, next, this.ctx.currentTime, 0.35);
+    }
+  }
+
+  private applyMasterWarmthFilters(now: number, tau: number): void {
+    if (!this.masterWarmLowShelf || !this.masterWarmHighShelf) return;
+    const tilt = clamp(this.masterWarmthTilt, -1, 1);
+    // Warm (-1): +2.8 dB low warmth, -4.8 dB silky high roll-off
+    // Crisp (+1): -1.8 dB tidy low-end, +3.2 dB open air
+    const lowDb = tilt < 0 ? -tilt * 2.8 : -tilt * 1.8;
+    const highDb = tilt < 0 ? tilt * 4.8 : tilt * 3.2;
+    smoothParam(this.masterWarmLowShelf.gain, lowDb, now, tau);
+    smoothParam(this.masterWarmHighShelf.gain, highDb, now, tau);
+  }
+
+  /**
+   * Master Ear-Warmth Tilt (`-1` Warm velvet roll-off .. `0` Neutral .. `+1` Crisp open air).
+   */
+  setMasterWarmth(tilt: number): void {
+    const next = clamp(tilt, -1, 1);
+    this.masterWarmthTilt = next;
+    if (this.ctx) {
+      this.applyMasterWarmthFilters(this.ctx.currentTime, 0.07);
+    }
+  }
+
+  /**
+   * Updates detected physical audio output route ('headphones' vs 'speakers') from native iOS/macOS
+   * so 'auto' binaural delivery can cleanly engage speaker-safe Isochronic pulses.
+   */
+  setAudioOutputRoute(route: AudioOutputRoute): void {
+    if (route === this.audioOutputRoute) return;
+    this.audioOutputRoute = route;
+    this.binaural?.setOutputRoute(route);
+    this.emitTelemetry();
   }
 
   /**
@@ -1283,6 +1402,7 @@ export class OpenBrainAudioEngine {
     let rightEarHz: number;
     let activeCarrierHz: number;
     let activeBeatHz: number;
+    let activeDeliveryMode: 'binaural' | 'isochronic';
 
     if (this.binaural) {
       const state = this.binaural.getState();
@@ -1290,6 +1410,7 @@ export class OpenBrainAudioEngine {
       rightEarHz = state.rightEarHz;
       activeCarrierHz = state.activeCarrierHz;
       activeBeatHz = state.activeBeatHz;
+      activeDeliveryMode = state.activeDeliveryMode;
     } else {
       const effectiveBeat = this.sessionArc.active
         ? this.sessionArc.currentBeatHz
@@ -1298,8 +1419,21 @@ export class OpenBrainAudioEngine {
       activeCarrierHz = this.config.binaural.harmonicLock
         ? computeHarmonicCarrierHz(harmony.rootHz, 140, 240)
         : clamp(this.config.binaural.carrierHz, 100, 350);
-      leftEarHz = Math.max(40, activeCarrierHz - activeBeatHz * 0.5);
-      rightEarHz = activeCarrierHz + activeBeatHz * 0.5;
+      const deliverySetting = this.config.binaural.deliveryMode ?? 'auto';
+      activeDeliveryMode =
+        deliverySetting === 'binaural' || deliverySetting === 'isochronic'
+          ? deliverySetting
+          : this.audioOutputRoute === 'speakers'
+            ? 'isochronic'
+            : 'binaural';
+      leftEarHz =
+        activeDeliveryMode === 'isochronic'
+          ? activeCarrierHz
+          : Math.max(40, activeCarrierHz - activeBeatHz * 0.5);
+      rightEarHz =
+        activeDeliveryMode === 'isochronic'
+          ? activeCarrierHz
+          : activeCarrierHz + activeBeatHz * 0.5;
     }
 
     return {
@@ -1308,6 +1442,8 @@ export class OpenBrainAudioEngine {
       rightEarHz,
       activeCarrierHz,
       activeBeatHz,
+      activeDeliveryMode,
+      audioOutputRoute: this.audioOutputRoute,
       musicalRootHz: harmony.rootHz,
       currentChordName: harmony.chordName,
       sampleKitLoaded: this.sampleLoader?.isLoaded() ?? false,
@@ -1382,6 +1518,9 @@ export class OpenBrainAudioEngine {
     this.musicBusGain?.disconnect();
     this.noiseBusGain?.disconnect();
     this.mixMasterGain?.disconnect();
+    this.sleepFadeGain?.disconnect();
+    this.masterWarmLowShelf?.disconnect();
+    this.masterWarmHighShelf?.disconnect();
     this.chimeBus?.disconnect();
     this.limiter?.disconnect();
     this.stereoSplitter?.disconnect();
@@ -1393,6 +1532,9 @@ export class OpenBrainAudioEngine {
     this.musicBusGain = null;
     this.noiseBusGain = null;
     this.mixMasterGain = null;
+    this.sleepFadeGain = null;
+    this.masterWarmLowShelf = null;
+    this.masterWarmHighShelf = null;
     this.chimeBus = null;
     this.limiter = null;
     this.stereoSplitter = null;

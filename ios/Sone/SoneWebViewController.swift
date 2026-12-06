@@ -177,6 +177,9 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         audioSession.onRequestPause = { [weak self] in
             self?.callBridge("pause()")
         }
+        audioSession.onRouteChanged = { [weak self] route in
+            self?.callBridge("setAudioOutputRoute('\(route)')")
+        }
         registerRemoteCommands()
     }
 
@@ -337,8 +340,13 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         case "cloudPull":
             syncICloudStatusAndPull()
 
+        case "setMixWithOtherAudio":
+            let enabled = (dict["enabled"] as? Bool) ?? false
+            audioSession.setMixWithOthers(enabled)
+
         case "ready":
             syncICloudStatusAndPull()
+            callBridge("setAudioOutputRoute('\(audioSession.currentOutputRouteKind())')")
             onBridgeReady?()
 
         default:

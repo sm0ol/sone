@@ -21,7 +21,8 @@ export type AmbientChapterId =
   | 'warm-analog-cloud'
   | 'fifths-shimmer'
   | 'deep-sub-ocean'
-  | 'crystalline-pulse';
+  | 'crystalline-pulse'
+  | 'felt-piano';
 
 interface AmbientChapterSpec {
   id: AmbientChapterId;
@@ -111,6 +112,21 @@ const AMBIENT_CHAPTERS: readonly AmbientChapterSpec[] = [
     padAirGapSec: 3.0,
     openFifthsVoicing: false,
     crystallineArp: true,
+  },
+  {
+    id: 'felt-piano',
+    brightnessOffset: -0.16,
+    padPeakGain: 0.24,
+    dronePeakGain: 0.055,
+    reverbWet: 0.72,
+    filterLfoHz: 0.048,
+    kalimbaRatio: 0.15,
+    rhodesCloudProb: 0.96,
+    phraseGapSec: 3.1,
+    phraseNoteStepSec: 0.92,
+    padAirGapSec: 2.6,
+    openFifthsVoicing: false,
+    crystallineArp: false,
   },
 ];
 
@@ -797,15 +813,20 @@ export class AmbientSynth {
     for (let i = 0; i < petalMidis.length; i++) {
       const t = startTime + i * (0.065 + Math.random() * 0.055);
       const dur = 3.8 + Math.random() * 1.6;
-      const gain = (chapter.id === 'crystalline-pulse' ? 0.062 : 0.078) * (0.85 + Math.random() * 0.2);
+      const isFelt = chapter.id === 'felt-piano';
+      const gain =
+        (isFelt ? 0.095 : chapter.id === 'crystalline-pulse' ? 0.062 : 0.078) *
+        (0.85 + Math.random() * 0.2);
+      const preferredInst =
+        isFelt && this.sampleLoader?.hasInstrument('piano') ? 'piano' : 'rhodes';
 
-      if (this.sampleLoader?.hasInstrument('rhodes')) {
+      if (this.sampleLoader?.hasInstrument(preferredInst)) {
         const panner = this.ctx.createStereoPanner();
         panner.pan.setValueAtTime(pans[i], t);
         panner.connect(this.rhodesCloudBus);
 
         const played = this.sampleLoader.playNote(
-          'rhodes',
+          preferredInst,
           petalMidis[i],
           t,
           gain,
@@ -910,9 +931,34 @@ export class AmbientSynth {
       const pan = startPan + (endPan - startPan) * frac;
       const dyn = contour.dynamics[i];
 
+      const useFeltPiano =
+        chapter.id === 'felt-piano' && this.sampleLoader?.hasInstrument('piano');
       const useKalimba =
+        !useFeltPiano &&
         this.sampleLoader?.hasInstrument('shimmer') &&
         Math.random() < chapter.kalimbaRatio;
+
+      if (useFeltPiano && this.sampleLoader) {
+        const panner = this.ctx.createStereoPanner();
+        panner.pan.setValueAtTime(pan * 0.65, t);
+        panner.connect(this.rhodesCloudBus);
+
+        const dur = 3.2 + Math.random() * 1.6;
+        const played = this.sampleLoader.playNote(
+          'piano',
+          midi,
+          t,
+          0.095 * dyn,
+          dur,
+          panner,
+          (Math.random() - 0.5) * 3
+        );
+        if (played) {
+          setTimeout(() => panner.disconnect(), (dur + 1.2) * 1000);
+          continue;
+        }
+        panner.disconnect();
+      }
 
       if (useKalimba && this.sampleLoader) {
         const panner = this.ctx.createStereoPanner();

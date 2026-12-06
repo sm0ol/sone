@@ -32,6 +32,7 @@ import {
   type AudioMixConfig,
   type AudioTelemetry,
   type BinauralConfig,
+  type BinauralDeliveryMode,
   type BinauralToneStyle,
   type LofiGrooveSetting,
   type LofiTimbreSetting,
@@ -62,6 +63,7 @@ interface LabModalProps {
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
   onNoiseWarmthChange: (warmth: number) => void;
   onNoiseMotionChange: (motion: number) => void;
+  onNoiseMeanderChange?: (enabled: boolean) => void;
   onPerSoundSculptChange: (
     key: AtmosphereKey,
     patch: Partial<AtmosphereVoiceSculpt>,
@@ -107,9 +109,19 @@ const AMBIENT_CHAPTER_OPTIONS: readonly {
 }[] = [
   { value: 'auto', label: 'Auto' },
   { value: 'warm-analog-cloud', label: 'Warm Cloud' },
+  { value: 'felt-piano', label: 'Felt Piano' },
   { value: 'fifths-shimmer', label: 'Fifths' },
   { value: 'deep-sub-ocean', label: 'Sub Ocean' },
   { value: 'crystalline-pulse', label: 'Crystalline' },
+];
+
+const DELIVERY_MODE_OPTIONS: readonly {
+  value: BinauralDeliveryMode;
+  label: string;
+}[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'binaural', label: 'Headphones' },
+  { value: 'isochronic', label: 'Speakers' },
 ];
 
 const KEY_OPTIONS: readonly { index: number; label: string; short: string }[] = [
@@ -484,6 +496,7 @@ export function LabModal({
   onNoiseChange,
   onNoiseWarmthChange,
   onNoiseMotionChange,
+  onNoiseMeanderChange,
   onPerSoundSculptChange,
   onResetPerSoundSculpt,
   onMusicChange,
@@ -902,6 +915,25 @@ export function LabModal({
                   Reset defaults
                 </button>
               </div>
+
+              {/* Living Atmosphere Meander Toggle */}
+              {onNoiseMeanderChange ? (
+                <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/70">
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.09em] text-[var(--ink)]">
+                      Meander
+                    </span>
+                    <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
+                      Slowly drift active atmospheres in and out so long sessions never feel static
+                    </span>
+                  </div>
+                  <InkSwitch
+                    checked={Boolean(noiseTone.meander)}
+                    onChange={(enabled) => onNoiseMeanderChange(enabled)}
+                    ariaLabel="Toggle Atmosphere Meander"
+                  />
+                </div>
+              ) : null}
 
               {/* Per-Sound Tone & Motion Sculpt Panel (opens directly above the 10-card grid) */}
               {sculptKey ? (() => {
@@ -1584,11 +1616,14 @@ export function LabModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
                     <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
-                      Binaural Beats
+                      {telemetry.activeDeliveryMode === 'isochronic'
+                        ? 'Isochronic Pulse (Speaker Mode)'
+                        : 'Binaural Beats'}
                     </span>
                     <span className="font-mono-tech text-[10.5px] text-[var(--ink-muted)]">
-                      L {displayLeftHz.toFixed(1)} Hz ↔ R{' '}
-                      {displayRightHz.toFixed(1)} Hz
+                      {telemetry.activeDeliveryMode === 'isochronic'
+                        ? `${Math.round(telemetry.activeCarrierHz)} Hz carrier at ${telemetry.activeBeatHz.toFixed(1)} Hz pulse`
+                        : `L ${displayLeftHz.toFixed(1)} Hz ↔ R ${displayRightHz.toFixed(1)} Hz`}
                     </span>
                   </div>
                   <InkSwitch
@@ -1630,6 +1665,48 @@ export function LabModal({
                       onChange={(beatHz) => onBinauralChange({ beatHz })}
                       ariaLabel="Binaural Beat Frequency Hz"
                     />
+                  </div>
+
+                  {/* Output Delivery Mode (Headphones Binaural vs Speaker-Safe Isochronic) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <div className="flex flex-col">
+                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        Output Delivery
+                      </span>
+                      <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                        {(config.binaural.deliveryMode ?? 'auto') === 'auto'
+                          ? telemetry.audioOutputRoute === 'speakers'
+                            ? 'Speakers detected — using isochronic pulse'
+                            : 'Headphones — true stereo binaural'
+                          : (config.binaural.deliveryMode ?? 'auto') === 'isochronic'
+                            ? 'Speaker-safe velvety pulse (no headphones required)'
+                            : 'True discrete stereo L/R binaural'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {DELIVERY_MODE_OPTIONS.map((opt) => {
+                        const active =
+                          (config.binaural.deliveryMode ?? 'auto') === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={!config.binaural.enabled}
+                            aria-pressed={active}
+                            onClick={() =>
+                              onBinauralChange({ deliveryMode: opt.value })
+                            }
+                            className={`sone-tactile appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer disabled:cursor-not-allowed outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
+                                : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   {/* Tone Texture + Harmonic Lock */}

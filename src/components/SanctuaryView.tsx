@@ -44,6 +44,8 @@ interface SanctuaryViewProps {
   onTimerToggle: () => void;
   onTimerReset: () => void;
   onSkipPhase: () => void;
+  sleepFadeEnabled?: boolean;
+  onToggleSleepFade?: (enabled: boolean) => void;
   onOpenLab: () => void;
   showLabLink?: boolean;
   hideSealsLink?: boolean;
@@ -214,6 +216,8 @@ export function SanctuaryView({
   onTimerToggle,
   onTimerReset,
   onSkipPhase,
+  sleepFadeEnabled = false,
+  onToggleSleepFade,
   onOpenLab,
   showLabLink = true,
   hideSealsLink = false,
@@ -228,8 +232,9 @@ export function SanctuaryView({
   const noiseTone = config.noiseTone ?? DEFAULT_NOISE_TONE;
   const depthValue = getContinuousDepth(config);
   const timerChip = getTimerChipValue(timerState);
-  const isTimed = !isPureMode && timerState.mode !== 'infinite';
+  const isTimed = timerState.mode !== 'infinite';
   const isPomodoro = !isPureMode && timerState.mode === 'pomodoro';
+  const isCountdown = timerState.mode === 'countdown';
   const isHeldVisual =
     timerHeld ||
     (isPlaying && !timerState.isRunning && timerState.progress > 0);
@@ -575,9 +580,7 @@ export function SanctuaryView({
             </div>
           </div>
 
-          {!isPureMode ? (
-            <>
-              {/* Smoothly Collapsible Readout Row (ZERO duplicate Start/Pause button — tap digits to hold/resume!) */}
+          {/* Smoothly Collapsible Readout Row (ZERO duplicate Start/Pause button — tap digits to hold/resume!) */}
           <div
             aria-hidden={!isTimed}
             className={`grid w-full transition-[grid-template-rows,opacity] duration-300 ease-out ${
@@ -612,6 +615,10 @@ export function SanctuaryView({
                     }`}
                   >
                     {timerState.phase === 'work' ? 'Work' : 'Break'}
+                  </span>
+                ) : sleepFadeEnabled ? (
+                  <span className="font-mono-tech text-[10px] uppercase tracking-[0.12em] text-[var(--accent)]">
+                    Sleep
                   </span>
                 ) : null}
 
@@ -658,12 +665,35 @@ export function SanctuaryView({
                   >
                     <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
+                ) : isCountdown && !isPureMode && onToggleSleepFade ? (
+                  <button
+                    type="button"
+                    aria-pressed={sleepFadeEnabled}
+                    tabIndex={isTimed ? 0 : -1}
+                    onClick={() => onToggleSleepFade(!sleepFadeEnabled)}
+                    title="Silently fade out and ease into 2.5 Hz Delta with no wake-up chime"
+                    className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 py-0.5 font-mono-tech text-[10.5px] leading-none cursor-pointer transition-colors ${
+                      sleepFadeEnabled
+                        ? 'text-[var(--accent)] font-bold'
+                        : 'text-[var(--ink-faint)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`w-[5px] h-[5px] rounded-full border transition-colors ${
+                        sleepFadeEnabled
+                          ? 'border-[var(--accent)] bg-[var(--accent)]'
+                          : 'border-[var(--ink-faint)] bg-transparent'
+                      }`}
+                    />
+                    <span>Sleep fade</span>
+                  </button>
                 ) : null}
               </div>
             </div>
           </div>
 
-          {/* Single-Baseline Preset Selector Row: ∞  25m  50m  90m  |  ● Pomodoro (+ 4-cycle pips) */}
+          {/* Single-Baseline Preset Selector Row: ∞  25m  50m  90m  |  ● Pomodoro (or ● Sleep fade in Pure) */}
           <div className="flex flex-wrap items-start justify-center gap-x-4 sm:gap-x-5 gap-y-2 max-w-full">
             <div
               role="group"
@@ -677,7 +707,12 @@ export function SanctuaryView({
                     key={opt.id}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => handleTimerChip(opt.id)}
+                    onClick={() => {
+                      if (isPureMode && opt.id !== 'infinite' && !sleepFadeEnabled) {
+                        onToggleSleepFade?.(true);
+                      }
+                      handleTimerChip(opt.id);
+                    }}
                     className={`sone-tactile appearance-none relative flex flex-col items-center gap-1 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer ${
                       selected
                         ? 'text-[var(--accent)] font-bold'
@@ -706,59 +741,88 @@ export function SanctuaryView({
               }}
             />
 
-            <div className="inline-flex items-start gap-2.5">
+            {isPureMode ? (
               <button
                 type="button"
-                aria-pressed={isPomodoro}
-                onClick={() =>
-                  onTimerModeChange(isPomodoro ? 'countdown' : 'pomodoro')
-                }
+                aria-pressed={sleepFadeEnabled}
+                onClick={() => {
+                  const next = !sleepFadeEnabled;
+                  onToggleSleepFade?.(next);
+                  if (next && timerState.mode === 'infinite') {
+                    onDurationChange(50);
+                    onTimerModeChange('countdown');
+                  }
+                }}
+                title="Silently fade out over the final minutes with no wake-up chime"
                 className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer ${
-                  isPomodoro
-                    ? 'text-[var(--rust)] font-bold'
+                  sleepFadeEnabled
+                    ? 'text-[var(--accent)] font-bold'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 <span
                   aria-hidden="true"
                   className={`w-[6px] h-[6px] rounded-full border transition-colors ${
-                    isPomodoro
-                      ? 'border-[var(--rust)] bg-[var(--rust)]'
+                    sleepFadeEnabled
+                      ? 'border-[var(--accent)] bg-[var(--accent)]'
                       : 'border-[var(--ink-faint)] bg-transparent'
                   }`}
                 />
-                <span>Pomodoro</span>
+                <span>Sleep fade</span>
               </button>
-
-              {isPomodoro ? (
-                <span
-                  aria-label={`Pomodoro cycle ${(timerState.completedCycles % 4) + 1} of 4`}
-                  className="inline-flex items-center gap-1 pt-[5px]"
+            ) : (
+              <div className="inline-flex items-start gap-2.5">
+                <button
+                  type="button"
+                  aria-pressed={isPomodoro}
+                  onClick={() =>
+                    onTimerModeChange(isPomodoro ? 'countdown' : 'pomodoro')
+                  }
+                  className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer ${
+                    isPomodoro
+                      ? 'text-[var(--rust)] font-bold'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  }`}
                 >
-                  {[0, 1, 2, 3].map((idx) => {
-                    const completedInBlock = timerState.completedCycles % 4;
-                    const isDone = idx < completedInBlock;
-                    const isCurrent = idx === completedInBlock;
-                    return (
-                      <span
-                        key={idx}
-                        aria-hidden="true"
-                        className={`w-[4px] h-[4px] rounded-full border transition-colors ${
-                          isDone
-                            ? 'border-[var(--rust)] bg-[var(--rust)]'
-                            : isCurrent
-                              ? 'border-[var(--rust)] bg-[var(--rust)]/35'
-                              : 'border-[var(--rule)] bg-transparent'
-                        }`}
-                      />
-                    );
-                  })}
-                </span>
-              ) : null}
-            </div>
+                  <span
+                    aria-hidden="true"
+                    className={`w-[6px] h-[6px] rounded-full border transition-colors ${
+                      isPomodoro
+                        ? 'border-[var(--rust)] bg-[var(--rust)]'
+                        : 'border-[var(--ink-faint)] bg-transparent'
+                    }`}
+                  />
+                  <span>Pomodoro</span>
+                </button>
+
+                {isPomodoro ? (
+                  <span
+                    aria-label={`Pomodoro cycle ${(timerState.completedCycles % 4) + 1} of 4`}
+                    className="inline-flex items-center gap-1 pt-[5px]"
+                  >
+                    {[0, 1, 2, 3].map((idx) => {
+                      const completedInBlock = timerState.completedCycles % 4;
+                      const isDone = idx < completedInBlock;
+                      const isCurrent = idx === completedInBlock;
+                      return (
+                        <span
+                          key={idx}
+                          aria-hidden="true"
+                          className={`w-[4px] h-[4px] rounded-full border transition-colors ${
+                            isDone
+                              ? 'border-[var(--rust)] bg-[var(--rust)]'
+                              : isCurrent
+                                ? 'border-[var(--rust)] bg-[var(--rust)]/35'
+                                : 'border-[var(--rule)] bg-transparent'
+                          }`}
+                        />
+                      );
+                    })}
+                  </span>
+                ) : null}
+              </div>
+            )}
           </div>
-            </>
-          ) : null}
         </section>
 
         <TaperedRule />

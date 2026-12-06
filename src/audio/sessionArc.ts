@@ -21,7 +21,8 @@ export function computeSessionArc(
   mode: MentalMode,
   targetBeatHz: number,
   progress: number | null,
-  totalDurationSec: number
+  totalDurationSec: number,
+  sleepDescent = false
 ): SessionArcState {
   const safeTarget = clamp(targetBeatHz, 1, 45);
   const roundedTarget = roundTenth(safeTarget);
@@ -45,6 +46,27 @@ export function computeSessionArc(
   }
 
   const p = clamp(progress, 0, 1);
+
+  // Bedside Sleep Descent: continuously eases brainwave beat frequency down to 2.5 Hz Delta
+  if (sleepDescent) {
+    const startHz = Math.min(safeTarget, 10);
+    const deltaTargetHz = 2.5;
+    const rawBeatHz =
+      startHz + (deltaTargetHz - startHz) * cosineEase(Math.min(1, p / 0.82));
+    const phase: SessionArcPhase =
+      p < 0.25 ? 'entry' : p < 0.78 ? 'sustain' : 'landing';
+    const phaseLabel =
+      p < 0.25 ? 'Winding down' : p < 0.78 ? 'Delta drift' : 'Fading to rest';
+    return {
+      active: true,
+      phase,
+      phaseLabel,
+      progress: p,
+      currentBeatHz: roundTenth(clamp(rawBeatHz, 1, 45)),
+      targetBeatHz: deltaTargetHz,
+      entryBeatHz: roundTenth(startHz),
+    };
+  }
   const entryFrac = clamp(
     Math.min(180, totalDurationSec * 0.14) / totalDurationSec,
     0.06,

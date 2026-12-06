@@ -117,6 +117,7 @@ export function cloneNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
       typeof source.motion === 'number' && Number.isFinite(source.motion)
         ? source.motion
         : DEFAULT_NOISE_TONE.motion,
+    meander: Boolean(source.meander),
     perSound,
   };
 }
@@ -136,6 +137,7 @@ export function cloneMixConfig(config: AudioMixConfig): AudioMixConfig {
     binaural: {
       ...config.binaural,
       toneStyle: config.binaural.toneStyle ?? 'velvet',
+      deliveryMode: config.binaural.deliveryMode ?? 'auto',
     },
     neural: { ...config.neural },
     noise: {

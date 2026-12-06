@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MediaPlayer
 import UIKit
 
 /// Owns iOS AVAudioSession (.playback) on a dedicated background queue so we never block
@@ -9,6 +10,9 @@ import UIKit
 final class AudioSessionCoordinator {
     var onRequestPlay: (() -> Void)?
     var onRequestPause: (() -> Void)?
+    var onRouteChanged: ((String) -> Void)?
+
+    private static let mixWithOthersDefaultsKey = "sone.mixWithOtherAudio"
 
     private let sessionQueue = DispatchQueue(
         label: "dev.srob.sone.audio-session",
@@ -17,6 +21,9 @@ final class AudioSessionCoordinator {
 
     private var isPlaying = false
     private var pausedByInterruption = false
+    private var mixWithOthers: Bool = UserDefaults.standard.bool(
+        forKey: AudioSessionCoordinator.mixWithOthersDefaultsKey
+    )
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
 
@@ -32,6 +39,37 @@ final class AudioSessionCoordinator {
         }
     }
 
+    func setMixWithOthers(_ enabled: Bool) {
+        let changed = (enabled != mixWithOthers)
+        mixWithOthers = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.mixWithOthersDefaultsKey)
+
+        // Yield Lock Screen media controls to Spotify/podcasts while mixing underneath them
+        let center = MPRemoteCommandCenter.shared()
+        let enableRemote = !enabled
+        center.playCommand.isEnabled = enableRemote
+        center.pauseCommand.isEnabled = enableRemote
+        center.togglePlayPauseCommand.isEnabled = enableRemote
+        center.nextTrackCommand.isEnabled = enableRemote
+
+        if changed {
+            configureAndActivateOnce()
+        }
+    }
+
+    func currentOutputRouteKind() -> String {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        for port in outputs {
+            switch port.portType {
+            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio:
+                return "headphones"
+            default:
+                break
+            }
+        }
+        return "speakers"
+    }
+
     func shutdown() {
         endBackgroundTransitionTask()
         for token in observers {
@@ -40,17 +78,20 @@ final class AudioSessionCoordinator {
         observers.removeAll()
     }
 
-    /// Configure `.playback` and activate ONCE at launch on a background queue,
-    /// before WKWebView starts its AudioContext. Never re-calls setCategory while
-    /// WKWebView is playing so iOS never interrupts the GPU/WebAudio process.
+    /// Configure `.playback` and activate on a background queue.
     private func configureAndActivateOnce() {
+        let shouldMix = mixWithOthers
         sessionQueue.async {
             let session = AVAudioSession.sharedInstance()
+            var options: AVAudioSession.CategoryOptions = [.allowAirPlay, .allowBluetoothA2DP]
+            if shouldMix {
+                options.insert(.mixWithOthers)
+            }
             do {
                 try session.setCategory(
                     .playback,
                     mode: .default,
-                    options: [.allowAirPlay, .allowBluetoothA2DP]
+                    options: options
                 )
                 try session.setActive(true)
             } catch {
@@ -174,6 +215,7 @@ final class AudioSessionCoordinator {
     }
 
     private func handleRouteChange(rawReason: UInt?) {
+        onRouteChanged?(currentOutputRouteKind())
         guard let rawReason, let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else {
             return
         }

@@ -125,6 +125,7 @@ function sanitizeNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
     return {
       warmth: DEFAULT_NOISE_TONE.warmth,
       motion: DEFAULT_NOISE_TONE.motion,
+      meander: false,
       perSound: {},
     };
   }
@@ -148,9 +149,24 @@ function sanitizeNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
   return {
     warmth: clamp(raw.warmth ?? DEFAULT_NOISE_TONE.warmth, 0, 1),
     motion: clamp(raw.motion ?? DEFAULT_NOISE_TONE.motion, 0, 1),
+    meander: Boolean(raw.meander),
     perSound,
   };
 }
+
+/** Mutually prime slow meander periods (seconds) & phase offsets so multi-fader mixes breathe organically. */
+const MEANDER_SPECS: Record<AtmosphereKey, { periodSec: number; phase: number }> = {
+  brown: { periodSec: 211, phase: 0.4 },
+  pink: { periodSec: 173, phase: 1.9 },
+  white: { periodSec: 157, phase: 3.1 },
+  rain: { periodSec: 191, phase: 0.0 },
+  vinyl: { periodSec: 251, phase: 2.3 },
+  fire: { periodSec: 163, phase: 4.2 },
+  wind: { periodSec: 139, phase: 1.1 },
+  waves: { periodSec: 229, phase: 5.0 },
+  thunder: { periodSec: 277, phase: 2.8 },
+  bowl: { periodSec: 241, phase: 0.9 },
+};
 
 function expLerp(minHz: number, maxHz: number, t: number): number {
   const u = clamp(t, 0, 1);
@@ -275,6 +291,7 @@ export class NoiseMixer {
   private disposed = false;
   private config: NoiseMixerConfig = { ...DEFAULT_NOISE_CONFIG };
   private toneConfig: NoiseToneConfig = sanitizeNoiseTone(DEFAULT_NOISE_TONE);
+  private meanderElapsedSec = 0;
 
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
@@ -1090,6 +1107,33 @@ export class NoiseMixer {
     this.bowlSwellLfo.start(now);
   }
 
+  /**
+   * Called slowly (~2 Hz) by the AudioEngine Macro-Director when active so enabled atmospheres
+   * gently swell and recede around the user's fader levels when Meander is enabled.
+   */
+  stepMeander(elapsedSec: number): void {
+    if (this.disposed) return;
+    this.meanderElapsedSec = elapsedSec;
+    if (this.running && this.toneConfig.meander) {
+      this.applyGains(0.85);
+    }
+  }
+
+  private getMeanderMultiplier(key: AtmosphereKey): number {
+    if (!this.toneConfig.meander) return 1;
+    const spec = MEANDER_SPECS[key];
+    // Smooth dual-harmonic organic drift in [0.70, 1.18] around user's dialed level
+    const primary = Math.sin(
+      (this.meanderElapsedSec / spec.periodSec) * Math.PI * 2 + spec.phase
+    );
+    const secondary = Math.sin(
+      (this.meanderElapsedSec / (spec.periodSec * 0.618)) * Math.PI * 2 +
+        spec.phase * 1.7
+    );
+    const wave = primary * 0.7 + secondary * 0.3; // [-1, 1]
+    return 0.94 + wave * 0.24;
+  }
+
   private applyGains(tau: number): void {
     const now = this.ctx.currentTime;
     const curve = (v: number): number => Math.pow(clamp(v, 0, 1), 1.25);
@@ -1098,8 +1142,10 @@ export class NoiseMixer {
 
     for (const key of ATMOSPHERE_KEYS) {
       const level = this.config[key];
+      const meanderMul = this.getMeanderMultiplier(key);
       if (key === 'bowl') {
-        const target = this.running && level > 0.005 ? curve(level) * 0.54 : 0;
+        const target =
+          this.running && level > 0.005 ? curve(level) * 0.54 * meanderMul : 0;
         smoothParam(this.bowlGain.gain, target, now, tau);
       } else {
         const ch = this.channels[key];
@@ -1109,7 +1155,7 @@ export class NoiseMixer {
         const makeup = key === 'brown' ? brownWarmMakeup : 1;
         const target =
           this.running && level > 0.005 && !samplePending
-            ? curve(level) * ch.trim * makeup
+            ? curve(level) * ch.trim * makeup * meanderMul
             : 0;
         smoothParam(ch.gain.gain, target, now, tau);
       }

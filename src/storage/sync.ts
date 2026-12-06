@@ -14,6 +14,7 @@ import type {
 export interface SyncPreferences {
   use24HourClock: boolean;
   autoRelaxOnBreak: boolean;
+  masterWarmth?: number;
   updatedAt: number;
 }
 
@@ -268,6 +269,11 @@ export function parseSyncSnapshotJson(raw: string): SoneSyncSnapshot | null {
           obj.preferences?.autoRelaxOnBreak === undefined
             ? true
             : Boolean(obj.preferences.autoRelaxOnBreak),
+        masterWarmth:
+          typeof obj.preferences?.masterWarmth === 'number' &&
+          Number.isFinite(obj.preferences.masterWarmth)
+            ? Math.max(-1, Math.min(1, obj.preferences.masterWarmth))
+            : 0,
         updatedAt:
           typeof obj.preferences?.updatedAt === 'number'
             ? obj.preferences.updatedAt

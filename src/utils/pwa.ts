@@ -5,6 +5,9 @@ const NOTIFICATIONS_ENABLED_KEY = 'sone:notifications-enabled';
 const LIVE_ACTIVITIES_ENABLED_KEY = 'sone:live-activities-enabled';
 const AUTO_RELAX_ON_BREAK_KEY = 'sone:auto-relax-on-break';
 const CLOCK_24H_KEY = 'sone:clock-24h';
+const MASTER_WARMTH_KEY = 'sone:master-warmth';
+const MIX_WITH_OTHER_AUDIO_KEY = 'sone:mix-with-other-audio';
+const SLEEP_FADE_KEY = 'sone:sleep-fade';
 
 const VALID_LAUNCH_MODES: readonly MentalMode[] = [
   'pure',
@@ -180,6 +183,63 @@ export function readUse24HourClock(): boolean {
     return localStorage.getItem(CLOCK_24H_KEY) === '1';
   } catch {
     return false;
+  }
+}
+
+export function readMasterWarmth(): number {
+  try {
+    if (typeof localStorage === 'undefined') return 0;
+    const raw = Number(localStorage.getItem(MASTER_WARMTH_KEY));
+    if (!Number.isFinite(raw)) return 0;
+    return Math.max(-1, Math.min(1, raw));
+  } catch {
+    return 0;
+  }
+}
+
+export function writeMasterWarmth(tilt: number): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const clamped = Math.max(-1, Math.min(1, tilt));
+    localStorage.setItem(MASTER_WARMTH_KEY, clamped.toFixed(2));
+  } catch {
+    // Ignore
+  }
+}
+
+export function readMixWithOtherAudio(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(MIX_WITH_OTHER_AUDIO_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeMixWithOtherAudio(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(MIX_WITH_OTHER_AUDIO_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore
+  }
+}
+
+export function readSleepFadeEnabled(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(SLEEP_FADE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeSleepFadeEnabled(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(SLEEP_FADE_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore
   }
 }
 

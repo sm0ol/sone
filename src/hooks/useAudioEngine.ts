@@ -11,6 +11,7 @@ import {
   MODE_META,
   MODE_PRESETS,
   type AudioMixConfig,
+  type AudioOutputRoute,
   type AudioTelemetry,
   type MentalMode,
   type SoundSourceMode,
@@ -48,7 +49,11 @@ export interface UseAudioEngineResult {
   setSessionArcProgress: (
     progress: number | null,
     totalDurationSec: number,
+    sleepDescent?: boolean,
   ) => void;
+  setSleepFadeGain: (multiplier: number) => void;
+  setMasterWarmth: (tilt: number) => void;
+  setAudioOutputRoute: (route: AudioOutputRoute) => void;
   setMediaArtwork: (dataUrl: string | null) => void;
   setMediaTimerState: (snapshot: MediaTimerSnapshot | null) => void;
   togglePlay: () => Promise<void>;
@@ -280,11 +285,23 @@ export function useAudioEngine(
   }, []);
 
   const setSessionArcProgress = useCallback(
-    (progress: number | null, totalDurationSec: number) => {
-      audioEngine.setSessionArcProgress(progress, totalDurationSec);
+    (progress: number | null, totalDurationSec: number, sleepDescent = false) => {
+      audioEngine.setSessionArcProgress(progress, totalDurationSec, sleepDescent);
     },
     [],
   );
+
+  const setSleepFadeGain = useCallback((multiplier: number) => {
+    audioEngine.setSleepFadeGain(multiplier);
+  }, []);
+
+  const setMasterWarmth = useCallback((tilt: number) => {
+    audioEngine.setMasterWarmth(tilt);
+  }, []);
+
+  const setAudioOutputRoute = useCallback((route: AudioOutputRoute) => {
+    audioEngine.setAudioOutputRoute(route);
+  }, []);
 
   const setMediaArtwork = useCallback((dataUrl: string | null) => {
     setManualArtworkUrl((prev) => (prev === dataUrl ? prev : dataUrl));
@@ -478,6 +495,9 @@ export function useAudioEngine(
     neuralBypass,
     setNeuralBypass,
     setSessionArcProgress,
+    setSleepFadeGain,
+    setMasterWarmth,
+    setAudioOutputRoute,
     setMediaArtwork,
     setMediaTimerState,
     togglePlay,

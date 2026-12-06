@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Check, Copy, RefreshCw, X } from 'lucide-react';
+import { useState, type CSSProperties, type FormEvent } from 'react';
+import { Check, ChevronDown, ChevronUp, Copy, RefreshCw, X } from 'lucide-react';
 import {
   Dialog,
   DialogBackdrop,
@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@ui-sdk/react/dialog';
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch';
+import { postNativeHaptic } from '../native/macBridge';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -22,6 +23,10 @@ interface SettingsDialogProps {
   onToggleNotifications: () => void;
   liveActivitiesEnabled: boolean;
   onToggleLiveActivities: (enabled: boolean) => void;
+  mixWithOtherAudio: boolean;
+  onToggleMixWithOtherAudio: (enabled: boolean) => void;
+  masterWarmth: number;
+  onMasterWarmthChange: (tilt: number) => void;
   autoRelaxOnBreak: boolean;
   onToggleAutoRelax: (enabled: boolean) => void;
   use24HourClock: boolean;
@@ -64,6 +69,10 @@ export function SettingsDialog({
   onToggleNotifications,
   liveActivitiesEnabled,
   onToggleLiveActivities,
+  mixWithOtherAudio,
+  onToggleMixWithOtherAudio,
+  masterWarmth,
+  onMasterWarmthChange,
   autoRelaxOnBreak,
   onToggleAutoRelax,
   use24HourClock,
@@ -81,8 +90,20 @@ export function SettingsDialog({
   const [enteringPhrase, setEnteringPhrase] = useState(false);
   const [phraseInput, setPhraseInput] = useState('');
   const [copiedPhrase, setCopiedPhrase] = useState(false);
+  const [linerNotesOpen, setLinerNotesOpen] = useState(false);
 
   const syncedLabel = formatSyncTime(lastSyncedAt);
+  const warmthLabel =
+    masterWarmth <= -0.6
+      ? 'Deep Warm'
+      : masterWarmth <= -0.15
+        ? 'Warm'
+        : masterWarmth >= 0.6
+          ? 'Open Crisp'
+          : masterWarmth >= 0.15
+            ? 'Airy'
+            : 'Neutral';
+  const warmthFillPct = Math.max(0, Math.min(100, ((masterWarmth + 1) / 2) * 100));
 
   const handleCopyPhrase = async () => {
     if (!syncPhrase) return;
@@ -158,6 +179,82 @@ export function SettingsDialog({
           </Switch>
         </div>
       ) : null}
+
+      {/* 2b. iOS Mix With Other Audio (layer Sone under Spotify, podcasts, or lectures) */}
+      {isIOSNative ? (
+        <div className="py-4 flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="font-mono-tech text-xs text-[var(--ink)]">
+              Mix with other audio
+            </span>
+            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+              Layer Sone underneath Spotify, podcasts, or lectures without pausing them.
+            </span>
+          </div>
+          <Switch
+            checked={mixWithOtherAudio}
+            onCheckedChange={(checked) => {
+              onToggleMixWithOtherAudio(checked);
+            }}
+            aria-label="Toggle mix with other audio"
+            className="shrink-0"
+          >
+            <SwitchThumb />
+          </Switch>
+        </div>
+      ) : null}
+
+      {/* 2c. Master Ear-Warmth Tilt (Comfort EQ for bright headphones or dark speakers) */}
+      <div className="py-4 flex flex-col gap-2.5">
+        <div className="flex items-baseline justify-between gap-3">
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="font-mono-tech text-xs text-[var(--ink)]">
+              Ear warmth
+            </span>
+            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+              Gentle master tonal tilt to soften bright headphones or open up speakers.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              postNativeHaptic('detent');
+              onMasterWarmthChange(0);
+            }}
+            disabled={Math.abs(masterWarmth) < 0.02}
+            title="Reset to Neutral"
+            className="appearance-none shrink-0 bg-transparent border-0 p-0 font-mono-tech text-[0.6875rem] text-[var(--accent)] disabled:text-[var(--ink-muted)] cursor-pointer disabled:cursor-default"
+          >
+            {warmthLabel}
+          </button>
+        </div>
+
+        <input
+          type="range"
+          min={-1}
+          max={1}
+          step={0.05}
+          value={masterWarmth}
+          aria-label="Master ear warmth tilt from Warm to Crisp"
+          onChange={(e) => {
+            const raw = Number(e.target.value);
+            if (!Number.isFinite(raw)) return;
+            // Subtle snap detent at exact neutral (0)
+            const snapped = Math.abs(raw) < 0.07 ? 0 : raw;
+            if (snapped === 0 && masterWarmth !== 0) {
+              postNativeHaptic('detent');
+            }
+            onMasterWarmthChange(snapped);
+          }}
+          className="lab-ink-range"
+          style={{ '--lab-fill': `${warmthFillPct.toFixed(2)}%` } as CSSProperties}
+        />
+        <div className="flex items-center justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+          <span>Warm</span>
+          <span>Neutral</span>
+          <span>Crisp</span>
+        </div>
+      </div>
 
       {/* 3. Auto-switch to Drift on Pomodoro breaks */}
       <div className="py-4 flex items-center justify-between gap-4">
@@ -409,6 +506,84 @@ export function SettingsDialog({
     </div>
   );
 
+  const linerNotesSection = (
+    <div className="py-3">
+      <button
+        type="button"
+        aria-expanded={linerNotesOpen}
+        onClick={() => {
+          postNativeHaptic('tap');
+          setLinerNotesOpen((prev) => !prev);
+        }}
+        className="appearance-none w-full flex items-center justify-between gap-3 bg-transparent border-0 p-0 cursor-pointer text-left"
+      >
+        <div className="flex flex-col gap-0.5">
+          <span className="font-mono-tech text-xs text-[var(--ink)]">
+            Acoustic Liner Notes
+          </span>
+          <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-faint)]">
+            How the modes, headphones vs. speakers, and offline privacy work.
+          </span>
+        </div>
+        {linerNotesOpen ? (
+          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
+        ) : (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ink-muted)]" aria-hidden="true" />
+        )}
+      </button>
+
+      {linerNotesOpen ? (
+        <div className="mt-3.5 pt-3 border-t border-[var(--rule)] flex flex-col gap-3.5 text-[var(--ink)]">
+          <div className="flex flex-col gap-1.5">
+            <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+              Five Acoustic Modes
+            </span>
+            <dl className="m-0 grid grid-cols-[64px_1fr] gap-x-2.5 gap-y-1.5 font-mono-tech text-[0.6875rem] leading-relaxed">
+              <dt className="text-[var(--ink)] font-bold">Pure</dt>
+              <dd className="m-0 text-[var(--ink-muted)]">
+                Atmosphere &amp; sculpted noise only (0 Hz) for quiet reading or bedtime rest.
+              </dd>
+              <dt className="text-[var(--ink)] font-bold">Drift</dt>
+              <dd className="m-0 text-[var(--ink-muted)]">
+                Theta / Alpha (6–8 Hz) slow swells for unhurried calm and reset.
+              </dd>
+              <dt className="text-[var(--ink)] font-bold">Steady</dt>
+              <dd className="m-0 text-[var(--ink-muted)]">
+                SMR / Low Beta (14 Hz) anchored flow for deep sustained work.
+              </dd>
+              <dt className="text-[var(--ink)] font-bold">Pulse</dt>
+              <dd className="m-0 text-[var(--ink-muted)]">
+                High Beta (18 Hz) rhythmic drive engineered for ADHD task initiation.
+              </dd>
+              <dt className="text-[var(--ink)] font-bold">Lucid</dt>
+              <dd className="m-0 text-[var(--ink-muted)]">
+                Gamma (40 Hz) crisp clarity for analytical problem solving.
+              </dd>
+            </dl>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+              Headphones vs. Speakers
+            </span>
+            <p className="m-0 font-display text-[14px] leading-relaxed text-[var(--ink-muted)]">
+              True binaural beats require stereo headphones because each ear hears a slightly offset frequency. On speakers, air mixes both channels before reaching your ears — so Sone pairs its speaker-safe 3-band Neural AM rack with an automatic velvety Isochronic pulse whenever speakers are detected (or manually selected in Lab).
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+              Zero Accounts &amp; Local Synthesis
+            </span>
+            <p className="m-0 font-display text-[14px] leading-relaxed text-[var(--ink-muted)]">
+              All oscillators, filters, and atmospheres synthesize directly on your device with zero streaming fees, zero trackers, and zero logins. Optional Sync Phrase data is encrypted locally with AES-256-GCM before it ever leaves your device.
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+
   if (inlinePage) {
     if (!open) return null;
     return (
@@ -421,7 +596,7 @@ export function SettingsDialog({
             Settings
           </h2>
           <p className="font-display italic text-[14px] text-[var(--ink-muted)] m-0">
-            Alerts, Lock Screen, clock, and device sync.
+            Audio comfort, alerts, clock, and device sync.
           </p>
         </header>
 
@@ -440,6 +615,13 @@ export function SettingsDialog({
             Device Sync
           </span>
           {syncSection}
+        </section>
+
+        <section
+          aria-label="Acoustic Liner Notes"
+          className="border-b border-[var(--rule)] -mt-2"
+        >
+          {linerNotesSection}
         </section>
 
         <footer className="flex items-center justify-between font-mono-tech text-[0.6875rem] text-[var(--ink-faint)] pt-1">
@@ -464,7 +646,7 @@ export function SettingsDialog({
               Settings
             </DialogTitle>
             <DialogDescription className="font-mono-tech text-[0.7rem] text-[var(--ink-muted)] mt-0">
-              Alerts, clock, and encrypted device sync.
+              Audio comfort, alerts, clock, and encrypted sync.
             </DialogDescription>
           </div>
           <DialogClose
@@ -483,6 +665,9 @@ export function SettingsDialog({
               Device Sync
             </span>
             {syncSection}
+          </div>
+          <div className="border-t border-[var(--rule)] mt-1">
+            {linerNotesSection}
           </div>
         </div>
 

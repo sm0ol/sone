@@ -1,5 +1,5 @@
 import type { TimerPhase } from '../hooks/useTimer';
-import type { MentalMode, TimerMode } from '../types/audio';
+import type { AudioOutputRoute, MentalMode, TimerMode } from '../types/audio';
 
 export type NativePlatform = 'web' | 'macos' | 'ios';
 export type NativeHapticKind = 'tick' | 'detent' | 'tap' | 'tab' | 'seal' | 'success';
@@ -28,6 +28,7 @@ interface NativeWebKitWindow extends Window {
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
     setICloudAvailable: (available: boolean) => void;
     receiveCloudSnapshot: (base64Json: string) => void;
+    setAudioOutputRoute: (route: AudioOutputRoute) => void;
   };
 }
 
@@ -108,6 +109,7 @@ export interface MacBridgeActions {
   setNotificationPermission?: (permission: 'default' | 'granted' | 'denied') => void;
   setICloudAvailable?: (available: boolean) => void;
   receiveCloudSnapshot?: (jsonString: string) => void;
+  setAudioOutputRoute?: (route: AudioOutputRoute) => void;
 }
 
 let lastPostedStateJson: string | null = null;
@@ -173,6 +175,12 @@ export function postNativeCloudPush(snapshotJson: string): boolean {
 export function postNativeCloudPull(): boolean {
   if (!isNativeApp()) return false;
   postRawToSwift({ type: 'cloudPull' });
+  return true;
+}
+
+export function postNativeMixWithOtherAudio(enabled: boolean): boolean {
+  if (!isIOSNativeApp()) return false;
+  postRawToSwift({ type: 'setMixWithOtherAudio', enabled: Boolean(enabled) });
   return true;
 }
 
@@ -254,6 +262,11 @@ export function registerMacBridgeActions(
         actions.receiveCloudSnapshot?.(json);
       } catch {
         // Ignore malformed cloud payloads
+      }
+    },
+    setAudioOutputRoute: (route: AudioOutputRoute) => {
+      if (route === 'headphones' || route === 'speakers') {
+        actions.setAudioOutputRoute?.(route);
       }
     },
   };

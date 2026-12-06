@@ -35,6 +35,7 @@ import {
   postNativeCloudPull,
   postNativeCloudPush,
   postNativeHaptic,
+  postNativeMixWithOtherAudio,
   postNativeNotificationPermissionRequest,
   postNativeToast,
   registerMacBridgeActions,
@@ -62,6 +63,7 @@ import {
   type AtmosphereKey,
   type AtmosphereVoiceSculpt,
   type AudioMixConfig,
+  type AudioOutputRoute,
   type BinauralConfig,
   type MentalMode,
   type MusicConfig,
@@ -82,7 +84,10 @@ import {
   isNotificationSupported,
   readAutoRelaxOnBreak,
   readLiveActivitiesEnabled,
+  readMasterWarmth,
+  readMixWithOtherAudio,
   readNotificationsEnabled,
+  readSleepFadeEnabled,
   readUse24HourClock,
   registerSoneServiceWorker,
   requestNotificationPermission,
@@ -90,7 +95,10 @@ import {
   syncTodayAppBadge,
   writeAutoRelaxOnBreak,
   writeLiveActivitiesEnabled,
+  writeMasterWarmth,
+  writeMixWithOtherAudio,
   writeNotificationsEnabled,
+  writeSleepFadeEnabled,
   writeUse24HourClock,
 } from './utils/pwa';
 
@@ -112,6 +120,7 @@ function cloneConfig(config: AudioMixConfig): AudioMixConfig {
     noiseTone: {
       warmth: srcTone.warmth,
       motion: srcTone.motion,
+      meander: Boolean(srcTone.meander),
       perSound,
     },
   };
@@ -197,6 +206,15 @@ export function App() {
   const [use24HourClock, setUse24HourClock] = useState<boolean>(() =>
     readUse24HourClock(),
   );
+  const [masterWarmth, setMasterWarmth] = useState<number>(() =>
+    readMasterWarmth(),
+  );
+  const [mixWithOtherAudio, setMixWithOtherAudio] = useState<boolean>(() =>
+    readMixWithOtherAudio(),
+  );
+  const [sleepFadeEnabled, setSleepFadeEnabled] = useState<boolean>(() =>
+    readSleepFadeEnabled(),
+  );
   const [iCloudAvailable, setICloudAvailable] = useState<boolean>(false);
   const [syncPhrase, setSyncPhrase] = useState<string | null>(() =>
     readSyncPhrase(),
@@ -229,9 +247,13 @@ export function App() {
   const syncPhraseRef = useRef<string | null>(syncPhrase);
   const iCloudAvailableRef = useRef<boolean>(iCloudAvailable);
   const use24HourClockRef = useRef<boolean>(use24HourClock);
+  const masterWarmthRef = useRef<number>(masterWarmth);
+  const sleepFadeEnabledRef = useRef<boolean>(sleepFadeEnabled);
   syncPhraseRef.current = syncPhrase;
   iCloudAvailableRef.current = iCloudAvailable;
   use24HourClockRef.current = use24HourClock;
+  masterWarmthRef.current = masterWarmth;
+  sleepFadeEnabledRef.current = sleepFadeEnabled;
   const [standardBuildSec, setStandardBuildSec] = useState<number>(() => {
     try {
       const raw = Number(localStorage.getItem('sone:standard-seal-build-sec') ?? '0');
@@ -318,6 +340,7 @@ export function App() {
   const savedWorkMixRef = useRef<AudioMixConfig | null>(null);
   const triggerChimeRef = useRef(audio.triggerChime);
   const setConfigRef = useRef(audio.setConfig);
+  const stopAudioRef = useRef(audio.stop);
   const logSessionRef = useRef(persistence.logSession);
 
   configRef.current = audio.config;
@@ -327,7 +350,20 @@ export function App() {
   notificationsEnabledRef.current = notificationsEnabled;
   triggerChimeRef.current = audio.triggerChime;
   setConfigRef.current = audio.setConfig;
+  stopAudioRef.current = audio.stop;
   logSessionRef.current = persistence.logSession;
+
+  // Apply persisted Ear-Warmth master tilt and iOS Mix-With-Other-Audio on mount / change
+  const setEngineMasterWarmth = audio.setMasterWarmth;
+  useEffect(() => {
+    setEngineMasterWarmth(masterWarmth);
+  }, [masterWarmth, setEngineMasterWarmth]);
+
+  useEffect(() => {
+    if (isIOSNative) {
+      postNativeMixWithOtherAudio(mixWithOtherAudio);
+    }
+  }, [isIOSNative, mixWithOtherAudio]);
 
   const triggerUiFoley = useCallback((kind: UiFoleyKind) => {
     if (!isPlayingRef.current) return;
@@ -361,11 +397,19 @@ export function App() {
 
   const handleTimerComplete = useCallback(
     (info: TimerCompletionInfo) => {
-      postNativeHaptic('success');
-      if (info.mode !== 'pomodoro') {
-        triggerChimeRef.current(
-          info.phase === 'work' ? 'focus-end' : 'break-end',
-        );
+      const isSleepFade =
+        info.mode === 'countdown' && sleepFadeEnabledRef.current;
+
+      if (isSleepFade) {
+        // Silent Bedside Sleep completion: zero chime, zero notification buzz, smooth pause into rest
+        stopAudioRef.current();
+      } else {
+        postNativeHaptic('success');
+        if (info.mode !== 'pomodoro') {
+          triggerChimeRef.current(
+            info.phase === 'work' ? 'focus-end' : 'break-end',
+          );
+        }
       }
 
       if (info.phase === 'work' && info.durationSec >= 60) {
@@ -375,17 +419,19 @@ export function App() {
         const mins = Math.max(1, Math.round(info.durationSec / 60));
 
         setFreshStampKey(now);
-        triggerUiFoley('stamp');
-        showToast(`Session stamped  ${mins}m ${MODE_META[cfg.mode].name}`);
+        if (!isSleepFade) {
+          triggerUiFoley('stamp');
+          showToast(`Session stamped  ${mins}m ${MODE_META[cfg.mode].name}`);
 
-        if (info.mode !== 'pomodoro' && notificationsEnabledRef.current) {
-          void sendSessionNotification({
-            title: 'Session stamped',
-            body: `${mins}m ${MODE_META[cfg.mode].name} complete`,
-            icon: latestArtworkUrlRef.current || undefined,
-            silent: isPlayingRef.current,
-            tag: 'sone-session',
-          });
+          if (info.mode !== 'pomodoro' && notificationsEnabledRef.current) {
+            void sendSessionNotification({
+              title: 'Session stamped',
+              body: `${mins}m ${MODE_META[cfg.mode].name} complete`,
+              icon: latestArtworkUrlRef.current || undefined,
+              silent: isPlayingRef.current,
+              tag: 'sone-session',
+            });
+          }
         }
 
         void logSessionRef.current({
@@ -521,9 +567,8 @@ export function App() {
         currentStretchSecRef.current,
       );
 
-      // Standard open-ended listening (∞ or Pure) continuously builds Forest-Pine Standard Seals!
-      const isOpenStandard =
-        cfg.mode === 'pure' || timerStateRef.current.mode === 'infinite';
+      // Standard open-ended listening (∞) continuously builds Forest-Pine Standard Seals!
+      const isOpenStandard = timerStateRef.current.mode === 'infinite';
       if (!isOpenStandard) return;
 
       const nextBuild = standardBuildSecRef.current + deltaSec;
@@ -739,12 +784,48 @@ export function App() {
     setPrefsSyncTick((t) => t + 1);
   }, []);
 
+  const handleMasterWarmthChange = useCallback((tilt: number) => {
+    const clamped = Math.max(-1, Math.min(1, tilt));
+    writeMasterWarmth(clamped);
+    setMasterWarmth(clamped);
+    const now = Date.now();
+    prefsUpdatedAtRef.current = now;
+    try {
+      localStorage.setItem('sone:prefs-updated-at', String(now));
+    } catch {
+      // Ignore
+    }
+    setPrefsSyncTick((t) => t + 1);
+  }, []);
+
+  const handleToggleMixWithOtherAudio = useCallback(
+    (enabled: boolean) => {
+      postNativeHaptic('tap');
+      writeMixWithOtherAudio(enabled);
+      setMixWithOtherAudio(enabled);
+      postNativeMixWithOtherAudio(enabled);
+      showToast(
+        enabled
+          ? 'Mixing enabled — Sone can play under other audio'
+          : 'Standalone audio mode',
+      );
+    },
+    [showToast],
+  );
+
+  const handleToggleSleepFade = useCallback((enabled: boolean) => {
+    postNativeHaptic('tap');
+    writeSleepFadeEnabled(enabled);
+    setSleepFadeEnabled(enabled);
+  }, []);
+
   // Unified CRDT Sync Engine (Apple iCloud KVS + Zero-Account Encrypted Sync Phrase)
   const buildLocalSyncSnapshot = useCallback((): SoneSyncSnapshot => {
     return persistence.buildSyncSnapshot({
       preferences: {
         use24HourClock: use24HourClockRef.current,
         autoRelaxOnBreak: autoRelaxRef.current,
+        masterWarmth: masterWarmthRef.current,
         updatedAt: prefsUpdatedAtRef.current,
       },
       standardBuildSec: standardBuildSecRef.current,
@@ -780,6 +861,10 @@ export function App() {
           setUse24HourClock(merged.preferences.use24HourClock);
           writeAutoRelaxOnBreak(merged.preferences.autoRelaxOnBreak);
           setAutoRelaxOnBreak(merged.preferences.autoRelaxOnBreak);
+          if (typeof merged.preferences.masterWarmth === 'number') {
+            writeMasterWarmth(merged.preferences.masterWarmth);
+            setMasterWarmth(merged.preferences.masterWarmth);
+          }
         }
         if (merged.standardBuildUpdatedAt > standardBuildUpdatedAtRef.current) {
           standardBuildUpdatedAtRef.current = merged.standardBuildUpdatedAt;
@@ -1068,9 +1153,12 @@ export function App() {
     runPhraseSync,
   ]);
 
-  // Drive neuro-acoustic Brainwave Session Arc smoothly during timed work sessions
+  // Drive neuro-acoustic Brainwave Session Arc + Bedside Sleep Fade smoothly during timed sessions
   const setSessionArcProgress = audio.setSessionArcProgress;
+  const setSleepFadeGain = audio.setSleepFadeGain;
   useEffect(() => {
+    const isSleepCountdown =
+      timer.state.mode === 'countdown' && sleepFadeEnabled;
     const arcEligible =
       timer.state.isRunning &&
       timer.state.mode !== 'infinite' &&
@@ -1082,16 +1170,39 @@ export function App() {
         0,
         Math.min(1, timer.state.elapsedSec / Math.max(1, timer.state.totalSec)),
       );
-      setSessionArcProgress(arcProgress, timer.state.totalSec);
+      setSessionArcProgress(arcProgress, timer.state.totalSec, isSleepCountdown);
     } else {
-      setSessionArcProgress(null, 0);
+      setSessionArcProgress(null, 0, false);
+    }
+
+    // Logarithmic cosine silent fade-out over the final 3 min (or final 25% on short countdowns)
+    if (isSleepCountdown && timer.state.isRunning && timer.state.totalSec > 0) {
+      const fadeWindowSec = Math.min(
+        180,
+        Math.max(20, Math.round(timer.state.totalSec * 0.25)),
+      );
+      if (timer.state.remainingSec <= fadeWindowSec) {
+        const u = Math.max(
+          0,
+          Math.min(1, timer.state.remainingSec / Math.max(1, fadeWindowSec)),
+        );
+        const fadeGain = Math.pow(0.5 - 0.5 * Math.cos(u * Math.PI), 1.45);
+        setSleepFadeGain(fadeGain);
+      } else {
+        setSleepFadeGain(1);
+      }
+    } else {
+      setSleepFadeGain(1);
     }
   }, [
     setSessionArcProgress,
+    setSleepFadeGain,
+    sleepFadeEnabled,
     timer.state.isRunning,
     timer.state.mode,
     timer.state.phase,
     timer.state.elapsedSec,
+    timer.state.remainingSec,
     timer.state.totalSec,
   ]);
 
@@ -1272,6 +1383,7 @@ export function App() {
           noiseTone: {
             warmth: Math.round(warmth * 1000) / 1000,
             motion: cur.motion,
+            meander: cur.meander,
             perSound: cur.perSound,
           },
         };
@@ -1290,6 +1402,25 @@ export function App() {
           noiseTone: {
             warmth: cur.warmth,
             motion: Math.round(motion * 1000) / 1000,
+            meander: cur.meander,
+            perSound: cur.perSound,
+          },
+        };
+      });
+    },
+    [audio.setConfig],
+  );
+
+  const handleNoiseMeanderChange = useCallback(
+    (meander: boolean) => {
+      audio.setConfig((prev) => {
+        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
+        return {
+          ...prev,
+          noiseTone: {
+            warmth: cur.warmth,
+            motion: cur.motion,
+            meander,
             perSound: cur.perSound,
           },
         };
@@ -1316,6 +1447,7 @@ export function App() {
           noiseTone: {
             warmth: cur.warmth,
             motion: cur.motion,
+            meander: cur.meander,
             perSound: {
               ...cur.perSound,
               [key]: nextEntry,
@@ -1341,6 +1473,7 @@ export function App() {
           noiseTone: {
             warmth: cur.warmth,
             motion: cur.motion,
+            meander: cur.meander,
             perSound: nextPerSound,
           },
         };
@@ -1619,6 +1752,7 @@ export function App() {
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
     setICloudAvailable: (available: boolean) => void;
     receiveCloudSnapshot: (jsonString: string) => void;
+    setAudioOutputRoute: (route: AudioOutputRoute) => void;
   }>({
     togglePlay: () => {},
     play: () => {},
@@ -1633,6 +1767,7 @@ export function App() {
     setNotificationPermission: () => {},
     setICloudAvailable: () => {},
     receiveCloudSnapshot: () => {},
+    setAudioOutputRoute: () => {},
   });
 
   const transitionToIosTab = useCallback((nextTab: NativeIOSTab) => {
@@ -1749,6 +1884,9 @@ export function App() {
     receiveCloudSnapshot: (jsonString: string) => {
       void handleReceiveNativeCloudSnapshot(jsonString);
     },
+    setAudioOutputRoute: (route: AudioOutputRoute) => {
+      audio.setAudioOutputRoute(route);
+    },
   };
 
   useEffect(() => {
@@ -1769,6 +1907,8 @@ export function App() {
         macActionsRef.current.setICloudAvailable(available),
       receiveCloudSnapshot: (jsonString) =>
         macActionsRef.current.receiveCloudSnapshot(jsonString),
+      setAudioOutputRoute: (route) =>
+        macActionsRef.current.setAudioOutputRoute(route),
     });
   }, []);
 
@@ -1912,6 +2052,7 @@ export function App() {
           onNoiseChange={handleNoiseChange}
           onNoiseWarmthChange={handleNoiseWarmthChange}
           onNoiseMotionChange={handleNoiseMotionChange}
+          onNoiseMeanderChange={handleNoiseMeanderChange}
           onPerSoundSculptChange={handlePerSoundSculptChange}
           onResetPerSoundSculpt={handleResetPerSoundSculpt}
           onMusicChange={handleMusicChange}
@@ -1962,6 +2103,10 @@ export function App() {
           }}
           liveActivitiesEnabled={liveActivitiesEnabled}
           onToggleLiveActivities={handleToggleLiveActivities}
+          mixWithOtherAudio={mixWithOtherAudio}
+          onToggleMixWithOtherAudio={handleToggleMixWithOtherAudio}
+          masterWarmth={masterWarmth}
+          onMasterWarmthChange={handleMasterWarmthChange}
           autoRelaxOnBreak={autoRelaxOnBreak}
           onToggleAutoRelax={handleSetAutoRelaxOnBreak}
           use24HourClock={use24HourClock}
@@ -1999,6 +2144,8 @@ export function App() {
           onTimerToggle={handleTimerToggle}
           onTimerReset={handleTimerReset}
           onSkipPhase={handleSkipPhase}
+          sleepFadeEnabled={sleepFadeEnabled}
+          onToggleSleepFade={handleToggleSleepFade}
           onOpenLab={() => {
             if (isIOSNative) {
               transitionToIosTab('lab');
@@ -2127,6 +2274,7 @@ export function App() {
             onNoiseChange={handleNoiseChange}
             onNoiseWarmthChange={handleNoiseWarmthChange}
             onNoiseMotionChange={handleNoiseMotionChange}
+            onNoiseMeanderChange={handleNoiseMeanderChange}
             onPerSoundSculptChange={handlePerSoundSculptChange}
             onResetPerSoundSculpt={handleResetPerSoundSculpt}
             onMusicChange={handleMusicChange}
@@ -2175,6 +2323,10 @@ export function App() {
             }}
             liveActivitiesEnabled={liveActivitiesEnabled}
             onToggleLiveActivities={handleToggleLiveActivities}
+            mixWithOtherAudio={mixWithOtherAudio}
+            onToggleMixWithOtherAudio={handleToggleMixWithOtherAudio}
+            masterWarmth={masterWarmth}
+            onMasterWarmthChange={handleMasterWarmthChange}
             autoRelaxOnBreak={autoRelaxOnBreak}
             onToggleAutoRelax={handleSetAutoRelaxOnBreak}
             use24HourClock={use24HourClock}
