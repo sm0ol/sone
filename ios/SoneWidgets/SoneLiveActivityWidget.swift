@@ -24,18 +24,20 @@ struct SoneLiveActivityWidget: Widget {
                             rust: Color(red: 0.87, green: 0.46, blue: 0.31),
                             cycles: cycles
                         )
-                        .frame(width: 28, height: 28)
+                        .frame(width: 26, height: 26)
 
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(state.modeName)
-                                .font(.custom("Georgia-Bold", size: 15))
+                        HStack(spacing: 4) {
+                            Text("Sone")
+                                .font(.custom("Georgia-Bold", size: 14.5))
                                 .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
-                                .lineLimit(1)
-                            Text(state.skyPhase)
-                                .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                            Text("—")
+                                .font(.custom("Georgia", size: 13))
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            Text(state.modeName)
+                                .font(.custom("Georgia", size: 14.5))
+                                .foregroundStyle(highlightColor)
                         }
+                        .lineLimit(1)
                     }
                     .padding(.leading, 2)
                 }
@@ -44,39 +46,46 @@ struct SoneLiveActivityWidget: Widget {
                     VStack(alignment: .trailing, spacing: 2) {
                         if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
                             Text(timerInterval: Date()...endDate, countsDown: true)
-                                .font(.system(size: 17, weight: .medium, design: .monospaced))
+                                .font(.system(size: 16.5, weight: .medium, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
                                 .multilineTextAlignment(.trailing)
+                            if isPomodoro {
+                                Text(state.timerPhase == "break" ? "BREAK" : "WORK")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .tracking(1.0)
+                                    .foregroundStyle(highlightColor)
+                            }
                         } else if !state.isLiveStream && state.timerRemainingSec > 0 {
                             Text(formatCompactSeconds(state.timerRemainingSec))
-                                .font(.system(size: 17, weight: .medium, design: .monospaced))
+                                .font(.system(size: 16.5, weight: .medium, design: .monospaced))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                        } else {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(state.isPlaying ? highlightColor : .secondary)
-                                    .frame(width: 5, height: 5)
-                                Text(state.isPlaying ? "LIVE" : "PAUSED")
-                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                                    .tracking(0.8)
-                                    .foregroundStyle(state.isPlaying ? highlightColor : .secondary)
+                            if isPomodoro {
+                                Text(state.timerPhase == "break" ? "BREAK" : "WORK")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .tracking(1.0)
+                                    .foregroundStyle(highlightColor.opacity(0.7))
                             }
-                        }
-
-                        if isPomodoro && !state.isLiveStream {
-                            Text(state.timerPhase == "break" ? "BREAK" : "WORK")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .tracking(1.0)
-                                .foregroundStyle(highlightColor)
+                        } else {
+                            HStack(spacing: 5) {
+                                SoneCircadianGlyph(
+                                    isDarkSky: state.isDarkSky,
+                                    color: Color(red: 0.95, green: 0.93, blue: 0.89).opacity(0.78)
+                                )
+                                .frame(width: 13, height: 13)
+                                Text(state.skyPhase)
+                                    .font(.system(size: 11, weight: .regular, design: .monospaced))
+                                    .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89).opacity(0.78))
+                                    .lineLimit(1)
+                            }
                         }
                     }
                     .padding(.trailing, 2)
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 8) {
+                    HStack(spacing: 10) {
                         if !state.isLiveStream,
                            let startDate = state.timerStartDate,
                            let endDate = state.timerEndDate,
@@ -99,41 +108,27 @@ struct SoneLiveActivityWidget: Widget {
                             .frame(height: 18)
                         }
 
-                        HStack {
-                            Text(state.modeCue)
-                                .font(.custom("Georgia-Italic", size: 12))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-
-                            Spacer()
-
-                            HStack(spacing: 8) {
-                                if state.mode != "pure" {
-                                    Link(destination: URL(string: "sone-action://next")!) {
-                                        Image(systemName: "forward.end.fill")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
-                                            .frame(width: 28, height: 24)
-                                            .background(Color.white.opacity(0.12), in: Capsule())
-                                    }
+                        HStack(spacing: 8) {
+                            if state.mode != "pure" {
+                                Link(destination: URL(string: "sone-action://next")!) {
+                                    Image(systemName: "forward.end.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
+                                        .frame(width: 28, height: 24)
+                                        .background(Color.white.opacity(0.12), in: Capsule())
                                 }
+                            }
 
-                                Link(destination: URL(string: "sone-action://toggle")!) {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                        Text(state.isPlaying ? "Pause" : "Resume")
-                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    }
+                            Link(destination: URL(string: "sone-action://toggle")!) {
+                                Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(Color(red: 0.12, green: 0.13, blue: 0.11))
-                                    .padding(.horizontal, 10)
-                                    .frame(height: 24)
+                                    .frame(width: 32, height: 24)
                                     .background(Color(red: 0.945, green: 0.929, blue: 0.894), in: Capsule())
-                                }
                             }
                         }
                     }
-                    .padding(.top, 2)
+                    .padding(.top, 4)
                 }
             } compactLeading: {
                 SoneCapillaryWave(cycles: cycles)
@@ -182,60 +177,64 @@ private struct SoneLockScreenLiveBanner: View {
         let cycles = soneWaveCycles(for: state.mode)
 
         VStack(spacing: 10) {
-            HStack(spacing: 11) {
+            HStack(spacing: 10) {
                 SoneEmblemMark(ink: ink, accent: accent, rust: rust, cycles: cycles)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 30, height: 30)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text("Sone")
-                            .font(.custom("Georgia-Bold", size: 15))
-                            .foregroundStyle(ink)
-                        Text("—")
-                            .font(.custom("Georgia", size: 13))
-                            .foregroundStyle(ink.opacity(0.42))
-                        Text(state.modeName)
-                            .font(.custom("Georgia", size: 14.5))
-                            .foregroundStyle(activeTint)
-                    }
-                    Text(state.modeCue)
-                        .font(.custom("Georgia-Italic", size: 12))
-                        .foregroundStyle(ink.opacity(0.68))
-                        .lineLimit(1)
+                HStack(spacing: 5) {
+                    Text("Sone")
+                        .font(.custom("Georgia-Bold", size: 15.5))
+                        .foregroundStyle(ink)
+                    Text("—")
+                        .font(.custom("Georgia", size: 13.5))
+                        .foregroundStyle(ink.opacity(0.42))
+                    Text(state.modeName)
+                        .font(.custom("Georgia", size: 15))
+                        .foregroundStyle(activeTint)
                 }
+                .lineLimit(1)
 
                 Spacer(minLength: 6)
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
+                if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
+                    VStack(alignment: .trailing, spacing: 1) {
                         Text(timerInterval: Date()...endDate, countsDown: true)
-                            .font(.system(size: 18, weight: .medium, design: .monospaced))
+                            .font(.system(size: 17, weight: .medium, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(ink)
                             .multilineTextAlignment(.trailing)
-                    } else if !state.isLiveStream && state.timerRemainingSec > 0 {
-                        Text(formatCompactSeconds(state.timerRemainingSec))
-                            .font(.system(size: 18, weight: .medium, design: .monospaced))
-                            .monospacedDigit()
-                            .foregroundStyle(ink.opacity(0.6))
-                    } else {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(state.isPlaying ? activeTint : ink.opacity(0.3))
-                                .frame(width: 6, height: 6)
-                            Text(state.isPlaying ? "LIVE" : "PAUSED")
-                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                .tracking(0.8)
-                                .foregroundStyle(state.isPlaying ? activeTint : ink.opacity(0.55))
+                        if isPomodoro {
+                            Text(state.timerPhase == "break" ? "BREAK" : "WORK")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .tracking(0.9)
+                                .foregroundStyle(activeTint)
                         }
                     }
-
-                    Text(isPomodoro && !state.isLiveStream
-                         ? (state.timerPhase == "break" ? "BREAK" : "WORK")
-                         : state.skyPhase.uppercased())
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .tracking(0.9)
-                        .foregroundStyle(ink.opacity(0.52))
+                } else if !state.isLiveStream && state.timerRemainingSec > 0 {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(formatCompactSeconds(state.timerRemainingSec))
+                            .font(.system(size: 17, weight: .medium, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(ink.opacity(0.62))
+                        if isPomodoro {
+                            Text(state.timerPhase == "break" ? "BREAK" : "WORK")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .tracking(0.9)
+                                .foregroundStyle(activeTint.opacity(0.75))
+                        }
+                    }
+                } else {
+                    HStack(spacing: 5) {
+                        SoneCircadianGlyph(
+                            isDarkSky: state.isDarkSky,
+                            color: ink.opacity(0.68)
+                        )
+                        .frame(width: 13.5, height: 13.5)
+                        Text(state.skyPhase)
+                            .font(.system(size: 11.5, weight: .regular, design: .monospaced))
+                            .foregroundStyle(ink.opacity(0.68))
+                            .lineLimit(1)
+                    }
                 }
             }
 

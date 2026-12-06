@@ -149,3 +149,57 @@ struct SoneEmblemMark: View {
         .aspectRatio(1, contentMode: .fit)
     }
 }
+
+/// Crisp Acoustic Print circadian glyph (line-art Sun or Crescent Moon) matching Sone's header.
+struct SoneCircadianGlyph: View {
+    var isDarkSky: Bool
+    var color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height)
+            let cx = size.width * 0.5
+            let cy = size.height * 0.5
+            let strokeStyle = StrokeStyle(lineWidth: max(0.9, s * 0.078), lineCap: .round, lineJoin: .round)
+
+            if isDarkSky {
+                // Delicate tilted left crescent matching Sone's MoonGlyph
+                let r = s * 0.34
+                var path = Path()
+                path.addArc(
+                    center: CGPoint(x: cx, y: cy),
+                    radius: r,
+                    startAngle: .degrees(-90),
+                    endAngle: .degrees(90),
+                    clockwise: true
+                )
+                path.addQuadCurve(
+                    to: CGPoint(x: cx, y: cy - r),
+                    control: CGPoint(x: cx - r * 0.58, y: cy)
+                )
+                let rotated = path.applying(
+                    CGAffineTransform(translationX: cx, y: cy)
+                        .rotated(by: -.pi / 10)
+                        .translatedBy(x: -cx, y: -cy)
+                )
+                ctx.stroke(rotated, with: .color(color), style: strokeStyle)
+            } else {
+                // Crisp 8-ray circadian Sun matching Sone's SunGlyph
+                let coreR = s * 0.18
+                let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)
+                ctx.stroke(Path(ellipseIn: coreRect), with: .color(color), style: strokeStyle)
+
+                let rIn = s * 0.31
+                let rOut = s * 0.43
+                for idx in 0..<8 {
+                    let ang = Double(idx) * (.pi / 4.0)
+                    var ray = Path()
+                    ray.move(to: CGPoint(x: cx + CGFloat(cos(ang)) * rIn, y: cy + CGFloat(sin(ang)) * rIn))
+                    ray.addLine(to: CGPoint(x: cx + CGFloat(cos(ang)) * rOut, y: cy + CGFloat(sin(ang)) * rOut))
+                    ctx.stroke(ray, with: .color(color), style: strokeStyle)
+                }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}

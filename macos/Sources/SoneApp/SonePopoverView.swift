@@ -35,8 +35,8 @@ struct SonePopoverView: View {
             CottonPaperBackdrop(paper: state.paperColor, ink: state.inkColor)
 
             VStack(spacing: 12) {
-                // 1. Live-Activity Companion Header: Circular Emblem + Sone — Mode + Live/Countdown Readout
-                HStack(alignment: .center, spacing: 11) {
+                // 1. Live-Activity Companion Header: Circular Emblem + Sone — Mode + Circadian / Countdown
+                HStack(alignment: .center, spacing: 10) {
                     SoneEmblemMark(
                         mode: captionMode,
                         playing: state.isPlaying,
@@ -44,71 +44,60 @@ struct SonePopoverView: View {
                         accent: state.accentColor,
                         rust: state.rustColor
                     )
-                    .frame(width: 36, height: 36)
+                    .frame(width: 30, height: 30)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            Text("Sone")
-                                .font(.custom("Georgia-Bold", size: 15.5))
-                                .foregroundColor(state.inkColor)
-                            Text("—")
-                                .font(.custom("Georgia", size: 13.5))
-                                .foregroundColor(state.inkColor.opacity(0.40))
-                            Text(captionMode.displayName)
-                                .font(.custom("Georgia", size: 15))
-                                .foregroundColor(
-                                    hoveredMode != nil && hoveredMode != state.mode
-                                        ? state.inkColor
-                                        : activeTint
-                                )
-                        }
-                        .lineLimit(1)
-
-                        Text(captionMode.shortCue)
-                            .font(.custom("Georgia-Italic", size: 12))
-                            .foregroundColor(state.inkColor.opacity(0.66))
-                            .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text("Sone")
+                            .font(.custom("Georgia-Bold", size: 15.5))
+                            .foregroundColor(state.inkColor)
+                        Text("—")
+                            .font(.custom("Georgia", size: 13.5))
+                            .foregroundColor(state.inkColor.opacity(0.40))
+                        Text(captionMode.displayName)
+                            .font(.custom("Georgia", size: 15))
+                            .foregroundColor(
+                                hoveredMode != nil && hoveredMode != state.mode
+                                    ? state.inkColor
+                                    : activeTint
+                            )
                     }
+                    .lineLimit(1)
 
                     Spacer(minLength: 6)
 
-                    // Right readout: Countdown + WORK/BREAK when timed, or LIVE/PAUSED + SKY PHASE
+                    // Right readout: Countdown + WORK/BREAK when timed, or Circadian Icon + Sky Phase
                     Button(action: {
                         if state.mode != .pure {
                             onTogglePomodoro()
                         }
                     }) {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            if state.isTimedActive {
+                        if state.isTimedActive {
+                            VStack(alignment: .trailing, spacing: 1) {
                                 Text(state.formattedTime)
-                                    .font(.system(size: 18, weight: .medium, design: .monospaced))
+                                    .font(.system(size: 17, weight: .medium, design: .monospaced))
                                     .foregroundColor(state.isPlaying ? state.inkColor : state.inkColor.opacity(0.62))
-                            } else {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(state.isPlaying ? activeTint : state.inkColor.opacity(0.30))
-                                        .frame(width: 6, height: 6)
-                                    Text(state.isPlaying ? "LIVE" : "PAUSED")
-                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        .tracking(0.8)
-                                        .foregroundColor(
-                                            state.isPlaying
-                                                ? activeTint
-                                                : state.inkColor.opacity(0.55)
-                                        )
+                                if isPomodoro {
+                                    Text(state.timerPhase == "break" ? "BREAK" : "WORK")
+                                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                        .tracking(0.9)
+                                        .foregroundColor(activeTint)
                                 }
                             }
-
-                            Text(
-                                isPomodoro && state.isTimedActive
-                                    ? (state.timerPhase == "break" ? "BREAK" : "WORK")
-                                    : state.skyPhase.uppercased()
-                            )
-                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                            .tracking(0.9)
-                            .foregroundColor(state.inkColor.opacity(0.52))
+                            .contentShape(Rectangle())
+                        } else {
+                            HStack(spacing: 5) {
+                                SoneCircadianGlyph(
+                                    isDarkSky: state.isDarkSky,
+                                    color: state.inkColor.opacity(0.68)
+                                )
+                                .frame(width: 13.5, height: 13.5)
+                                Text(state.skyPhase)
+                                    .font(.system(size: 11.5, weight: .regular, design: .monospaced))
+                                    .foregroundColor(state.inkColor.opacity(0.68))
+                                    .lineLimit(1)
+                            }
+                            .contentShape(Rectangle())
                         }
-                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(state.mode == .pure ? state.skyPhase : (isPomodoro ? "Switch to infinite listening" : "Start 25m Pomodoro"))
@@ -537,6 +526,57 @@ private struct SoneEmblemMark: View {
 }
 
 /// Subtle procedural cotton rag grain painted behind the popover so it feels like real Sone paper.
+private struct SoneCircadianGlyph: View {
+    let isDarkSky: Bool
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height)
+            let cx = size.width * 0.5
+            let cy = size.height * 0.5
+            let strokeStyle = StrokeStyle(lineWidth: max(0.9, s * 0.078), lineCap: .round, lineJoin: .round)
+
+            if isDarkSky {
+                let r = s * 0.34
+                var path = Path()
+                path.addArc(
+                    center: CGPoint(x: cx, y: cy),
+                    radius: r,
+                    startAngle: .degrees(-90),
+                    endAngle: .degrees(90),
+                    clockwise: true
+                )
+                path.addQuadCurve(
+                    to: CGPoint(x: cx, y: cy - r),
+                    control: CGPoint(x: cx - r * 0.58, y: cy)
+                )
+                let rotated = path.applying(
+                    CGAffineTransform(translationX: cx, y: cy)
+                        .rotated(by: -.pi / 10)
+                        .translatedBy(x: -cx, y: -cy)
+                )
+                ctx.stroke(rotated, with: .color(color), style: strokeStyle)
+            } else {
+                let coreR = s * 0.18
+                let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)
+                ctx.stroke(Path(ellipseIn: coreRect), with: .color(color), style: strokeStyle)
+
+                let rIn = s * 0.31
+                let rOut = s * 0.43
+                for idx in 0..<8 {
+                    let ang = Double(idx) * (.pi / 4.0)
+                    var ray = Path()
+                    ray.move(to: CGPoint(x: cx + CGFloat(cos(ang)) * rIn, y: cy + CGFloat(sin(ang)) * rIn))
+                    ray.addLine(to: CGPoint(x: cx + CGFloat(cos(ang)) * rOut, y: cy + CGFloat(sin(ang)) * rOut))
+                    ctx.stroke(ray, with: .color(color), style: strokeStyle)
+                }
+            }
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}
+
 private struct CottonPaperBackdrop: View {
     let paper: Color
     let ink: Color
