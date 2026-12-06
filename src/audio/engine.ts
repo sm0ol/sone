@@ -251,6 +251,7 @@ export class OpenBrainAudioEngine {
   private config: AudioMixConfig = cloneConfig(MODE_PRESETS.focus);
   private isPlaying = false;
   private neuralBypass = false;
+  private mixWithOtherAudio = false;
   private masterWarmthTilt = 0; // -1 (Warm) .. 0 (Neutral) .. +1 (Crisp)
   private sleepFadeMultiplier = 1; // 1.0 normal .. 0.0 silent sleep fade-out
   private audioOutputRoute: AudioOutputRoute = 'headphones';
@@ -308,6 +309,15 @@ export class OpenBrainAudioEngine {
     // Never fight iOS by auto-resuming a suspended context — sync Sone cleanly to paused instead!
     // (Phone-call/Siri interruptions are handled cleanly by native AudioSessionCoordinator.)
     if (isIOSNativeApp()) {
+      if (this.mixWithOtherAudio) {
+        // When layering under Spotify/podcasts, don't kill Sone on transient route/interruption dips
+        if (this.isPlaying && this.ctx.state === 'suspended') {
+          void this.ctx.resume().catch(() => {
+            // Ignore transient interruption resume errors
+          });
+        }
+        return;
+      }
       if (this.isPlaying && this.ctx.state !== 'running') {
         this.stop();
       }
@@ -402,20 +412,34 @@ export class OpenBrainAudioEngine {
     return audio;
   }
 
-  private primeMobileAudioSession(): void {
-    // 1. iOS Safari 17+ / PWA AudioSession playback category (plays even with Silent switch ON)
-    if (typeof navigator !== 'undefined') {
-      const nav = navigator as NavigatorWithAudioSession;
-      if (nav.audioSession) {
-        try {
-          nav.audioSession.type = 'playback';
-        } catch {
-          // Ignore unsupported audioSession mutation
-        }
-      }
+  private applyWebAudioSessionType(): void {
+    if (typeof navigator === 'undefined') return;
+    const nav = navigator as NavigatorWithAudioSession;
+    if (!nav.audioSession) return;
+    try {
+      // 'ambient' instructs iOS 16.4+ WKWebView's GPU process to mix with Spotify/podcasts
+      // instead of claiming an exclusive playback session that pauses other apps.
+      nav.audioSession.type =
+        this.mixWithOtherAudio && isIOSNativeApp() ? 'ambient' : 'playback';
+    } catch {
+      // Ignore unsupported audioSession mutation
     }
+  }
 
-    // 2. Synchronous unmuted silent <audio> loop unlock for iOS Silent switch & lock-screen keep-alive
+  /**
+   * Switches WebKit's Audio Session API between 'ambient' (mix with Spotify/podcasts on iOS)
+   * and 'playback' (exclusive media playback with Lock Screen controls).
+   */
+  setMixWithOtherAudio(enabled: boolean): void {
+    this.mixWithOtherAudio = Boolean(enabled);
+    this.applyWebAudioSessionType();
+  }
+
+  private primeMobileAudioSession(): void {
+    // 1. iOS Safari 17+ / WKWebView AudioSession category ('ambient' when mixing, 'playback' standalone)
+    this.applyWebAudioSessionType();
+
+    // 2. Synchronous unmuted silent <audio> loop unlock for iOS Silent switch & lock-screen keep-alive (Web PWA only)
     const keepAlive = this.ensureKeepAliveAudio();
     if (keepAlive) {
       try {

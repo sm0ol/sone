@@ -362,6 +362,7 @@ export function App() {
   }, [masterWarmth, setEngineMasterWarmth]);
 
   useEffect(() => {
+    audioEngine.setMixWithOtherAudio(mixWithOtherAudio);
     if (isIOSNative) {
       postNativeMixWithOtherAudio(mixWithOtherAudio);
     }

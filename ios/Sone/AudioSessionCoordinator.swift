@@ -26,6 +26,7 @@ final class AudioSessionCoordinator {
     )
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
+    private var mixKeepAlivePlayer: AVAudioPlayer?
 
     var isMixingWithOthers: Bool { mixWithOthers }
 
@@ -38,6 +39,54 @@ final class AudioSessionCoordinator {
         self.isPlaying = isPlaying
         if isPlaying {
             pausedByInterruption = false
+        }
+        syncMixKeepAlivePlayer()
+    }
+
+    /// Generates a tiny 1-second silent 8 kHz 8-bit PCM WAV buffer in memory.
+    /// Playing this at volume 0 under `.playback + [.mixWithOthers]` keeps iOS background audio
+    /// alive when switching to Spotify or locking the screen while WebKit runs in `'ambient'` mode.
+    private static func makeSilentWavData() -> Data {
+        let sampleRate: UInt32 = 8000
+        let dataSize: UInt32 = sampleRate // 1 second of 8-bit mono silence
+        let chunkSize: UInt32 = 36 + dataSize
+        var data = Data(capacity: 44 + Int(dataSize))
+        func appendLE<T: FixedWidthInteger>(_ val: T) {
+            var le = val.littleEndian
+            withUnsafeBytes(of: &le) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // RIFF
+        appendLE(chunkSize)
+        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // WAVE
+        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // fmt
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(UInt16(1)) // mono
+        appendLE(sampleRate)
+        appendLE(sampleRate) // byteRate
+        appendLE(UInt16(1)) // blockAlign
+        appendLE(UInt16(8)) // bitsPerSample
+        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // data
+        appendLE(dataSize)
+        data.append(Data(repeating: 0x80, count: Int(dataSize))) // exact digital silence
+        return data
+    }
+
+    private func syncMixKeepAlivePlayer() {
+        let shouldRun = isPlaying && mixWithOthers
+        if shouldRun {
+            if mixKeepAlivePlayer == nil {
+                if let player = try? AVAudioPlayer(data: Self.makeSilentWavData()) {
+                    player.numberOfLoops = -1
+                    player.volume = 0.0
+                    mixKeepAlivePlayer = player
+                }
+            }
+            if let player = mixKeepAlivePlayer, !player.isPlaying {
+                player.play()
+            }
+        } else if let player = mixKeepAlivePlayer, player.isPlaying {
+            player.stop()
         }
     }
 
@@ -77,6 +126,7 @@ final class AudioSessionCoordinator {
         if changed {
             configureAndActivateOnce()
         }
+        syncMixKeepAlivePlayer()
     }
 
     func currentOutputRouteKind() -> String {
@@ -93,6 +143,8 @@ final class AudioSessionCoordinator {
     }
 
     func shutdown() {
+        mixKeepAlivePlayer?.stop()
+        mixKeepAlivePlayer = nil
         endBackgroundTransitionTask()
         for token in observers {
             NotificationCenter.default.removeObserver(token)
@@ -213,13 +265,15 @@ final class AudioSessionCoordinator {
         }
         switch type {
         case .began:
-            if isPlaying {
+            if isPlaying && !mixWithOthers {
                 pausedByInterruption = true
                 onRequestPause?()
             }
         case .ended:
             let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
-            if pausedByInterruption && options.contains(.shouldResume) {
+            if mixWithOthers && isPlaying {
+                reactivateAfterInterruption { }
+            } else if pausedByInterruption && options.contains(.shouldResume) {
                 pausedByInterruption = false
                 reactivateAfterInterruption { [weak self] in
                     Task { @MainActor [weak self] in
