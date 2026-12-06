@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { audioEngine } from './audio/engine';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
@@ -113,6 +113,22 @@ const INTENSITY_MAP: Record<
 /** Flip to `true` to re-enable the Audio Lab view, Library modal, and Share controls. */
 const SHOW_EXTENDED_UI: boolean = false;
 
+const IOS_TAB_ORDER: readonly NativeIOSTab[] = [
+  'home',
+  'lab',
+  'seals',
+  'settings',
+];
+
+type DocumentViewTransition = {
+  finished: Promise<void>;
+  skipTransition?: () => void;
+};
+
+type ViewTransitionDocument = Document & {
+  startViewTransition?: (updateCallback: () => void) => DocumentViewTransition;
+};
+
 export function App() {
   const persistence = usePersistence();
   const pip = useDocumentPiP();
@@ -129,6 +145,15 @@ export function App() {
   const [labOpen, setLabOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [iosTab, setIosTab] = useState<NativeIOSTab>('home');
+  const iosTabRef = useRef<NativeIOSTab>('home');
+  const tabScrollYRef = useRef<Record<NativeIOSTab, number>>({
+    home: 0,
+    lab: 0,
+    seals: 0,
+    settings: 0,
+  });
+  const activeTabTransitionRef = useRef<DocumentViewTransition | null>(null);
+  iosTabRef.current = iosTab;
   const [freshStampKey, setFreshStampKey] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const [momentCopied, setMomentCopied] = useState(false);
@@ -1071,6 +1096,7 @@ export function App() {
     togglePomodoro: () => void;
     openLab: () => void;
     setTab: (tab: NativeIOSTab) => void;
+    scrollToTop: () => void;
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
   }>({
     togglePlay: () => {},
@@ -1082,8 +1108,69 @@ export function App() {
     togglePomodoro: () => {},
     openLab: () => {},
     setTab: () => {},
+    scrollToTop: () => {},
     setNotificationPermission: () => {},
   });
+
+  const transitionToIosTab = useCallback((nextTab: NativeIOSTab) => {
+    const prevTab = iosTabRef.current;
+    if (prevTab === nextTab) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const prevScrollY = window.scrollY;
+    tabScrollYRef.current[prevTab] = prevScrollY;
+    const nextScrollY = tabScrollYRef.current[nextTab] ?? 0;
+
+    const prevIdx = IOS_TAB_ORDER.indexOf(prevTab);
+    const nextIdx = IOS_TAB_ORDER.indexOf(nextTab);
+    const direction = nextIdx >= prevIdx ? 'forward' : 'backward';
+
+    const applyTabState = () => {
+      iosTabRef.current = nextTab;
+      setIosTab(nextTab);
+      setLabOpen(false);
+      setLedgerOpen(false);
+      setVaultOpen(false);
+      setSettingsOpen(false);
+    };
+
+    const doc = document as ViewTransitionDocument;
+    if (typeof doc.startViewTransition !== 'function') {
+      applyTabState();
+      window.scrollTo({ top: nextScrollY, behavior: 'instant' as ScrollBehavior });
+      return;
+    }
+
+    activeTabTransitionRef.current?.skipTransition?.();
+
+    const root = document.documentElement;
+    root.dataset.tabDir = direction;
+    root.classList.add('is-ios-tab-transitioning');
+    const pinHeader = prevScrollY < 8 && nextScrollY < 8;
+    if (pinHeader) {
+      root.classList.add('sone-pin-header');
+    } else {
+      root.classList.remove('sone-pin-header');
+    }
+
+    const transition = doc.startViewTransition(() => {
+      flushSync(() => {
+        applyTabState();
+      });
+      window.scrollTo({ top: nextScrollY, behavior: 'instant' as ScrollBehavior });
+    });
+    activeTabTransitionRef.current = transition;
+
+    void transition.finished.finally(() => {
+      if (activeTabTransitionRef.current === transition) {
+        activeTabTransitionRef.current = null;
+        root.classList.remove('is-ios-tab-transitioning', 'sone-pin-header');
+        delete root.dataset.tabDir;
+      }
+    });
+  }, []);
 
   macActionsRef.current = {
     togglePlay: handleTogglePlay,
@@ -1107,19 +1194,16 @@ export function App() {
     },
     openLab: () => {
       if (isIOSNative) {
-        setIosTab('lab');
-        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+        transitionToIosTab('lab');
       } else {
         setLabOpen(true);
       }
     },
     setTab: (tab: NativeIOSTab) => {
-      setIosTab(tab);
-      setLabOpen(false);
-      setLedgerOpen(false);
-      setVaultOpen(false);
-      setSettingsOpen(false);
-      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      transitionToIosTab(tab);
+    },
+    scrollToTop: () => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     setNotificationPermission: (permission) => {
       setNotifPermission(permission);
@@ -1149,6 +1233,7 @@ export function App() {
       togglePomodoro: () => macActionsRef.current.togglePomodoro(),
       openLab: () => macActionsRef.current.openLab(),
       setTab: (tab) => macActionsRef.current.setTab(tab),
+      scrollToTop: () => macActionsRef.current.scrollToTop(),
       setNotificationPermission: (permission) =>
         macActionsRef.current.setNotificationPermission(permission),
     });
@@ -1257,6 +1342,7 @@ export function App() {
             postNativeHaptic('tap');
             setSettingsOpen((prev) => !prev);
           }}
+          hideSettingsTrigger={isIOSNative}
           settingsOpen={settingsOpen}
           onShareUrl={() => {
             void handleShareUrl();
@@ -1282,7 +1368,7 @@ export function App() {
         <LabModal
           open={true}
           inlinePage={true}
-          onOpenChange={() => setIosTab('home')}
+          onOpenChange={() => transitionToIosTab('home')}
           config={audio.config}
           telemetry={audio.telemetry}
           isPlaying={audio.isPlaying}
@@ -1321,8 +1407,25 @@ export function App() {
         <LedgerSheet
           open={true}
           inlinePage={true}
-          onOpenChange={() => setIosTab('home')}
+          onOpenChange={() => transitionToIosTab('home')}
           stats={persistence.stats}
+        />
+      ) : isIOSNative && iosTab === 'settings' ? (
+        <SettingsDialog
+          open={true}
+          inlinePage={true}
+          onOpenChange={() => transitionToIosTab('home')}
+          isIOSNative={isIOSNative}
+          notificationsSupported={notificationsSupported}
+          notificationsDenied={notificationsDenied}
+          notificationsEnabled={notificationsEnabled}
+          onToggleNotifications={() => {
+            void handleToggleNotifications();
+          }}
+          liveActivitiesEnabled={liveActivitiesEnabled}
+          onToggleLiveActivities={handleToggleLiveActivities}
+          autoRelaxOnBreak={autoRelaxOnBreak}
+          onToggleAutoRelax={handleSetAutoRelaxOnBreak}
         />
       ) : activeView === 'sanctuary' ? (
         <SanctuaryView
@@ -1349,7 +1452,7 @@ export function App() {
           onSkipPhase={handleSkipPhase}
           onOpenLab={() => {
             if (isIOSNative) {
-              setIosTab('lab');
+              transitionToIosTab('lab');
             } else {
               setLabOpen(true);
             }
@@ -1506,6 +1609,22 @@ export function App() {
             onOpenChange={setLedgerOpen}
             stats={persistence.stats}
           />
+
+          <SettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            isIOSNative={isIOSNative}
+            notificationsSupported={notificationsSupported}
+            notificationsDenied={notificationsDenied}
+            notificationsEnabled={notificationsEnabled}
+            onToggleNotifications={() => {
+              void handleToggleNotifications();
+            }}
+            liveActivitiesEnabled={liveActivitiesEnabled}
+            onToggleLiveActivities={handleToggleLiveActivities}
+            autoRelaxOnBreak={autoRelaxOnBreak}
+            onToggleAutoRelax={handleSetAutoRelaxOnBreak}
+          />
         </>
       ) : null}
 
@@ -1524,22 +1643,6 @@ export function App() {
             pip.container,
           )
         : null}
-
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        isIOSNative={isIOSNative}
-        notificationsSupported={notificationsSupported}
-        notificationsDenied={notificationsDenied}
-        notificationsEnabled={notificationsEnabled}
-        onToggleNotifications={() => {
-          void handleToggleNotifications();
-        }}
-        liveActivitiesEnabled={liveActivitiesEnabled}
-        onToggleLiveActivities={handleToggleLiveActivities}
-        autoRelaxOnBreak={autoRelaxOnBreak}
-        onToggleAutoRelax={handleSetAutoRelaxOnBreak}
-      />
 
       <VaultDialog
         open={SHOW_EXTENDED_UI && vaultOpen}

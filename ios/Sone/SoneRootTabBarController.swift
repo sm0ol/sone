@@ -61,6 +61,12 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         systemImage: "seal",
         selectedImage: "seal.fill"
     )
+    private let settingsVC = SoneTabHostViewController(
+        tabSlug: "settings",
+        title: "Settings",
+        systemImage: "gearshape",
+        selectedImage: "gearshape.fill"
+    )
 
     private lazy var miniPlayerView: GlassMiniPlayerView = {
         let v = GlassMiniPlayerView()
@@ -108,7 +114,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
 
         webEngine.loadViewIfNeeded()
 
-        viewControllers = [homeVC, labVC, sealsVC]
+        viewControllers = [homeVC, labVC, sealsVC, settingsVC]
         selectedIndex = 0
         homeVC.loadViewIfNeeded()
         homeVC.attachWebView(webEngine.webView)
@@ -156,9 +162,19 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
             switch slug {
             case "lab": selectTabIndex(1)
             case "seals": selectTabIndex(2)
+            case "settings": selectTabIndex(3)
             default: selectTabIndex(0)
             }
         }
+    }
+
+    private func attachWebViewWithoutFlash(to hostVC: SoneTabHostViewController) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        hostVC.loadViewIfNeeded()
+        hostVC.view.backgroundColor = UIColor(soneHex: currentPaperHex)
+        hostVC.attachWebView(webEngine.webView)
+        CATransaction.commit()
     }
 
     private func selectTabIndex(_ index: Int) {
@@ -166,8 +182,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         selectedIndex = index
         let targetVC = vcs[index]
         if let hostVC = targetVC as? SoneTabHostViewController {
-            hostVC.loadViewIfNeeded()
-            hostVC.attachWebView(webEngine.webView)
+            attachWebViewWithoutFlash(to: hostVC)
             webEngine.selectTab(hostVC.tabSlug)
             updateBottomAccessory(for: hostVC.tabSlug, animated: true)
         }
@@ -175,11 +190,19 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
 
     // MARK: - UITabBarControllerDelegate
 
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+        if viewController === selectedViewController {
+            webEngine.triggerHaptic("tick")
+            webEngine.scrollToTop()
+            return false
+        }
+        return true
+    }
+
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         guard let hostVC = viewController as? SoneTabHostViewController else { return }
-        hostVC.loadViewIfNeeded()
-        hostVC.attachWebView(webEngine.webView)
-        webEngine.triggerHaptic("tap")
+        attachWebViewWithoutFlash(to: hostVC)
+        webEngine.triggerHaptic("tab")
         webEngine.selectTab(hostVC.tabSlug)
         updateBottomAccessory(for: hostVC.tabSlug, animated: true)
     }
@@ -229,6 +252,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
                 self.homeVC.viewIfLoaded?.backgroundColor = targetPaper
                 self.labVC.viewIfLoaded?.backgroundColor = targetPaper
                 self.sealsVC.viewIfLoaded?.backgroundColor = targetPaper
+                self.settingsVC.viewIfLoaded?.backgroundColor = targetPaper
             }
         }
     }

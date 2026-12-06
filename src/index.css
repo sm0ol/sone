@@ -988,3 +988,227 @@ html.is-macos-app header.sone-app-header {
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(38, 36, 32, 0.4);
 }
+
+/* ============================================================================
+   Native iOS 120Hz Folio Depth Tab Transitions (View Transitions API)
+   - Pinned SoneHeader stays motionless like a native UINavigationBar at top.
+   - Outgoing folio recedes in Z-depth with capillary ink blur.
+   - Incoming folio glides into place on an Apple critically-damped spring curve.
+   ============================================================================ */
+
+html.sone-pin-header .sone-app-header {
+  view-transition-name: sone-header;
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(sone-header) {
+  z-index: 30;
+  animation: none;
+}
+
+::view-transition-old(sone-header) {
+  display: none;
+}
+
+::view-transition-new(sone-header) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.is-ios-tab-transitioning::view-transition-group(root) {
+  animation: none;
+}
+
+html.is-ios-tab-transitioning::view-transition-image-pair(root) {
+  isolation: auto;
+}
+
+html.is-ios-tab-transitioning::view-transition-old(root),
+html.is-ios-tab-transitioning::view-transition-new(root) {
+  mix-blend-mode: normal;
+  transform-origin: 50% 42%;
+  will-change: transform, opacity, filter;
+}
+
+html.is-ios-tab-transitioning::view-transition-old(root) {
+  z-index: 1;
+}
+
+html.is-ios-tab-transitioning::view-transition-new(root) {
+  z-index: 2;
+}
+
+/* Forward (Home -> Lab -> Seals -> Settings) */
+html.is-ios-tab-transitioning[data-tab-dir='forward']::view-transition-old(root) {
+  animation: sone-folio-out-left 340ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+html.is-ios-tab-transitioning[data-tab-dir='forward']::view-transition-new(root) {
+  animation: sone-folio-in-right 430ms
+    linear(
+      0,
+      0.011,
+      0.043,
+      0.094,
+      0.16,
+      0.238,
+      0.324,
+      0.414,
+      0.504,
+      0.592,
+      0.675,
+      0.75,
+      0.817,
+      0.874,
+      0.921,
+      0.958,
+      0.985,
+      1.003,
+      1.013,
+      1.017,
+      1.016,
+      1.013,
+      1.009,
+      1.005,
+      1.002,
+      1,
+      0.999,
+      0.999,
+      1
+    )
+    both;
+}
+
+/* Backward (Settings -> Seals -> Lab -> Home) */
+html.is-ios-tab-transitioning[data-tab-dir='backward']::view-transition-old(root) {
+  animation: sone-folio-out-right 340ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+html.is-ios-tab-transitioning[data-tab-dir='backward']::view-transition-new(root) {
+  animation: sone-folio-in-left 430ms
+    linear(
+      0,
+      0.011,
+      0.043,
+      0.094,
+      0.16,
+      0.238,
+      0.324,
+      0.414,
+      0.504,
+      0.592,
+      0.675,
+      0.75,
+      0.817,
+      0.874,
+      0.921,
+      0.958,
+      0.985,
+      1.003,
+      1.013,
+      1.017,
+      1.016,
+      1.013,
+      1.009,
+      1.005,
+      1.002,
+      1,
+      0.999,
+      0.999,
+      1
+    )
+    both;
+}
+
+@keyframes sone-folio-out-left {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    filter: blur(0px) brightness(1);
+  }
+  to {
+    transform: translate3d(-18%, 0, 0) scale(0.956);
+    opacity: 0;
+    filter: blur(2.5px) brightness(0.96);
+  }
+}
+
+@keyframes sone-folio-in-right {
+  0% {
+    transform: translate3d(26%, 0, 0) scale(0.982);
+    opacity: 0;
+    filter: blur(2px);
+  }
+  30% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+
+@keyframes sone-folio-out-right {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    filter: blur(0px) brightness(1);
+  }
+  to {
+    transform: translate3d(18%, 0, 0) scale(0.956);
+    opacity: 0;
+    filter: blur(2.5px) brightness(0.96);
+  }
+}
+
+@keyframes sone-folio-in-left {
+  0% {
+    transform: translate3d(-26%, 0, 0) scale(0.982);
+    opacity: 0;
+    filter: blur(2px);
+  }
+  30% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.is-ios-tab-transitioning[data-tab-dir='forward']::view-transition-old(root),
+  html.is-ios-tab-transitioning[data-tab-dir='backward']::view-transition-old(root) {
+    animation: sone-folio-fade-out 150ms ease both;
+  }
+
+  html.is-ios-tab-transitioning[data-tab-dir='forward']::view-transition-new(root),
+  html.is-ios-tab-transitioning[data-tab-dir='backward']::view-transition-new(root) {
+    animation: sone-folio-fade-in 170ms ease both;
+  }
+}
+
+@keyframes sone-folio-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes sone-folio-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

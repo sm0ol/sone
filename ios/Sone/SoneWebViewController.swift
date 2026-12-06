@@ -75,12 +75,16 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     func selectTab(_ tab: String) {
         let safeTab: String
         switch tab {
-        case "lab", "seals":
+        case "lab", "seals", "settings":
             safeTab = tab
         default:
             safeTab = "home"
         }
         callBridge("setTab('\(safeTab)')")
+    }
+
+    func scrollToTop() {
+        callBridge("scrollToTop()")
     }
 
     func triggerHaptic(_ kind: String) {

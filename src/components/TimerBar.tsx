@@ -52,6 +52,7 @@ interface SoneHeaderProps {
   labOpen?: boolean;
   activeLabCustomCount?: number;
   onOpenSettings?: () => void;
+  hideSettingsTrigger?: boolean;
   settingsOpen?: boolean;
   onShareUrl: () => void;
   shareCopied: boolean;
@@ -103,6 +104,7 @@ export function SoneHeader({
   labOpen = false,
   activeLabCustomCount = 0,
   onOpenSettings,
+  hideSettingsTrigger = false,
   settingsOpen = false,
   onShareUrl,
   shareCopied,
@@ -542,7 +544,7 @@ export function SoneHeader({
               />
             ) : null}
 
-            {onOpenSettings ? (
+            {onOpenSettings && !hideSettingsTrigger ? (
               <button
                 type="button"
                 onClick={onOpenSettings}

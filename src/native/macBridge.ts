@@ -2,8 +2,8 @@ import type { TimerPhase } from '../hooks/useTimer';
 import type { MentalMode, TimerMode } from '../types/audio';
 
 export type NativePlatform = 'web' | 'macos' | 'ios';
-export type NativeHapticKind = 'tick' | 'tap' | 'seal' | 'success';
-export type NativeIOSTab = 'home' | 'lab' | 'seals';
+export type NativeHapticKind = 'tick' | 'tap' | 'tab' | 'seal' | 'success';
+export type NativeIOSTab = 'home' | 'lab' | 'seals' | 'settings';
 
 interface NativeWebKitWindow extends Window {
   __SONE_PLATFORM__?: NativePlatform;
@@ -24,6 +24,7 @@ interface NativeWebKitWindow extends Window {
     togglePomodoro: () => void;
     openLab: () => void;
     setTab: (tab: NativeIOSTab) => void;
+    scrollToTop: () => void;
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
   };
 }
@@ -36,7 +37,12 @@ const VALID_MODES: readonly MentalMode[] = [
   'adhd-gamma',
 ];
 
-const VALID_IOS_TABS: readonly NativeIOSTab[] = ['home', 'lab', 'seals'];
+const VALID_IOS_TABS: readonly NativeIOSTab[] = [
+  'home',
+  'lab',
+  'seals',
+  'settings',
+];
 
 export function getNativePlatform(): NativePlatform {
   if (typeof window === 'undefined') return 'web';
@@ -96,6 +102,7 @@ export interface MacBridgeActions {
   togglePomodoro: () => void;
   openLab: () => void;
   setTab?: (tab: NativeIOSTab) => void;
+  scrollToTop?: () => void;
   setNotificationPermission?: (permission: 'default' | 'granted' | 'denied') => void;
 }
 
@@ -203,6 +210,9 @@ export function registerMacBridgeActions(
       if ((VALID_IOS_TABS as readonly string[]).includes(tab)) {
         actions.setTab?.(tab);
       }
+    },
+    scrollToTop: () => {
+      actions.scrollToTop?.();
     },
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => {
       if (
