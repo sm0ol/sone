@@ -43,7 +43,7 @@ export interface EncryptedSyncEnvelope {
 
 const SYNC_PHRASE_KEY = 'sone:sync-phrase';
 const DEVICE_ID_KEY = 'sone:device-id';
-const PROD_SYNC_ORIGIN = 'https://sone.srob.dev';
+const PROD_SYNC_ORIGIN = 'https://sone.audio';
 
 const ALL_MODES: readonly MentalMode[] = [
   'pure',
