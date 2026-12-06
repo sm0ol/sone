@@ -6,6 +6,7 @@ node_modules/
 dist/
 dist-ssr/
 dist-mac/
+scripts/audio-eval/out/
 macos/.build/
 ios/Sone/WebDist/
 ios/build/

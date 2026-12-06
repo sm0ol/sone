@@ -3,12 +3,15 @@ import type { HarmonyInfo } from './ambientSynth';
 import type { SampleLoader } from './sampleLoader';
 import {
   clamp,
-  createReverbImpulseResponse,
+  createModulatedReverbBus,
+  createStereoPannerPool,
   createWarmSaturationCurve,
   getKeyDefinition,
   midiToHz,
   normalizeKeyIndex,
   smoothParam,
+  type ModulatedReverbBus,
+  type StereoPannerPool,
 } from './utils';
 
 interface LofiChord {
@@ -372,19 +375,20 @@ export class LofiSynth {
   private readonly sampleLoader?: SampleLoader;
   private readonly outputNode: GainNode;
 
-  // Felt Piano bus (warm muted upright piano shaping -> preTapeBus + cozy studio reverb)
+  // Felt Piano bus (warm muted upright piano shaping -> preTapeBus + cozy modulated studio reverb)
   private readonly pianoBus: GainNode;
+  private readonly pianoPannerPool: StereoPannerPool;
   private readonly pianoWarmBody: BiquadFilterNode;
   private readonly pianoFeltFilter: BiquadFilterNode;
 
-  // Rhodes bus (subtle slow stereo width + plate reverb, zero wobbly tremolo)
+  // Rhodes bus (subtle slow stereo width + modulated plate reverb, zero wobbly tremolo)
   private readonly rhodesBus: GainNode;
+  private readonly rhodesPannerPool: StereoPannerPool;
   private readonly rhodesChorusDelay: DelayNode;
   private readonly rhodesChorusLfo: OscillatorNode;
   private readonly rhodesChorusDepth: GainNode;
   private readonly rhodesChorusWet: GainNode;
-  private readonly rhodesReverb: ConvolverNode;
-  private readonly rhodesReverbWet: GainNode;
+  private readonly rhodesReverbBus: ModulatedReverbBus;
 
   private readonly bassBus: GainNode;
   private readonly bassWarmFilter: BiquadFilterNode;
@@ -457,6 +461,7 @@ export class LofiSynth {
     // 1. Warm Felt Piano chain (cozy muted upright felt timbre)
     this.pianoBus = ctx.createGain();
     this.pianoBus.gain.value = 0.78;
+    this.pianoPannerPool = createStereoPannerPool(ctx, this.pianoBus, 0.36, 9);
 
     this.pianoWarmBody = ctx.createBiquadFilter();
     this.pianoWarmBody.type = 'peaking';
@@ -466,12 +471,13 @@ export class LofiSynth {
 
     this.pianoFeltFilter = ctx.createBiquadFilter();
     this.pianoFeltFilter.type = 'lowpass';
-    this.pianoFeltFilter.frequency.value = 1850;
+    this.pianoFeltFilter.frequency.value = 1750;
     this.pianoFeltFilter.Q.value = 0.55;
 
-    // 2. Smooth Rhodes chain: subtle slow stereo width + shared warm studio plate reverb
+    // 2. Smooth Rhodes chain: subtle slow stereo width + shared warm modulated studio plate reverb
     this.rhodesBus = ctx.createGain();
     this.rhodesBus.gain.value = 0.72;
+    this.rhodesPannerPool = createStereoPannerPool(ctx, this.rhodesBus, 0.36, 9);
 
     this.rhodesChorusDelay = ctx.createDelay(0.05);
     this.rhodesChorusDelay.delayTime.value = 0.014;
@@ -489,12 +495,15 @@ export class LofiSynth {
     this.rhodesChorusLfo.connect(this.rhodesChorusDepth);
     this.rhodesChorusDepth.connect(this.rhodesChorusDelay.delayTime);
 
-    // Warm studio plate reverb shared cleanly by Felt Piano & Rhodes
-    this.rhodesReverb = ctx.createConvolver();
-    this.rhodesReverb.buffer = createReverbImpulseResponse(ctx, 2.2, 2.6, 3400);
-
-    this.rhodesReverbWet = ctx.createGain();
-    this.rhodesReverbWet.gain.value = 0.38;
+    // Warm modulated studio plate reverb (240 Hz HPF keeps low-mid bass/piano mud out of tail)
+    this.rhodesReverbBus = createModulatedReverbBus(ctx, {
+      durationSec: 2.35,
+      decay: 2.55,
+      lowpassHz: 3800,
+      highpassHz: 240,
+      initialWet: 0.36,
+      modDepthSec: 0.00075,
+    });
 
     // 3. Warm Bass bus
     this.bassBus = ctx.createGain();
@@ -502,16 +511,16 @@ export class LofiSynth {
 
     this.bassWarmFilter = ctx.createBiquadFilter();
     this.bassWarmFilter.type = 'lowpass';
-    this.bassWarmFilter.frequency.value = 450;
+    this.bassWarmFilter.frequency.value = 430;
     this.bassWarmFilter.Q.value = 0.65;
 
     // 4. Dusty Drum bus
     this.drumBus = ctx.createGain();
-    this.drumBus.gain.value = 0.64;
+    this.drumBus.gain.value = 0.6;
 
     this.drumDustFilter = ctx.createBiquadFilter();
     this.drumDustFilter.type = 'lowpass';
-    this.drumDustFilter.frequency.value = 5200;
+    this.drumDustFilter.frequency.value = 3600;
     this.drumDustFilter.Q.value = 0.55;
 
     // 5. Master tape chain (< 2.5 cents silky analog micro-drift, zero vibrato wobble)
@@ -540,21 +549,20 @@ export class LofiSynth {
     this.warmthFilter.frequency.value = 3200;
     this.warmthFilter.Q.value = 0.62;
 
-    // Wire Felt Piano chain -> preTapeBus + lush studio reverb
+    // Wire Felt Piano chain -> preTapeBus + lush modulated studio reverb
     this.pianoBus.connect(this.pianoWarmBody);
     this.pianoWarmBody.connect(this.pianoFeltFilter);
     this.pianoFeltFilter.connect(this.preTapeBus);
-    this.pianoFeltFilter.connect(this.rhodesReverb);
+    this.pianoFeltFilter.connect(this.rhodesReverbBus.input);
 
-    // Wire Rhodes chain -> preTapeBus + chorus + reverb
+    // Wire Rhodes chain -> preTapeBus + chorus + modulated reverb
     this.rhodesBus.connect(this.preTapeBus);
     this.rhodesBus.connect(this.rhodesChorusDelay);
     this.rhodesChorusDelay.connect(this.rhodesChorusWet);
     this.rhodesChorusWet.connect(this.preTapeBus);
-    this.rhodesBus.connect(this.rhodesReverb);
+    this.rhodesBus.connect(this.rhodesReverbBus.input);
 
-    this.rhodesReverb.connect(this.rhodesReverbWet);
-    this.rhodesReverbWet.connect(this.preTapeBus);
+    this.rhodesReverbBus.wetGain.connect(this.preTapeBus);
 
     // Wire Bass & Drums -> preTapeBus
     this.bassBus.connect(this.bassWarmFilter);
@@ -650,6 +658,7 @@ export class LofiSynth {
     if (!this.started) {
       this.rhodesChorusLfo.start(now);
       this.wowLfo.start(now);
+      this.rhodesReverbBus.start(now);
       this.started = true;
     }
 
@@ -1212,10 +1221,6 @@ export class LofiSynth {
     pan: number
   ): void {
     if (this.sampleLoader?.hasInstrument('piano')) {
-      const panner = this.ctx.createStereoPanner();
-      panner.pan.setValueAtTime(pan, startTime);
-      panner.connect(this.pianoBus);
-
       const detuneCents = (Math.random() - 0.5) * 3.5;
       const played = this.sampleLoader.playNote(
         'piano',
@@ -1223,16 +1228,13 @@ export class LofiSynth {
         startTime,
         0.19 * velocity,
         durationSec,
-        panner,
-        detuneCents
+        this.pianoPannerPool.pick(pan),
+        detuneCents,
+        velocity
       );
       if (played) {
-        setTimeout(() => {
-          panner.disconnect();
-        }, (durationSec + 0.9) * 1000);
         return;
       }
-      panner.disconnect();
     }
 
     // Graceful fallback to Rhodes sample or warm FM piano before piano samples decode
@@ -1247,26 +1249,16 @@ export class LofiSynth {
     pan: number
   ): void {
     if (!this.sampleLoader?.hasInstrument('shimmer')) return;
-    const panner = this.ctx.createStereoPanner();
-    panner.pan.setValueAtTime(pan, startTime);
-    panner.connect(this.rhodesBus);
-
-    const played = this.sampleLoader.playNote(
+    this.sampleLoader.playNote(
       'shimmer',
       midi,
       startTime,
-      0.11 * velocity,
+      0.1 * velocity,
       durationSec,
-      panner,
-      (Math.random() - 0.5) * 4
+      this.rhodesPannerPool.pick(pan),
+      (Math.random() - 0.5) * 4,
+      velocity * 0.85
     );
-    if (played) {
-      setTimeout(() => {
-        panner.disconnect();
-      }, (durationSec + 1.1) * 1000);
-    } else {
-      panner.disconnect();
-    }
   }
 
   private triggerRhodesNote(
@@ -1278,10 +1270,6 @@ export class LofiSynth {
   ): void {
     // 1. Sample-first real FluidR3 Rhodes electric piano
     if (this.sampleLoader?.hasInstrument('rhodes')) {
-      const panner = this.ctx.createStereoPanner();
-      panner.pan.setValueAtTime(pan, startTime);
-      panner.connect(this.rhodesBus);
-
       const detuneCents = (Math.random() - 0.5) * 3.2;
       const played = this.sampleLoader.playNote(
         'rhodes',
@@ -1289,16 +1277,13 @@ export class LofiSynth {
         startTime,
         0.16 * velocity,
         durationSec,
-        panner,
-        detuneCents
+        this.rhodesPannerPool.pick(pan),
+        detuneCents,
+        velocity
       );
       if (played) {
-        setTimeout(() => {
-          panner.disconnect();
-        }, (durationSec + 0.8) * 1000);
         return;
       }
-      panner.disconnect();
     }
 
     // 2. Warm FM/additive Rhodes fallback before sample buffers finish decoding
@@ -1428,19 +1413,18 @@ export class LofiSynth {
 
   private triggerKick(startTime: number, velocity: number, softnessHz: number): void {
     if (this.sampleLoader?.hasDrum('kick')) {
-      const rate = 0.96 + Math.random() * 0.05;
-      if (softnessHz < 190) {
-        const lp = this.ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(softnessHz, startTime);
-        lp.connect(this.drumBus);
-        if (this.sampleLoader.playDrum('kick', startTime, 0.46 * velocity, lp, rate)) {
-          setTimeout(() => lp.disconnect(), 600);
-          return;
-        }
-        lp.disconnect();
-      } else if (
-        this.sampleLoader.playDrum('kick', startTime, 0.5 * velocity, this.drumBus, rate)
+      const rate = 0.94 + Math.random() * 0.08;
+      // Velocity-mapped kick warmth so ghost kicks sound softly felted
+      const lpHz = softnessHz < 190 ? softnessHz : 220 + velocity * 340;
+      if (
+        this.sampleLoader.playDrum(
+          'kick',
+          startTime,
+          (softnessHz < 190 ? 0.45 : 0.48) * velocity,
+          this.drumBus,
+          rate,
+          lpHz
+        )
       ) {
         return;
       }
@@ -1476,8 +1460,19 @@ export class LofiSynth {
   }
 
   private triggerSnare(startTime: number, velocity: number): void {
-    const rate = 0.94 + Math.random() * 0.07;
-    if (this.sampleLoader?.playDrum('snare', startTime, 0.32 * velocity, this.drumBus, rate)) {
+    const rate = 0.92 + Math.random() * 0.1;
+    // Soft ghost snares drop warmly to ~2.4 kHz; full hits stay crisp & woody up to ~5.6 kHz
+    const snareLpHz = 2200 + velocity * 3400 + (Math.random() - 0.5) * 320;
+    if (
+      this.sampleLoader?.playDrum(
+        'snare',
+        startTime,
+        0.31 * velocity,
+        this.drumBus,
+        rate,
+        snareLpHz
+      )
+    ) {
       return;
     }
 
@@ -1538,8 +1533,18 @@ export class LofiSynth {
   }
 
   private triggerRim(startTime: number, velocity: number): void {
-    const rate = 0.95 + Math.random() * 0.09;
-    if (this.sampleLoader?.playDrum('rim', startTime, 0.22 * velocity, this.drumBus, rate)) {
+    const rate = 0.93 + Math.random() * 0.12;
+    const rimLpHz = 2800 + velocity * 3000 + (Math.random() - 0.5) * 280;
+    if (
+      this.sampleLoader?.playDrum(
+        'rim',
+        startTime,
+        0.21 * velocity,
+        this.drumBus,
+        rate,
+        rimLpHz
+      )
+    ) {
       return;
     }
 
@@ -1564,14 +1569,17 @@ export class LofiSynth {
   }
 
   private triggerClosedHat(startTime: number, velocity: number): void {
-    const rate = 0.96 + Math.random() * 0.08;
+    const rate = 0.94 + Math.random() * 0.11;
+    // Open natural hi-hat air (4.6–8.8 kHz) while keeping ghost hits softly tucked
+    const hatLpHz = 4600 + velocity * 4200 + (Math.random() - 0.5) * 450;
     if (
       this.sampleLoader?.playDrum(
         'hatClosed',
         startTime,
-        0.15 * velocity,
+        0.14 * velocity,
         this.drumBus,
-        rate
+        rate,
+        hatLpHz
       )
     ) {
       return;
@@ -1614,14 +1622,16 @@ export class LofiSynth {
   }
 
   private triggerOpenHat(startTime: number, velocity: number): void {
-    const rate = 0.95 + Math.random() * 0.06;
+    const rate = 0.93 + Math.random() * 0.09;
+    const hatLpHz = 5200 + velocity * 3800;
     if (
       this.sampleLoader?.playDrum(
         'hatOpen',
         startTime,
         0.12 * velocity,
         this.drumBus,
-        rate
+        rate,
+        hatLpHz
       )
     ) {
       return;
@@ -1668,12 +1678,12 @@ export class LofiSynth {
     );
     const cutoff = 950 * Math.pow(6800 / 950, effectiveBright);
     smoothParam(this.warmthFilter.frequency, cutoff, now, tau);
-    // Warm felt-piano cutoff stays velvety & intimate (1050 Hz dark -> 3100 Hz airy felt)
-    const feltCutoff = 1050 * Math.pow(3100 / 1050, effectiveBright);
+    // Warm felt-piano cutoff stays velvety & intimate yet open (1450 Hz dark -> 4400 Hz airy felt)
+    const feltCutoff = 1450 * Math.pow(4400 / 1450, effectiveBright);
     smoothParam(this.pianoFeltFilter.frequency, feltCutoff, now, tau);
     smoothParam(
       this.drumDustFilter.frequency,
-      3600 + effectiveBright * 3400,
+      3800 + effectiveBright * 3600,
       now,
       tau
     );
@@ -1699,16 +1709,17 @@ export class LofiSynth {
       }
     }
 
+    this.pianoPannerPool.dispose();
     this.pianoBus.disconnect();
     this.pianoWarmBody.disconnect();
     this.pianoFeltFilter.disconnect();
+    this.rhodesPannerPool.dispose();
     this.rhodesBus.disconnect();
     this.rhodesChorusDelay.disconnect();
     this.rhodesChorusLfo.disconnect();
     this.rhodesChorusDepth.disconnect();
     this.rhodesChorusWet.disconnect();
-    this.rhodesReverb.disconnect();
-    this.rhodesReverbWet.disconnect();
+    this.rhodesReverbBus.dispose();
     this.bassBus.disconnect();
     this.bassWarmFilter.disconnect();
     this.drumBus.disconnect();

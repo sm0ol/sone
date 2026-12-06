@@ -202,6 +202,8 @@ export class SampleLoader {
 
   /**
    * Plays a pitch-shifted melodic sample from the nearest stored MIDI sample.
+   * Uses velocity-sensitive attack softening & optional warm low-pass rolloff on soft hits
+   * so single-layer samples feel dynamically expressive rather than brittle.
    * Returns `true` if scheduled from decoded sample, or `false` to trigger synth fallback.
    */
   playNote(
@@ -211,7 +213,8 @@ export class SampleLoader {
     gain: number,
     duration: number,
     dest: AudioNode,
-    detuneCents = 0
+    detuneCents = 0,
+    velocityNorm = 0.72
   ): boolean {
     if (this.disposed) return false;
     const pool = this.instruments[instrument];
@@ -231,6 +234,7 @@ export class SampleLoader {
     const playbackRate = Math.pow(2, (midi - nearest.midi) / 12);
     const safeGain = Math.max(0.0001, gain);
     const safeDuration = Math.max(0.08, duration);
+    const vel = Math.min(1, Math.max(0.1, Number.isFinite(velocityNorm) ? velocityNorm : 0.72));
 
     const src = this.ctx.createBufferSource();
     src.buffer = nearest.buffer;
@@ -240,15 +244,24 @@ export class SampleLoader {
     }
 
     const env = this.ctx.createGain();
-    const attack = instrument === 'shimmer' ? 0.022 : instrument === 'piano' ? 0.01 : 0.008;
+    const baseAttack =
+      instrument === 'shimmer'
+        ? 0.025
+        : instrument === 'piano'
+          ? 0.011
+          : instrument === 'bass'
+            ? 0.01
+            : 0.01;
+    // Soft hits bloom slightly more gently without blurring note clarity
+    const attack = baseAttack * (1.3 - 0.45 * vel);
     const release =
       instrument === 'shimmer'
-        ? 0.65
+        ? 0.8
         : instrument === 'bass'
-          ? 0.14
+          ? 0.16
           : instrument === 'piano'
-            ? 0.42
-            : 0.34;
+            ? 0.48
+            : 0.38;
     const effectiveBufferSec = nearest.buffer.duration / Math.max(0.25, playbackRate);
     const noteEnd = Math.min(startTime + safeDuration + release, startTime + effectiveBufferSec);
     const releaseStart = Math.max(startTime + attack + 0.02, noteEnd - release);
@@ -258,13 +271,30 @@ export class SampleLoader {
     env.gain.setValueAtTime(safeGain, releaseStart);
     env.gain.exponentialRampToValueAtTime(0.0001, Math.max(releaseStart + 0.03, noteEnd));
 
-    src.connect(env);
+    // Gentle velocity-to-timbre softening only on genuinely soft (pp) touches, preserving open clarity
+    const needsSoftLp = instrument !== 'bass' && vel < 0.58;
+    let softLp: BiquadFilterNode | null = null;
+    if (needsSoftLp) {
+      softLp = this.ctx.createBiquadFilter();
+      softLp.type = 'lowpass';
+      const minCut = instrument === 'shimmer' ? 3000 : 2500;
+      const maxCut = instrument === 'shimmer' ? 7600 : 6800;
+      const cut = minCut * Math.pow(maxCut / minCut, vel / 0.58);
+      softLp.frequency.setValueAtTime(cut, startTime);
+      softLp.Q.setValueAtTime(0.55, startTime);
+      src.connect(softLp);
+      softLp.connect(env);
+    } else {
+      src.connect(env);
+    }
+
     env.connect(dest);
 
     src.start(startTime);
     src.stop(Math.max(releaseStart + 0.05, noteEnd + 0.04));
     src.onended = () => {
       src.disconnect();
+      softLp?.disconnect();
       env.disconnect();
     };
 
@@ -272,15 +302,16 @@ export class SampleLoader {
   }
 
   /**
-   * Plays a decoded acoustic drum one-shot sample.
-   * Returns `true` if scheduled, or `false` to trigger synthesized drum fallback.
+   * Plays a decoded acoustic drum one-shot sample with optional transient/tone softening
+   * to prevent machine-gun ear fatigue across long sessions.
    */
   playDrum(
     kind: SampleDrum,
     time: number,
     gain: number,
     dest: AudioNode,
-    playbackRate = 1
+    playbackRate = 1,
+    toneLpHz?: number
   ): boolean {
     if (this.disposed) return false;
     const buffer = this.drums[kind];
@@ -294,14 +325,29 @@ export class SampleLoader {
     }
 
     const env = this.ctx.createGain();
-    env.gain.setValueAtTime(Math.max(0.0001, gain), startTime);
+    const safeGain = Math.max(0.0001, gain);
+    // Tiny 2.5ms anti-click micro-attack cushions brittle sample transients without losing pocket
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.0025);
 
-    src.connect(env);
+    let lp: BiquadFilterNode | null = null;
+    if (toneLpHz !== undefined && Number.isFinite(toneLpHz) && toneLpHz > 80) {
+      lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(toneLpHz, startTime);
+      lp.Q.setValueAtTime(0.6, startTime);
+      src.connect(lp);
+      lp.connect(env);
+    } else {
+      src.connect(env);
+    }
+
     env.connect(dest);
 
     src.start(startTime);
     src.onended = () => {
       src.disconnect();
+      lp?.disconnect();
       env.disconnect();
     };
 

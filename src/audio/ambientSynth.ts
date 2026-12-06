@@ -2,11 +2,14 @@ import type { AmbientChapterSetting } from '../types/audio';
 import type { SampleLoader } from './sampleLoader';
 import {
   clamp,
-  createReverbImpulseResponse,
+  createModulatedReverbBus,
+  createStereoPannerPool,
   getKeyDefinition,
   midiToHz,
   normalizeKeyIndex,
   smoothParam,
+  type ModulatedReverbBus,
+  type StereoPannerPool,
 } from './utils';
 
 interface AmbientChord {
@@ -277,16 +280,17 @@ export class AmbientSynth {
   private readonly droneEnvelopeGain: GainNode;
   private readonly droneFilter: BiquadFilterNode;
 
-  // Floating Rhodes cloud & melodic contour buses
+  // Floating Rhodes cloud & melodic contour buses + zero-allocation stereo panner pools
   private readonly rhodesCloudBus: GainNode;
   private readonly rhodesCloudFilter: BiquadFilterNode;
+  private readonly rhodesPannerPool: StereoPannerPool;
   private readonly shimmerBus: GainNode;
   private readonly shimmerWarmFilter: BiquadFilterNode;
+  private readonly shimmerPannerPool: StereoPannerPool;
 
-  // Shared lush stereo convolution reverb (3.8s warm hall tail)
+  // Shared lush modulated stereo hall reverb (HPF @ 210 Hz + micro-chorus diffusion + 4.0s tail)
   private readonly dryGain: GainNode;
-  private readonly wetGain: GainNode;
-  private readonly convolver: ConvolverNode;
+  private readonly reverbBus: ModulatedReverbBus;
 
   // Breathing filter LFO
   private readonly filterLfo: OscillatorNode;
@@ -376,33 +380,38 @@ export class AmbientSynth {
     this.droneFilter.frequency.value = 260;
     this.droneFilter.Q.value = 0.5;
 
-    // Floating electric-piano chord clouds routed warmly into lush stereo reverb
+    // Floating electric-piano chord clouds routed warmly into lush modulated stereo reverb
     this.rhodesCloudBus = ctx.createGain();
     this.rhodesCloudBus.gain.value = 0.78;
+    this.rhodesPannerPool = createStereoPannerPool(ctx, this.rhodesCloudBus, 0.56, 9);
 
     this.rhodesCloudFilter = ctx.createBiquadFilter();
     this.rhodesCloudFilter.type = 'lowpass';
-    this.rhodesCloudFilter.frequency.value = 2600;
+    this.rhodesCloudFilter.frequency.value = 2350;
     this.rhodesCloudFilter.Q.value = 0.55;
 
     // Kalimba + crystalline bell melodic contour bus
     this.shimmerBus = ctx.createGain();
-    this.shimmerBus.gain.value = 0.76;
+    this.shimmerBus.gain.value = 0.72;
+    this.shimmerPannerPool = createStereoPannerPool(ctx, this.shimmerBus, 0.64, 9);
 
     this.shimmerWarmFilter = ctx.createBiquadFilter();
     this.shimmerWarmFilter.type = 'lowpass';
-    this.shimmerWarmFilter.frequency.value = 3600;
+    this.shimmerWarmFilter.frequency.value = 2650;
     this.shimmerWarmFilter.Q.value = 0.55;
 
-    // Lush 3.8-second stereo algorithmic convolution reverb generated in memory
-    this.convolver = ctx.createConvolver();
-    this.convolver.buffer = createReverbImpulseResponse(ctx, 3.8, 2.35, 4200);
+    // Lush 4.0-second modulated stereo hall reverb (210 Hz HPF clears low-mid mud; 4.6 kHz keeps airy shimmer!)
+    this.reverbBus = createModulatedReverbBus(ctx, {
+      durationSec: 4.0,
+      decay: 2.35,
+      lowpassHz: 4600,
+      highpassHz: 210,
+      initialWet: 0.68,
+      modDepthSec: 0.0011,
+    });
 
     this.dryGain = ctx.createGain();
     this.dryGain.gain.value = 0.42;
-
-    this.wetGain = ctx.createGain();
-    this.wetGain.gain.value = 0.68;
 
     // Warm custom PeriodicWave for silky analog pad blooms
     const padReal = new Float32Array([0, 0, 0, 0, 0, 0, 0]);
@@ -435,32 +444,31 @@ export class AmbientSynth {
       this.padVoices.push({ oscA, oscB, panner, gain });
     }
 
-    // Wire Pad -> breathing envelope -> masterFilter -> dry/wet reverb
+    // Wire Pad -> breathing envelope -> masterFilter -> dry/wet modulated reverb
     this.padBus.connect(this.padEnvelopeGain);
     this.padEnvelopeGain.connect(this.masterFilter);
     this.masterFilter.connect(this.dryGain);
-    this.masterFilter.connect(this.convolver);
+    this.masterFilter.connect(this.reverbBus.input);
 
-    // Wire quiet breathing Sub-Drone -> warm LP -> dry + touch of reverb
+    // Wire quiet breathing Sub-Drone -> warm LP -> dry
     this.droneOsc.connect(this.droneEnvelopeGain);
     this.droneFifthOsc.connect(this.droneFifthGain);
     this.droneFifthGain.connect(this.droneEnvelopeGain);
     this.droneEnvelopeGain.connect(this.droneFilter);
     this.droneFilter.connect(this.dryGain);
 
-    // Wire Rhodes Chord Clouds -> warm filter -> mostly wet lush reverb + soft dry presence
+    // Wire Rhodes Chord Clouds -> warm filter -> modulated lush reverb + soft dry presence
     this.rhodesCloudBus.connect(this.rhodesCloudFilter);
     this.rhodesCloudFilter.connect(this.dryGain);
-    this.rhodesCloudFilter.connect(this.convolver);
+    this.rhodesCloudFilter.connect(this.reverbBus.input);
 
-    // Wire Melodic Contours (kalimba + bells) -> warm filter -> dry + generous stereo reverb
+    // Wire Melodic Contours (kalimba + bells) -> warm filter -> dry + generous modulated stereo reverb
     this.shimmerBus.connect(this.shimmerWarmFilter);
     this.shimmerWarmFilter.connect(this.dryGain);
-    this.shimmerWarmFilter.connect(this.convolver);
+    this.shimmerWarmFilter.connect(this.reverbBus.input);
 
     this.dryGain.connect(this.outputNode);
-    this.convolver.connect(this.wetGain);
-    this.wetGain.connect(this.outputNode);
+    this.reverbBus.wetGain.connect(this.outputNode);
   }
 
   get output(): AudioNode {
@@ -528,6 +536,7 @@ export class AmbientSynth {
       this.droneOsc.start(now);
       this.droneFifthOsc.start(now);
       this.filterLfo.start(now);
+      this.reverbBus.start(now);
       this.started = true;
     } else {
       this.applyChordSmooth(chord, now, 0.45);
@@ -749,17 +758,17 @@ export class AmbientSynth {
     smoothParam(this.filterLfoDepth.gain, cutoff * 0.16, now, tau);
     smoothParam(
       this.rhodesCloudFilter.frequency,
-      1350 + effectiveBright * 2600,
+      1750 + effectiveBright * 3400,
       now,
       tau
     );
     smoothParam(
       this.shimmerWarmFilter.frequency,
-      1900 + effectiveBright * 3400,
+      2400 + effectiveBright * 4200,
       now,
       tau
     );
-    smoothParam(this.wetGain.gain, chapter.reverbWet, now, tau);
+    smoothParam(this.reverbBus.wetGain.gain, chapter.reverbWet, now, tau);
   }
 
   private applyChordImmediate(chord: AmbientChord, now: number): void {
@@ -821,24 +830,19 @@ export class AmbientSynth {
         isFelt && this.sampleLoader?.hasInstrument('piano') ? 'piano' : 'rhodes';
 
       if (this.sampleLoader?.hasInstrument(preferredInst)) {
-        const panner = this.ctx.createStereoPanner();
-        panner.pan.setValueAtTime(pans[i], t);
-        panner.connect(this.rhodesCloudBus);
-
         const played = this.sampleLoader.playNote(
           preferredInst,
           petalMidis[i],
           t,
           gain,
           dur,
-          panner,
-          (Math.random() - 0.5) * 4
+          this.rhodesPannerPool.pick(pans[i]),
+          (Math.random() - 0.5) * 4,
+          0.42 + Math.random() * 0.22
         );
         if (played) {
-          setTimeout(() => panner.disconnect(), (dur + 1.4) * 1000);
           continue;
         }
-        panner.disconnect();
       }
 
       // Warm soft Rhodes petal fallback before sample kit finishes decoding
@@ -939,10 +943,6 @@ export class AmbientSynth {
         Math.random() < chapter.kalimbaRatio;
 
       if (useFeltPiano && this.sampleLoader) {
-        const panner = this.ctx.createStereoPanner();
-        panner.pan.setValueAtTime(pan * 0.65, t);
-        panner.connect(this.rhodesCloudBus);
-
         const dur = 3.2 + Math.random() * 1.6;
         const played = this.sampleLoader.playNote(
           'piano',
@@ -950,21 +950,16 @@ export class AmbientSynth {
           t,
           0.095 * dyn,
           dur,
-          panner,
-          (Math.random() - 0.5) * 3
+          this.rhodesPannerPool.pick(pan * 0.65),
+          (Math.random() - 0.5) * 3,
+          0.45 * dyn + 0.15
         );
         if (played) {
-          setTimeout(() => panner.disconnect(), (dur + 1.2) * 1000);
           continue;
         }
-        panner.disconnect();
       }
 
       if (useKalimba && this.sampleLoader) {
-        const panner = this.ctx.createStereoPanner();
-        panner.pan.setValueAtTime(pan, t);
-        panner.connect(this.shimmerBus);
-
         const dur = 2.4 + Math.random() * 1.4;
         const played = this.sampleLoader.playNote(
           'shimmer',
@@ -972,14 +967,13 @@ export class AmbientSynth {
           t,
           0.085 * dyn,
           dur,
-          panner,
-          (Math.random() - 0.5) * 5
+          this.shimmerPannerPool.pick(pan),
+          (Math.random() - 0.5) * 5,
+          0.42 * dyn + 0.15
         );
         if (played) {
-          setTimeout(() => panner.disconnect(), (dur + 1.3) * 1000);
           continue;
         }
-        panner.disconnect();
       }
 
       this.triggerBellVoice(midi, t, pan, 0.056 * dyn, 3.0 + Math.random() * 1.4);
@@ -1014,10 +1008,6 @@ export class AmbientSynth {
         this.sampleLoader?.hasInstrument('shimmer') &&
         Math.random() < chapter.kalimbaRatio
       ) {
-        const panner = this.ctx.createStereoPanner();
-        panner.pan.setValueAtTime(pan, t);
-        panner.connect(this.shimmerBus);
-
         const dur = 1.9 + Math.random() * 0.8;
         const played = this.sampleLoader.playNote(
           'shimmer',
@@ -1025,14 +1015,13 @@ export class AmbientSynth {
           t,
           0.072 * accent,
           dur,
-          panner,
-          (Math.random() - 0.5) * 4
+          this.shimmerPannerPool.pick(pan),
+          (Math.random() - 0.5) * 4,
+          0.4 * accent + 0.16
         );
         if (played) {
-          setTimeout(() => panner.disconnect(), (dur + 1.2) * 1000);
           continue;
         }
-        panner.disconnect();
       }
 
       this.triggerBellVoice(midi, t, pan, 0.048 * accent, 2.3);
@@ -1137,14 +1126,15 @@ export class AmbientSynth {
     this.filterLfoDepth.disconnect();
     this.padBus.disconnect();
     this.padEnvelopeGain.disconnect();
+    this.rhodesPannerPool.dispose();
     this.rhodesCloudBus.disconnect();
     this.rhodesCloudFilter.disconnect();
+    this.shimmerPannerPool.dispose();
     this.shimmerBus.disconnect();
     this.shimmerWarmFilter.disconnect();
     this.masterFilter.disconnect();
-    this.convolver.disconnect();
+    this.reverbBus.dispose();
     this.dryGain.disconnect();
-    this.wetGain.disconnect();
     this.outputNode.disconnect();
   }
 }

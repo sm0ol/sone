@@ -123,29 +123,76 @@ export function smoothParam(
 }
 
 /**
- * Generates a warm, silky stereo algorithmic convolution reverb impulse response in memory.
+ * Pre-allocated fixed stereo panner bank (default 9 lanes across [-0.64, +0.64]).
+ * Eliminates tens of thousands of per-note StereoPannerNode + setTimeout disconnect allocations
+ * during multi-hour sessions, keeping GC jitter and WebKit memory strictly flat.
+ */
+export interface StereoPannerPool {
+  pick: (pan: number) => StereoPannerNode;
+  dispose: () => void;
+}
+
+export function createStereoPannerPool(
+  ctx: AudioContext,
+  dest: AudioNode,
+  maxSpread = 0.64,
+  laneCount = 9
+): StereoPannerPool {
+  const count = Math.max(3, laneCount);
+  const panners: StereoPannerNode[] = [];
+  for (let i = 0; i < count; i++) {
+    const pan = -maxSpread + (2 * maxSpread * i) / (count - 1);
+    const node = ctx.createStereoPanner();
+    node.pan.value = pan;
+    node.connect(dest);
+    panners.push(node);
+  }
+
+  return {
+    pick(pan: number): StereoPannerNode {
+      const norm = clamp((pan + maxSpread) / (2 * maxSpread), 0, 1);
+      const idx = Math.round(norm * (panners.length - 1));
+      return panners[idx];
+    },
+    dispose(): void {
+      for (const p of panners) {
+        p.disconnect();
+      }
+      panners.length = 0;
+    },
+  };
+}
+
+/**
+ * Generates a warm, silky stereo algorithmic convolution reverb impulse response in memory
+ * with natural early-reflection diffusion taps and progressively darkened late tail
+ * (zero metallic comb ringing over multi-hour sessions).
  */
 export function createReverbImpulseResponse(
   ctx: AudioContext,
   durationSec = 3.2,
   decay = 2.6,
-  lowpassHz = 4800
+  lowpassHz = 4400
 ): AudioBuffer {
   const sampleRate = ctx.sampleRate;
   const length = Math.max(1, Math.floor(sampleRate * durationSec));
   const buffer = ctx.createBuffer(2, length, sampleRate);
-  const preDelaySamples = Math.floor(sampleRate * 0.012);
-  const attackSamples = Math.floor(sampleRate * 0.018);
+  const preDelaySamples = Math.floor(sampleRate * 0.016);
+  const attackSamples = Math.floor(sampleRate * 0.032);
 
   // 1-pole low-pass coefficient for velvety high-frequency damping
   const rc = 1 / (2 * Math.PI * clamp(lowpassHz, 600, 14000));
   const dt = 1 / sampleRate;
   const alpha = dt / (rc + dt);
 
+  // Gentle decorrelated stereo early reflection tap offsets (ms)
+  const earlyTapsL = [19, 31, 47, 67, 89];
+  const earlyTapsR = [23, 37, 53, 73, 97];
+
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch);
     let lpState = 0;
-    // Slight deterministic offset in stereo decorrelation
+    let lpState2 = 0;
     let seed = ch === 0 ? 0x243f6a88 : 0x85a308d3;
 
     for (let i = 0; i < length; i++) {
@@ -154,22 +201,171 @@ export function createReverbImpulseResponse(
         continue;
       }
 
-      // Fast LCG pseudo-random in [-1, 1] for consistent, crisp reverb density
+      // Fast LCG pseudo-random in [-1, 1] with gentle Velvet-style density taper
       seed = (Math.imul(1664525, seed) + 1013904223) | 0;
       const white = (seed >>> 0) / 2147483648 - 1;
 
       const idx = i - preDelaySamples;
-      const envDecay = Math.pow(1 - idx / (length - preDelaySamples), decay);
-      const envAttack = idx < attackSamples ? idx / attackSamples : 1;
+      const frac = idx / Math.max(1, length - preDelaySamples);
+      const envDecay = Math.pow(1 - frac, decay);
+      // Smooth sine-squared bloom avoids abrupt reverb onset transients
+      const envAttack =
+        idx < attackSamples
+          ? Math.sin((idx / attackSamples) * Math.PI * 0.5)
+          : 1;
 
-      // Progressive damping over time so late tail is warmer than early reflections
-      const timeAlpha = alpha * (1 - 0.65 * (idx / length));
+      // Dual-pole progressive damping so late tail loses harsh 3-6 kHz energy smoothly
+      const timeAlpha = alpha * (1 - 0.72 * frac);
       lpState += timeAlpha * (white - lpState);
-      data[i] = lpState * envDecay * envAttack * 0.85;
+      lpState2 += timeAlpha * 1.15 * (lpState - lpState2);
+      data[i] = lpState2 * envDecay * envAttack * 0.92;
+    }
+
+    // Soft diffuse early reflections for intimate wooden-room depth
+    const taps = ch === 0 ? earlyTapsL : earlyTapsR;
+    for (let t = 0; t < taps.length; t++) {
+      const center = Math.floor((taps[t] / 1000) * sampleRate);
+      const amp = 0.12 * Math.pow(0.76, t) * (t % 2 === 0 ? 1 : -1);
+      for (let k = -3; k <= 3; k++) {
+        const idx = center + k;
+        if (idx >= preDelaySamples && idx < length) {
+          const w = 1 - Math.abs(k) / 4;
+          data[idx] += amp * w * 0.35;
+        }
+      }
     }
   }
 
   return buffer;
+}
+
+/**
+ * Modulated lush reverb send stage:
+ * High-pass (clears <200 Hz mud) -> subtle dual-LFO stereo micro-chorus diffusion
+ * (eliminates static convolver ringing like Valhalla/Lexicon halls) -> ConvolverNode -> wetGain.
+ */
+export interface ModulatedReverbBus {
+  input: AudioNode;
+  wetGain: GainNode;
+  start: (now: number) => void;
+  dispose: () => void;
+}
+
+export function createModulatedReverbBus(
+  ctx: AudioContext,
+  opts: {
+    durationSec: number;
+    decay: number;
+    lowpassHz: number;
+    highpassHz?: number;
+    initialWet?: number;
+    modDepthSec?: number;
+  }
+): ModulatedReverbBus {
+  const input = ctx.createGain();
+  input.channelCount = 2;
+  input.channelCountMode = 'explicit';
+
+  const sendHp = ctx.createBiquadFilter();
+  sendHp.type = 'highpass';
+  sendHp.frequency.value = opts.highpassHz ?? 220;
+  sendHp.Q.value = Math.SQRT1_2;
+
+  // Dual-channel asynchronous micro-pitch diffusion before the convolver
+  const splitter = ctx.createChannelSplitter(2);
+  const delayL = ctx.createDelay(0.05);
+  const delayR = ctx.createDelay(0.05);
+  delayL.delayTime.value = 0.014;
+  delayR.delayTime.value = 0.019;
+
+  const lfoL = ctx.createOscillator();
+  lfoL.type = 'sine';
+  lfoL.frequency.value = 0.17; // Irrational-ish slow drift L
+
+  const lfoR = ctx.createOscillator();
+  lfoR.type = 'sine';
+  lfoR.frequency.value = 0.23; // Independent slow drift R
+
+  const depth = opts.modDepthSec ?? 0.0009;
+  const depthL = ctx.createGain();
+  depthL.gain.value = depth;
+  const depthR = ctx.createGain();
+  depthR.gain.value = depth * 1.15;
+
+  lfoL.connect(depthL);
+  depthL.connect(delayL.delayTime);
+  lfoR.connect(depthR);
+  depthR.connect(delayR.delayTime);
+
+  const merger = ctx.createChannelMerger(2);
+
+  const convolver = ctx.createConvolver();
+  convolver.buffer = createReverbImpulseResponse(
+    ctx,
+    opts.durationSec,
+    opts.decay,
+    opts.lowpassHz
+  );
+
+  // Subtle post-tail warmth trim so high-frequency reverb haze never builds up
+  const tailDamp = ctx.createBiquadFilter();
+  tailDamp.type = 'lowpass';
+  tailDamp.frequency.value = opts.lowpassHz;
+  tailDamp.Q.value = 0.55;
+
+  const wetGain = ctx.createGain();
+  wetGain.gain.value = opts.initialWet ?? 0.5;
+  wetGain.channelCount = 2;
+  wetGain.channelCountMode = 'explicit';
+
+  input.connect(sendHp);
+  sendHp.connect(splitter);
+  splitter.connect(delayL, 0);
+  splitter.connect(delayR, 1);
+  delayL.connect(merger, 0, 0);
+  delayR.connect(merger, 0, 1);
+  merger.connect(convolver);
+  convolver.connect(tailDamp);
+  tailDamp.connect(wetGain);
+
+  let started = false;
+  let disposed = false;
+
+  return {
+    input,
+    wetGain,
+    start(now: number): void {
+      if (disposed || started) return;
+      started = true;
+      lfoL.start(now);
+      lfoR.start(now);
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      if (started) {
+        try {
+          lfoL.stop();
+          lfoR.stop();
+        } catch {
+          // ignore
+        }
+      }
+      input.disconnect();
+      sendHp.disconnect();
+      splitter.disconnect();
+      delayL.disconnect();
+      delayR.disconnect();
+      lfoL.disconnect();
+      lfoR.disconnect();
+      depthL.disconnect();
+      depthR.disconnect();
+      merger.disconnect();
+      convolver.disconnect();
+      tailDamp.disconnect();
+      wetGain.disconnect();
+    },
+  };
 }
 
 /**
