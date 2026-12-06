@@ -477,7 +477,7 @@ const SW_UPDATE_THROTTLE_MS = 30_000;
 
 /**
  * Manually registers Sone's production service worker with `updateViaCache: 'none'`
- * so GitHub Pages HTTP caching never holds back fresh deploys, and reloads seamlessly
+ * so CDN and browser HTTP caching never hold back fresh deploys, and reloads seamlessly
  * when an update activates while audio is not playing (or notifies the UI if playing).
  */
 export function registerSoneServiceWorker(opts: {

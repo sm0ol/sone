@@ -284,7 +284,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             <!doctype html>
             <html><body style="background:#F1EDE4;color:#262420;font-family:-apple-system,serif;padding:64px 28px;line-height:1.5">
             <h2>Sone WebDist missing</h2>
-            <p>Run <code>npm run ios:sync</code> in the project root before building in Xcode.</p>
+            <p>Run <code>pnpm ios:sync</code> in the project root before building in Xcode.</p>
             </body></html>
             """
             webView.loadHTMLString(html, baseURL: nil)

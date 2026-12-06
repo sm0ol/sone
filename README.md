@@ -20,7 +20,7 @@ pnpm dev
 ## Build
 
 ```bash
-npm run build
+pnpm run build
 ```
 
 ## Audio Credits

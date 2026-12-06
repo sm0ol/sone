@@ -29,7 +29,7 @@ echo "Using signing identity: $SIGN_IDENTITY"
 
 echo "1/6 Building Sone web engine (dist/)..."
 cd "$ROOT_DIR"
-npm run build
+pnpm run build
 
 if [[ ! -f "$MACOS_DIR/Resources/Sone.icns" ]]; then
   echo "Generating Sone.icns app icon..."

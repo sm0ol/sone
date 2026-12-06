@@ -31,6 +31,6 @@ Every pressing automatically routes through Sone's full audio rack:
 
 ## Hosting Notes
 
-- **Local files**: Place `.mp3`, `.m4a`, or `.ogg` files in `public/pressings/` and reference them with a leading slash (e.g. `"/pressings/track.mp3"`). Sone automatically prefixes `BASE_URL` for subpath deployments such as GitHub Pages (`/sone/`).
+- **Local files**: Place `.mp3`, `.m4a`, or `.ogg` files in `public/pressings/` and reference them with a leading slash (e.g. `"/pressings/track.mp3"`), served directly from Cloudflare Pages (`https://sone.audio`).
 - **External CDN / Cloudflare R2**: Use the full `https://...` URL and enable `Access-Control-Allow-Origin: *` so Web Audio's `MediaElementAudioSourceNode` (`crossOrigin="anonymous"`) can process the stream through the DSP rack.
 - **Offline fallback**: If a remote pressing is unreachable offline, Sone gracefully falls back to its built-in generative synth with zero silence.
