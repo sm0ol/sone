@@ -474,6 +474,48 @@ export function mergeSyncSnapshots(
   };
 }
 
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`)
+    .join(',')}}`;
+}
+
+function canonicalSnapshotSignature(s: SoneSyncSnapshot): string {
+  return stableStringify({
+    schemaVersion: s.schemaVersion,
+    preferences: s.preferences,
+    pinnedAtmospheres: s.pinnedAtmospheres,
+    pinnedUpdatedAt: s.pinnedUpdatedAt,
+    modeConfigs: s.modeConfigs,
+    modeConfigsUpdatedAt: s.modeConfigsUpdatedAt,
+    presets: s.presets,
+    deletedPresetIds: s.deletedPresetIds,
+    sessions: s.sessions,
+    archiveByDevice: s.archiveByDevice,
+    standardBuildSec: s.standardBuildSec,
+    standardBuildUpdatedAt: s.standardBuildUpdatedAt,
+  });
+}
+
+/**
+ * True when two snapshots represent identical merged data (ignoring volatile updatedAt/deviceId).
+ * Lets passive pulls skip unnecessary IndexedDB rewrites and KV PUT uploads.
+ */
+export function areSyncSnapshotsEquivalent(
+  a: SoneSyncSnapshot,
+  b: SoneSyncSnapshot,
+): boolean {
+  return canonicalSnapshotSignature(a) === canonicalSnapshotSignature(b);
+}
+
 function getSyncApiBaseUrl(): string {
   if (typeof window === 'undefined') return PROD_SYNC_ORIGIN;
   const { protocol, hostname, origin } = window.location;

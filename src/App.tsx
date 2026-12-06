@@ -42,6 +42,7 @@ import {
 } from './native/macBridge';
 import { encodeMixToHash } from './storage/durability';
 import {
+  areSyncSnapshotsEquivalent,
   generateSyncPhrase,
   mergeSyncSnapshots,
   normalizeSyncPhrase,
@@ -221,6 +222,9 @@ export function App() {
     }
   })());
   const isApplyingRemoteSyncRef = useRef<boolean>(false);
+  const phraseSyncInFlightRef = useRef<boolean>(false);
+  const phraseSyncQueuedRef = useRef<boolean>(false);
+  const lastPassiveSyncAtRef = useRef<number>(0);
   const pendingCloudJsonRef = useRef<string | null>(null);
   const syncPhraseRef = useRef<string | null>(syncPhrase);
   const iCloudAvailableRef = useRef<boolean>(iCloudAvailable);
@@ -749,9 +753,16 @@ export function App() {
   }, [persistence.buildSyncSnapshot]);
 
   const mergeAndApplyRemoteSnapshot = useCallback(
-    async (remote: SoneSyncSnapshot): Promise<SoneSyncSnapshot> => {
+    async (
+      remote: SoneSyncSnapshot,
+    ): Promise<{ merged: SoneSyncSnapshot; localChanged: boolean }> => {
       const local = buildLocalSyncSnapshot();
       const merged = mergeSyncSnapshots(local, remote);
+      const localChanged = !areSyncSnapshotsEquivalent(local, merged);
+      if (!localChanged) {
+        setLastSyncedAt(Date.now());
+        return { merged, localChanged: false };
+      }
       isApplyingRemoteSyncRef.current = true;
       try {
         await persistence.applySyncedSnapshot(merged);
@@ -793,7 +804,7 @@ export function App() {
           isApplyingRemoteSyncRef.current = false;
         }, 400);
       }
-      return merged;
+      return { merged, localChanged: true };
     },
     [buildLocalSyncSnapshot, persistence.applySyncedSnapshot],
   );
@@ -806,8 +817,11 @@ export function App() {
       }
       const remote = parseSyncSnapshotJson(jsonString);
       if (!remote) return;
-      const merged = await mergeAndApplyRemoteSnapshot(remote);
-      if (iCloudAvailableRef.current) {
+      const { merged } = await mergeAndApplyRemoteSnapshot(remote);
+      if (
+        iCloudAvailableRef.current &&
+        !areSyncSnapshotsEquivalent(remote, merged)
+      ) {
         postNativeCloudPush(JSON.stringify(merged));
       }
     },
@@ -815,7 +829,18 @@ export function App() {
   );
 
   const runPhraseSync = useCallback(
-    async (phrase: string, silent = true): Promise<boolean> => {
+    async (
+      phrase: string,
+      options: { silent?: boolean; forcePush?: boolean; queueIfBusy?: boolean } = {},
+    ): Promise<boolean> => {
+      const { silent = true, forcePush = false, queueIfBusy = false } = options;
+      if (phraseSyncInFlightRef.current) {
+        if (forcePush || !silent || queueIfBusy) {
+          phraseSyncQueuedRef.current = true;
+        }
+        return true;
+      }
+      phraseSyncInFlightRef.current = true;
       setSyncBusy(true);
       setSyncError(null);
       try {
@@ -825,23 +850,48 @@ export function App() {
           if (!silent) showToast(pulled.error);
           return false;
         }
-        const toPush = pulled.snapshot
-          ? await mergeAndApplyRemoteSnapshot(pulled.snapshot)
-          : buildLocalSyncSnapshot();
-
-        const pushed = await pushEncryptedSyncSnapshot(toPush, phrase);
-        if (!pushed.ok) {
-          setSyncError(pushed.error ?? 'Sync upload failed');
-          if (!silent) showToast(pushed.error ?? 'Sync upload failed');
-          return false;
+        let toPush: SoneSyncSnapshot;
+        let localChanged = false;
+        if (pulled.snapshot) {
+          const res = await mergeAndApplyRemoteSnapshot(pulled.snapshot);
+          toPush = res.merged;
+          localChanged = res.localChanged;
+        } else {
+          toPush = buildLocalSyncSnapshot();
         }
-        setLastSyncedAt(Date.now());
-        if (iCloudAvailableRef.current) {
+
+        const remoteNeedsUpdate =
+          forcePush ||
+          !pulled.snapshot ||
+          !areSyncSnapshotsEquivalent(pulled.snapshot, toPush);
+
+        if (remoteNeedsUpdate) {
+          const pushed = await pushEncryptedSyncSnapshot(toPush, phrase);
+          if (!pushed.ok) {
+            setSyncError(pushed.error ?? 'Sync upload failed');
+            if (!silent) showToast(pushed.error ?? 'Sync upload failed');
+            return false;
+          }
+        }
+        const now = Date.now();
+        lastPassiveSyncAtRef.current = now;
+        setLastSyncedAt(now);
+        if (iCloudAvailableRef.current && (localChanged || remoteNeedsUpdate)) {
           postNativeCloudPush(JSON.stringify(toPush));
         }
         return true;
       } finally {
+        phraseSyncInFlightRef.current = false;
         setSyncBusy(false);
+        if (phraseSyncQueuedRef.current) {
+          phraseSyncQueuedRef.current = false;
+          const activePhrase = syncPhraseRef.current;
+          if (activePhrase) {
+            window.setTimeout(() => {
+              void runPhraseSync(activePhrase, { silent: true });
+            }, 300);
+          }
+        }
       }
     },
     [buildLocalSyncSnapshot, mergeAndApplyRemoteSnapshot, showToast],
@@ -862,7 +912,9 @@ export function App() {
       }
       writeSyncPhrase(fresh);
       setSyncPhrase(fresh);
-      setLastSyncedAt(Date.now());
+      const now = Date.now();
+      lastPassiveSyncAtRef.current = now;
+      setLastSyncedAt(now);
       showToast('Encrypted sync phrase created');
     } finally {
       setSyncBusy(false);
@@ -877,7 +929,10 @@ export function App() {
         return;
       }
       postNativeHaptic('tap');
-      const ok = await runPhraseSync(normalized, false);
+      const ok = await runPhraseSync(normalized, {
+        silent: false,
+        forcePush: true,
+      });
       if (ok) {
         writeSyncPhrase(normalized);
         setSyncPhrase(normalized);
@@ -904,12 +959,34 @@ export function App() {
     }
     const phrase = syncPhraseRef.current;
     if (phrase) {
-      const ok = await runPhraseSync(phrase, false);
+      const ok = await runPhraseSync(phrase, { silent: false, forcePush: true });
       if (ok) showToast('Synced cleanly');
     } else if (iCloudAvailableRef.current) {
       showToast('iCloud synced');
     }
   }, [buildLocalSyncSnapshot, runPhraseSync, showToast]);
+
+  // Passive event-driven pull (10s cooldown prevents duplicate fires across focus/visibility/surface open)
+  const triggerPassiveSync = useCallback(
+    (bypassCooldown = false) => {
+      if (!persistence.ready) return;
+      const now = Date.now();
+      if (!bypassCooldown && now - lastPassiveSyncAtRef.current < 10_000) {
+        return;
+      }
+      lastPassiveSyncAtRef.current = now;
+      if (iCloudAvailableRef.current) {
+        postNativeCloudPull();
+      }
+      if (syncPhraseRef.current) {
+        void runPhraseSync(syncPhraseRef.current, {
+          silent: true,
+          queueIfBusy: true,
+        });
+      }
+    },
+    [persistence.ready, runPhraseSync],
+  );
 
   // Process any iCloud snapshot that arrived before IndexedDB finished hydrating + initial phrase pull
   const initialSyncDoneRef = useRef<boolean>(false);
@@ -922,31 +999,45 @@ export function App() {
     }
     if (!initialSyncDoneRef.current) {
       initialSyncDoneRef.current = true;
-      if (iCloudAvailableRef.current) {
-        postNativeCloudPull();
-      }
-      if (syncPhraseRef.current) {
-        void runPhraseSync(syncPhraseRef.current, true);
-      }
+      triggerPassiveSync(true);
     }
-  }, [persistence.ready, handleReceiveNativeCloudSnapshot, runPhraseSync]);
+  }, [persistence.ready, handleReceiveNativeCloudSnapshot, triggerPassiveSync]);
 
-  // Re-sync cleanly when returning to foreground
+  // Event-driven freshness (zero polling): foreground, window focus (macOS/desktop), and reconnect
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState !== 'visible' || !persistence.ready) return;
-      if (iCloudAvailableRef.current) {
-        postNativeCloudPull();
-      }
-      if (syncPhraseRef.current) {
-        void runPhraseSync(syncPhraseRef.current, true);
+      if (document.visibilityState === 'visible') {
+        triggerPassiveSync(false);
       }
     };
+    const onFocus = () => {
+      triggerPassiveSync(false);
+    };
+    const onOnline = () => {
+      triggerPassiveSync(true);
+    };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [persistence.ready, runPhraseSync]);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [triggerPassiveSync]);
 
-  // Debounced auto-push whenever local Seals, Presets, Archive, Pins, or Settings change
+  // Quietly refresh synced seals/stats/settings when opening Seals or Settings
+  const viewingSyncSurface =
+    ledgerOpen ||
+    settingsOpen ||
+    (isIOSNative && (iosTab === 'seals' || iosTab === 'settings'));
+  useEffect(() => {
+    if (viewingSyncSurface) {
+      triggerPassiveSync(false);
+    }
+  }, [viewingSyncSurface, triggerPassiveSync]);
+
+  // Debounced auto-sync (pull -> CRDT merge -> push) whenever local Seals, Presets, Archive, Pins, or Settings change
   useEffect(() => {
     if (!persistence.ready || isApplyingRemoteSyncRef.current) return;
     if (persistence.syncRevision === 0 && prefsSyncTick === 0) return;
@@ -954,20 +1045,15 @@ export function App() {
 
     const timerId = window.setTimeout(() => {
       if (isApplyingRemoteSyncRef.current) return;
-      const snapshot = buildLocalSyncSnapshot();
       if (iCloudAvailableRef.current) {
-        postNativeCloudPush(JSON.stringify(snapshot));
+        postNativeCloudPush(JSON.stringify(buildLocalSyncSnapshot()));
         setLastSyncedAt(Date.now());
       }
       if (syncPhraseRef.current) {
-        void pushEncryptedSyncSnapshot(snapshot, syncPhraseRef.current).then(
-          (res) => {
-            if (res.ok) {
-              setLastSyncedAt(Date.now());
-              setSyncError(null);
-            }
-          },
-        );
+        void runPhraseSync(syncPhraseRef.current, {
+          silent: true,
+          queueIfBusy: true,
+        });
       }
     }, 3500);
 
@@ -979,6 +1065,7 @@ export function App() {
     iCloudAvailable,
     syncPhrase,
     buildLocalSyncSnapshot,
+    runPhraseSync,
   ]);
 
   // Drive neuro-acoustic Brainwave Session Arc smoothly during timed work sessions
