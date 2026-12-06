@@ -21,9 +21,9 @@ fs.mkdirSync(resourcesDir, { recursive: true });
 fs.mkdirSync(buildDir, { recursive: true });
 
 // 640x400 logical points (@2x = 1280x800 pixels) Acoustic Print Four-Skies DMG Backdrop:
-// Smoothly sweeps Dawn (#E9D8BE) -> Daylight (#F1EDE4) -> Golden (#EBDAC1) -> Moonlit (#8C96A6)
-// on tactile cotton rag paper with subtle celestial icons, wordmark, faint circular icon seats
-// at (175, 215) and (465, 215), and a delicate capillary wave-arrow gliding Sone -> Applications.
+// Four stark circadian cotton-paper quadrants matching Sone's OG specimen sheet:
+//   [0..25%] Dawn (#E9D5B5) | [25..50%] Daylight (#F1EDE4) | [50..75%] Golden/Dusk (#E5C89E) | [75..100%] Moonlit (#8C96A6)
+// Circular woodblock icon seats sit dead-center on the Dawn|Daylight (25%) and Dusk|Moonlit (75%) boundaries.
 const html = `<!doctype html>
 <html>
 <head>
@@ -50,6 +50,7 @@ const html = `<!doctype html>
     const ctx = c.getContext('2d');
     const W = 1280;
     const H = 800;
+    const Q = W / 4; // 320px per sky panel
 
     function mulberry32(seed) {
       let a = seed >>> 0;
@@ -62,57 +63,47 @@ const html = `<!doctype html>
       };
     }
 
-    // 1. Four Circadian Skies continuous horizontal wash (Dawn -> Daylight -> Golden -> Moonlit)
-    const skyGrad = ctx.createLinearGradient(0, 0, W, 0);
-    skyGrad.addColorStop(0.00, '#E9D8BE'); // Dawn
-    skyGrad.addColorStop(0.24, '#EEDFC6'); // Dawn -> Morning
-    skyGrad.addColorStop(0.42, '#F1EDE4'); // Daylight Zenith
-    skyGrad.addColorStop(0.60, '#EEDEC4'); // Afternoon -> Golden
-    skyGrad.addColorStop(0.74, '#EBDAC1'); // Golden Hour
-    skyGrad.addColorStop(0.86, '#B8B7B8'); // Dusk Twilight Crossover
-    skyGrad.addColorStop(1.00, '#8C96A6'); // Moonlit Slate
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, W, H);
+    // 1. Four stark circadian sky panels (matching our OG four-skies print!)
+    const panels = [
+      { base: '#E9D5B5', glow: 'rgba(255, 226, 178, 0.34)', gx: Q * 0.45, gy: 120 }, // Dawn
+      { base: '#F1EDE4', glow: 'rgba(255, 251, 240, 0.40)', gx: Q * 1.50, gy: 110 }, // Daylight
+      { base: '#E2C59B', glow: 'rgba(248, 206, 146, 0.32)', gx: Q * 2.55, gy: 140 }, // Dusk / Golden
+      { base: '#8C96A6', glow: 'rgba(214, 228, 246, 0.20)', gx: Q * 3.55, gy: 130 }, // Moonlit
+    ];
 
-    // Subtle sunlit upper-left bloom & cool moonlit upper-right veil
-    const sunBloom = ctx.createRadialGradient(340, 120, 20, 340, 160, 620);
-    sunBloom.addColorStop(0, 'rgba(255, 246, 224, 0.42)');
-    sunBloom.addColorStop(1, 'rgba(255, 246, 224, 0)');
-    ctx.fillStyle = sunBloom;
-    ctx.fillRect(0, 0, W, H);
+    panels.forEach((p, idx) => {
+      const x0 = idx * Q;
+      ctx.fillStyle = p.base;
+      ctx.fillRect(x0, 0, Q, H);
 
-    const moonVeil = ctx.createRadialGradient(1120, 130, 10, 1100, 160, 520);
-    moonVeil.addColorStop(0, 'rgba(214, 228, 246, 0.22)');
-    moonVeil.addColorStop(1, 'rgba(214, 228, 246, 0)');
-    ctx.fillStyle = moonVeil;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle vertical sky division hairlines (very faint editorial columns for the 4 skies)
-    const colXs = [W * 0.25, W * 0.5, W * 0.75];
-    for (const x of colXs) {
-      const ruleGrad = ctx.createLinearGradient(0, 48, 0, H - 48);
-      ruleGrad.addColorStop(0, 'rgba(38, 36, 32, 0)');
-      ruleGrad.addColorStop(0.18, 'rgba(38, 36, 32, 0.065)');
-      ruleGrad.addColorStop(0.82, 'rgba(38, 36, 32, 0.065)');
-      ruleGrad.addColorStop(1, 'rgba(38, 36, 32, 0)');
-      ctx.strokeStyle = ruleGrad;
-      ctx.lineWidth = 1.2;
+      ctx.save();
       ctx.beginPath();
-      ctx.moveTo(x, 48);
-      ctx.lineTo(x, H - 48);
-      ctx.stroke();
+      ctx.rect(x0, 0, Q, H);
+      ctx.clip();
+      const rad = ctx.createRadialGradient(p.gx, p.gy, 10, p.gx, p.gy, 420);
+      rad.addColorStop(0, p.glow);
+      rad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = rad;
+      ctx.fillRect(x0, 0, Q, H);
+      ctx.restore();
+    });
+
+    // Crisp editorial boundary hairlines at 25%, 50%, 75%
+    for (const bx of [Q, Q * 2, Q * 3]) {
+      ctx.fillStyle = 'rgba(38, 36, 32, 0.14)';
+      ctx.fillRect(bx - 0.75, 0, 1.5, H);
     }
 
-    // 2. Tactile cotton rag mineral grain & deckle fibers
+    // 2. Unified tactile cotton rag mineral grain & deckle fibers across all 4 panels
     const rand = mulberry32(42901);
-    for (let i = 0; i < 9500; i++) {
+    for (let i = 0; i < 10000; i++) {
       ctx.fillStyle = i % 3 === 0
         ? 'rgba(252, 249, 240, 0.085)'
-        : 'rgba(38, 36, 32, 0.042)';
+        : 'rgba(38, 36, 32, 0.044)';
       ctx.fillRect(rand() * W, rand() * H, 2.0, 2.0);
     }
     ctx.lineCap = 'round';
-    for (let i = 0; i < 820; i++) {
+    for (let i = 0; i < 860; i++) {
       const x0 = rand() * W;
       const y0 = rand() * H;
       const len = 8 + rand() * 20;
@@ -122,7 +113,7 @@ const html = `<!doctype html>
       const y1 = y0 + Math.sin(ang) * len;
       const cx = (x0 + x1) * 0.5 - Math.sin(ang) * curve;
       const cy = (y0 + y1) * 0.5 + Math.cos(ang) * curve;
-      ctx.strokeStyle = 'rgba(42, 38, 34, ' + (0.032 + rand() * 0.045).toFixed(3) + ')';
+      ctx.strokeStyle = 'rgba(38, 34, 30, ' + (0.032 + rand() * 0.045).toFixed(3) + ')';
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(x0, y0);
@@ -130,7 +121,7 @@ const html = `<!doctype html>
       ctx.stroke();
     }
 
-    // 3. Top Editorial Header: "Sone" + tapered hairline rule
+    // 3. Top Editorial Header: "Sone" + subtle cue + tapered hairline rule
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
     ctx.textAlign = 'center';
@@ -138,35 +129,34 @@ const html = `<!doctype html>
 
     ctx.fillStyle = 'rgba(38, 36, 32, 0.90)';
     ctx.font = '400 62px "Baskerville", Georgia, "Times New Roman", serif';
-    ctx.fillText('Sone', W * 0.5, 98);
+    ctx.fillText('Sone', W * 0.5, 94);
 
-    ctx.fillStyle = 'rgba(38, 36, 32, 0.54)';
-    ctx.font = '400 18px Menlo, Monaco, "Courier New", monospace';
-    ctx.fillText('DRAG TO APPLICATIONS TO INSTALL', W * 0.5, 152);
+    ctx.fillStyle = 'rgba(38, 36, 32, 0.56)';
+    ctx.font = '400 17.5px Menlo, Monaco, "Courier New", monospace';
+    ctx.fillText('DRAG TO APPLICATIONS TO INSTALL', W * 0.5, 148);
 
-    // Tapered horizontal editorial hairline rule
-    const topRule = ctx.createLinearGradient(180, 0, W - 180, 0);
+    const topRule = ctx.createLinearGradient(160, 0, W - 160, 0);
     topRule.addColorStop(0, 'rgba(38, 36, 32, 0)');
-    topRule.addColorStop(0.22, 'rgba(38, 36, 32, 0.22)');
-    topRule.addColorStop(0.78, 'rgba(38, 36, 32, 0.22)');
+    topRule.addColorStop(0.20, 'rgba(38, 36, 32, 0.22)');
+    topRule.addColorStop(0.80, 'rgba(38, 36, 32, 0.22)');
     topRule.addColorStop(1, 'rgba(38, 36, 32, 0)');
     ctx.fillStyle = topRule;
-    ctx.fillRect(180, 194, W - 360, 1.8);
+    ctx.fillRect(160, 190, W - 320, 1.8);
 
-    // 4. Subtle circular alignment guides centered under Finder icons
-    // Logical Finder coords: Sone.app at (175, 222) -> 2x (350, 444), Applications at (465, 222) -> 2x (930, 444)
-    const leftSeat = { x: 350, y: 428 };
-    const rightSeat = { x: 930, y: 428 };
+    // 4. Concentric woodblock icon seats centered DEAD-ON the Dawn|Daylight (320) & Dusk|Moonlit (960) boundaries
+    const seatY = 446; // 223pt @1x — aligns dead-center with Finder icon position y=188
+    const leftSeat = { x: Q, y: seatY };       // 320px@2x == 160pt
+    const rightSeat = { x: Q * 3, y: seatY };  // 960px@2x == 480pt
 
     for (const seat of [leftSeat, rightSeat]) {
-      ctx.strokeStyle = 'rgba(38, 36, 32, 0.14)';
+      ctx.strokeStyle = 'rgba(38, 36, 32, 0.18)';
       ctx.lineWidth = 2.0;
       ctx.setLineDash([]);
       ctx.beginPath();
       ctx.arc(seat.x, seat.y, 134, 0, Math.PI * 2);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(42, 75, 58, 0.20)';
+      ctx.strokeStyle = 'rgba(42, 75, 58, 0.24)';
       ctx.lineWidth = 1.6;
       ctx.setLineDash([5, 9]);
       ctx.beginPath();
@@ -176,15 +166,15 @@ const html = `<!doctype html>
     ctx.setLineDash([]);
 
     // Vermilion 12-o'clock bead on the left Sone seat
-    ctx.fillStyle = 'rgba(158, 68, 40, 0.85)';
+    ctx.fillStyle = 'rgba(158, 68, 40, 0.88)';
     ctx.beginPath();
     ctx.arc(leftSeat.x, leftSeat.y - 134, 5.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // 5. Center capillary wave-arrow gliding Sone.app -> Applications
-    const ax0 = 516;
-    const ax1 = 758;
-    const ay = 428;
+    // 5. Center dual-strand capillary wave-arrow gliding across Daylight | Golden midline
+    const ax0 = 496;
+    const ax1 = 780;
+    const ay = seatY;
 
     function drawWaveArrow(strokeStyle, lineWidth, amp, phaseOffset) {
       ctx.strokeStyle = strokeStyle;
@@ -192,7 +182,7 @@ const html = `<!doctype html>
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      const steps = 90;
+      const steps = 96;
       for (let i = 0; i <= steps; i++) {
         const u = i / steps;
         const x = ax0 + (ax1 - ax0) * u;
@@ -204,92 +194,18 @@ const html = `<!doctype html>
       ctx.stroke();
     }
 
-    // Secondary ghost wave + primary pine capillary ink wave
     drawWaveArrow('rgba(42, 75, 58, 0.18)', 2.2, 12, 1.2);
     drawWaveArrow('rgba(42, 75, 58, 0.14)', 7.0, 20, 0);
-    drawWaveArrow('rgba(42, 75, 58, 0.86)', 2.8, 20, 0);
+    drawWaveArrow('rgba(42, 75, 58, 0.88)', 2.8, 20, 0);
 
-    // Delicate hand-inked arrowhead at right end
-    ctx.strokeStyle = 'rgba(42, 75, 58, 0.88)';
+    // Delicate hand-inked arrowhead
+    ctx.strokeStyle = 'rgba(42, 75, 58, 0.90)';
     ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(ax1 - 18, ay - 13);
     ctx.lineTo(ax1 + 2, ay);
     ctx.lineTo(ax1 - 18, ay + 13);
     ctx.stroke();
-
-    // 6. Quiet Bottom Four-Skies Strip Labels + Delicate Celestial Glyphs
-    const botRule = ctx.createLinearGradient(140, 0, W - 140, 0);
-    botRule.addColorStop(0, 'rgba(38, 36, 32, 0)');
-    botRule.addColorStop(0.18, 'rgba(38, 36, 32, 0.16)');
-    botRule.addColorStop(0.82, 'rgba(38, 36, 32, 0.16)');
-    botRule.addColorStop(1, 'rgba(38, 36, 32, 0)');
-    ctx.fillStyle = botRule;
-    ctx.fillRect(140, H - 102, W - 280, 1.5);
-
-    function drawMiniSun(cx, cy, lowHorizon) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(38, 36, 32, 0.58)';
-      ctx.lineWidth = 1.6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(cx, cy, 4.2, 0, Math.PI * 2);
-      ctx.stroke();
-      for (let i = 0; i < 8; i++) {
-        if (lowHorizon && (i === 1 || i === 2 || i === 3)) continue;
-        const a = (i * Math.PI) / 4;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * 6.8, cy + Math.sin(a) * 6.8);
-        ctx.lineTo(cx + Math.cos(a) * 9.8, cy + Math.sin(a) * 9.8);
-        ctx.stroke();
-      }
-      if (lowHorizon) {
-        ctx.beginPath();
-        ctx.moveTo(cx - 10, cy + 6.5);
-        ctx.quadraticCurveTo(cx, cy + 3.2, cx + 10, cy + 6.5);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    function drawMiniMoon(cx, cy) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(-0.28);
-      ctx.strokeStyle = 'rgba(22, 24, 29, 0.68)';
-      ctx.lineWidth = 1.65;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      const r = 7.6;
-      ctx.beginPath();
-      ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, true);
-      ctx.quadraticCurveTo(-r * 0.56, 0, 0, -r);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    const skies = [
-      { label: 'DAWN', x: W * 0.125, kind: 'horizon' },
-      { label: 'DAYLIGHT', x: W * 0.375, kind: 'sun' },
-      { label: 'GOLDEN', x: W * 0.625, kind: 'horizon' },
-      { label: 'MOONLIT', x: W * 0.875, kind: 'moon' },
-    ];
-
-    ctx.font = '400 17px Menlo, Monaco, "Courier New", monospace';
-    ctx.textAlign = 'left';
-    for (const sky of skies) {
-      const textW = ctx.measureText(sky.label).width;
-      const totalW = 24 + textW;
-      const startX = sky.x - totalW * 0.5;
-      const cy = H - 56;
-      if (sky.kind === 'moon') {
-        drawMiniMoon(startX + 8, cy);
-      } else {
-        drawMiniSun(startX + 8, cy, sky.kind === 'horizon');
-      }
-      ctx.fillStyle = sky.kind === 'moon' ? 'rgba(22, 24, 29, 0.70)' : 'rgba(38, 36, 32, 0.58)';
-      ctx.fillText(sky.label, startX + 24, cy + 1);
-    }
 
     ctx.restore();
     document.title = 'DONE';
@@ -320,8 +236,7 @@ try {
   server.close();
 }
 
-// Create 1x (640x400) copy and combine into true HiDPI Retina multi-representation TIFF
 await execFileAsync('sips', ['-z', '400', '640', png2x, '--out', png1x]);
 await execFileAsync('tiffutil', ['-cathidpicheck', png1x, png2x, '-out', tiffOut]);
 
-console.log(`Generated Retina Four-Skies DMG backdrop: ${tiffOut}`);
+console.log(`Generated Four-Skies DMG backdrop: ${tiffOut}`);

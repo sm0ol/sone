@@ -60,8 +60,18 @@ tell application "Finder"
     set icon size of viewOptions to 108
     set text size of viewOptions to 12
     set background picture of viewOptions to file ".background:dmg-bg.tiff"
-    set position of item "Sone.app" of container window to {175, 214}
-    set position of item "Applications" of container window to {465, 214}
+    set position of item "Sone.app" of container window to {160, 188}
+    set position of item "Applications" of container window to {480, 188}
+    -- Park dotfiles way off-canvas so even users with Show Hidden Files (Cmd+Shift+.) enabled see a clean stage
+    try
+      set position of item ".background" of container window to {1100, 1100}
+    end try
+    try
+      set position of item ".fseventsd" of container window to {1100, 1250}
+    end try
+    try
+      set position of item ".DS_Store" of container window to {1100, 1400}
+    end try
     close
     open
     update without registering applications
