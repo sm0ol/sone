@@ -35,11 +35,10 @@ const MAX_ANGLE_DEG = 130;
 const TICK_COUNT = 11;
 const DETENT_ANGLE_DEG = 5;
 const BOTTOM_GAP_ANGLE_DEG = 145;
-const ANTI_WRAP_JUMP_DEG = 165;
 const IOS_HOME_GUARD_PX = 32;
-const TOUCH_HOLD_ARM_MS = 85;
-const TOUCH_DRAG_RANGE_PX = 136;
-const TOUCH_CENTER_DETENT_HALF = 0.024;
+const KNOB_HIT_RADIUS_SVG = 47;
+const KNOB_SWEEP_PX = 108;
+const CENTER_DETENT_HALF = 0.026;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -195,16 +194,9 @@ export function RotaryInkDial({
   const dragRef = useRef<{
     pointerId: number;
     pointerType: string;
-    startX: number;
-    startY: number;
-    anchorX: number;
-    anchorY: number;
-    anchorVal: number;
     lastX: number;
     lastY: number;
-    lastTheta: number;
-    armed: boolean;
-    holdTimerId: number | null;
+    rawVal: number;
   } | null>(null);
 
   const labelTapRef = useRef<{
@@ -328,9 +320,6 @@ export function RotaryInkDial({
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = 0;
       }
-      if (dragRef.current?.holdTimerId !== null && dragRef.current?.holdTimerId !== undefined) {
-        window.clearTimeout(dragRef.current.holdTimerId);
-      }
       touchArmedRef.current = false;
     };
   }, []);
@@ -354,232 +343,113 @@ export function RotaryInkDial({
   const needleStart = toXY(theta, NEEDLE_INNER_R);
   const needleEnd = toXY(theta, RAIL_R);
 
-  const clearDragHoldTimer = (
-    drag: NonNullable<typeof dragRef.current>,
-  ) => {
-    if (drag.holdTimerId !== null) {
-      window.clearTimeout(drag.holdTimerId);
-      drag.holdTimerId = null;
-    }
-  };
-
-  const applyTouchLinearDrag = (
+  const applyIncrementalTurn = (
     drag: NonNullable<typeof dragRef.current>,
     clientX: number,
     clientY: number,
   ) => {
-    // Pro-audio relative linear knob turn: drag right/up = clockwise, left/down = counter-clockwise.
-    // Eliminates thumb-obscured polar jitter and accidental 6-o'clock wrap jumps on mobile touch.
-    const dx = clientX - drag.anchorX;
-    const dy = drag.anchorY - clientY; // up is positive
-    const combinedDelta = dx + dy * 0.45;
-    let nextVal = clamp(drag.anchorVal + combinedDelta / TOUCH_DRAG_RANGE_PX, 0, 1);
-    if (Math.abs(nextVal - 0.5) <= TOUCH_CENTER_DETENT_HALF) {
+    const stepX = clientX - drag.lastX;
+    const stepY = clientY - drag.lastY;
+    drag.lastX = clientX;
+    drag.lastY = clientY;
+
+    if (stepX === 0 && stepY === 0) return;
+
+    // Unified arc + horizontal knob physics:
+    // - Dragging horizontally right/left ALWAYS turns smoothly past +/-90 deg all the way to stops.
+    // - Curving downward along either rim (3->4:30 or 9->7:30) adds positive/negative tangential torque
+    //   via sin(theta), so tracing around the dial past +/-90 deg NEVER fights your thumb!
+    const currentThetaRad = ((drag.rawVal - 0.5) * 2 * MAX_ANGLE_DEG * Math.PI) / 180;
+    const sinT = Math.sin(currentThetaRad);
+    const absCosT = Math.abs(Math.cos(currentThetaRad));
+    const horizontalWeight = 0.62 + 0.38 * absCosT;
+    const arcStepPx = stepX * horizontalWeight + stepY * sinT;
+
+    drag.rawVal = clamp(drag.rawVal + arcStepPx / KNOB_SWEEP_PX, 0, 1);
+
+    let nextVal = drag.rawVal;
+    if (Math.abs(nextVal - 0.5) <= CENTER_DETENT_HALF) {
       nextVal = 0.5;
-    } else if (nextVal < 0.015) {
+    } else if (nextVal < 0.012) {
       nextVal = 0;
-    } else if (nextVal > 0.985) {
+    } else if (nextVal > 0.988) {
       nextVal = 1;
     }
-    drag.lastTheta = (nextVal - 0.5) * 2 * MAX_ANGLE_DEG;
     emitDragValue(nextVal);
   };
 
-  const applyDialPolar = (
-    svgEl: SVGSVGElement,
-    drag: NonNullable<typeof dragRef.current>,
-    clientX: number,
-    clientY: number,
-  ) => {
-    const { rawTheta, dist } = getPointerPolar(svgEl, clientX, clientY);
+  const handleKnobPointerDown = (event: ReactPointerEvent<SVGCircleElement>) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
 
-    // Ignore angular jitter right over the center pin
-    if (dist < 10) return;
-
-    // Bottom 6-o'clock dead-zone & anti-wrap guard: never flip across left <-> right stops
     if (
-      Math.abs(rawTheta) > BOTTOM_GAP_ANGLE_DEG ||
-      Math.abs(rawTheta - drag.lastTheta) > ANTI_WRAP_JUMP_DEG
+      event.pointerType === 'touch' &&
+      typeof window !== 'undefined' &&
+      window.innerHeight - event.clientY < IOS_HOME_GUARD_PX
     ) {
-      if (Math.abs(drag.lastTheta) < 10) return;
-      const sideTheta = drag.lastTheta < 0 ? -MAX_ANGLE_DEG : MAX_ANGLE_DEG;
-      if (drag.lastTheta !== sideTheta) {
-        drag.lastTheta = sideTheta;
-        emitDragValue(thetaToValue(sideTheta));
-      }
       return;
     }
 
-    const nextTheta = snapTheta(rawTheta);
-    drag.lastTheta = nextTheta;
-    emitDragValue(thetaToValue(nextTheta));
-  };
+    const svgEl = svgRef.current;
+    if (!svgEl) return;
 
-  const handleDialPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.button !== 0) return;
-    const svgEl = event.currentTarget;
-    const currentTheta = (clampedValue - 0.5) * 2 * MAX_ANGLE_DEG;
     lastHapticDetentRef.current = Math.round(clampedValue * 20);
     lastLandmarkRef.current = resolveLandmark(clampedValue);
 
-    if (event.pointerType === 'touch') {
-      // Ignore touches originating in the bottom iOS Home Indicator swipe zone
-      if (
-        typeof window !== 'undefined' &&
-        window.innerHeight - event.clientY < IOS_HOME_GUARD_PX
-      ) {
-        return;
+    let startVal = clampedValue;
+
+    // On desktop mouse/pen, clicking directly along the outer rail jumps to that angle first;
+    // on touch, always start smoothly from current value with 0ms lag so thumbs never jerk the needle.
+    if (event.pointerType !== 'touch') {
+      const { rawTheta, dist } = getPointerPolar(
+        svgEl,
+        event.clientX,
+        event.clientY,
+      );
+      if (dist >= 16 && Math.abs(rawTheta) <= BOTTOM_GAP_ANGLE_DEG) {
+        const snapped = snapTheta(rawTheta);
+        startVal = thetaToValue(snapped);
+        emitDragValue(startVal);
       }
-
-      if (dragRef.current) {
-        clearDragHoldTimer(dragRef.current);
-      }
-
-      const pointerId = event.pointerId;
-      const pending: NonNullable<typeof dragRef.current> = {
-        pointerId,
-        pointerType: 'touch',
-        startX: event.clientX,
-        startY: event.clientY,
-        anchorX: event.clientX,
-        anchorY: event.clientY,
-        anchorVal: clampedValue,
-        lastX: event.clientX,
-        lastY: event.clientY,
-        lastTheta: currentTheta,
-        armed: false,
-        holdTimerId: null,
-      };
-
-      pending.holdTimerId = window.setTimeout(() => {
-        if (dragRef.current !== pending || pending.armed) return;
-        pending.holdTimerId = null;
-        pending.armed = true;
-        pending.anchorX = pending.lastX;
-        pending.anchorY = pending.lastY;
-        pending.anchorVal = targetValRef.current;
-        touchArmedRef.current = true;
-        isDraggingRef.current = true;
-        setIsGrabbed(true);
-        postNativeHaptic('tick');
-        try {
-          svgEl.setPointerCapture(pointerId);
-        } catch {
-          // Ignore if pointer already ended
-        }
-      }, TOUCH_HOLD_ARM_MS);
-
-      dragRef.current = pending;
-      return;
+    } else {
+      postNativeHaptic('tick');
     }
 
-    // Desktop mouse / pen: instant tactile click-and-drag
-    svgEl.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      rawVal: startVal,
+    };
+    touchArmedRef.current = event.pointerType === 'touch';
     isDraggingRef.current = true;
     setIsGrabbed(true);
 
-    const { rawTheta, dist } = getPointerPolar(
-      svgEl,
-      event.clientX,
-      event.clientY,
-    );
-
-    if (dist >= 14 && Math.abs(rawTheta) <= BOTTOM_GAP_ANGLE_DEG) {
-      const nextTheta = snapTheta(rawTheta);
-      dragRef.current = {
-        pointerId: event.pointerId,
-        pointerType: event.pointerType,
-        startX: event.clientX,
-        startY: event.clientY,
-        anchorX: event.clientX,
-        anchorY: event.clientY,
-        anchorVal: thetaToValue(nextTheta),
-        lastX: event.clientX,
-        lastY: event.clientY,
-        lastTheta: nextTheta,
-        armed: true,
-        holdTimerId: null,
-      };
-      onChange(thetaToValue(nextTheta));
-    } else {
-      dragRef.current = {
-        pointerId: event.pointerId,
-        pointerType: event.pointerType,
-        startX: event.clientX,
-        startY: event.clientY,
-        anchorX: event.clientX,
-        anchorY: event.clientY,
-        anchorVal: clampedValue,
-        lastX: event.clientX,
-        lastY: event.clientY,
-        lastTheta: currentTheta,
-        armed: true,
-        holdTimerId: null,
-      };
+    try {
+      svgEl.setPointerCapture(event.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
     }
   };
 
   const handleDialPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-
-    drag.lastX = event.clientX;
-    drag.lastY = event.clientY;
-
-    if (!drag.armed) {
-      const dx = event.clientX - drag.startX;
-      const dy = event.clientY - drag.startY;
-      // Clear vertical scroll flick -> cancel arming immediately so page scrolls freely with 0 dial jump
-      if (Math.abs(dy) > 9 && Math.abs(dy) >= Math.abs(dx) * 1.2) {
-        clearDragHoldTimer(drag);
-        dragRef.current = null;
-        touchArmedRef.current = false;
-        isDraggingRef.current = false;
-        return;
-      }
-      // Clear horizontal turn intent -> arm relative linear knob immediately!
-      if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) * 1.05) {
-        clearDragHoldTimer(drag);
-        drag.armed = true;
-        drag.anchorX = drag.startX;
-        drag.anchorY = drag.startY;
-        drag.anchorVal = targetValRef.current;
-        touchArmedRef.current = true;
-        isDraggingRef.current = true;
-        setIsGrabbed(true);
-        postNativeHaptic('tick');
-        try {
-          event.currentTarget.setPointerCapture(event.pointerId);
-        } catch {
-          // Ignore if capture unsupported
-        }
-        applyTouchLinearDrag(drag, event.clientX, event.clientY);
-      }
-      return;
-    }
-
-    if (drag.pointerType === 'touch') {
-      applyTouchLinearDrag(drag, event.clientX, event.clientY);
-    } else {
-      applyDialPolar(event.currentTarget, drag, event.clientX, event.clientY);
-    }
+    applyIncrementalTurn(drag, event.clientX, event.clientY);
   };
 
   const endDialDrag = (event: ReactPointerEvent<SVGSVGElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    clearDragHoldTimer(drag);
-    const wasArmed = drag.armed;
     dragRef.current = null;
     touchArmedRef.current = false;
     isDraggingRef.current = false;
     setIsGrabbed(false);
-    if (wasArmed) {
-      try {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      } catch {
-        // Ignore if capture already released
-      }
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // Ignore if capture already released
     }
   };
 
@@ -667,7 +537,6 @@ export function RotaryInkDial({
         aria-valuetext={valueText}
         viewBox={`${VB_X} ${VB_Y} ${VB_W} ${VB_H}`}
         fill="none"
-        onPointerDown={handleDialPointerDown}
         onPointerMove={handleDialPointerMove}
         onPointerUp={endDialDrag}
         onPointerCancel={endDialDrag}
@@ -677,7 +546,7 @@ export function RotaryInkDial({
         }}
         onKeyDown={handleKeyDown}
         style={{ touchAction: 'pan-y' }}
-        className="ink-multiply w-full max-w-[216px] h-auto overflow-visible cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
+        className="ink-multiply w-full max-w-[216px] h-auto overflow-visible outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
       >
         {/* 11 Calibrated Outer Hairline Ticks (-130deg .. +130deg) */}
         <g aria-hidden="true">
@@ -782,6 +651,17 @@ export function RotaryInkDial({
             />
           ) : null}
         </g>
+
+        {/* Dedicated touch-action: none knob target ON TOP of dial face (r=47) — 0ms arm, zero scroll theft when curving past +/-90 deg */}
+        <circle
+          cx={CX}
+          cy={CY}
+          r={KNOB_HIT_RADIUS_SVG}
+          fill="transparent"
+          onPointerDown={handleKnobPointerDown}
+          style={{ touchAction: 'none' }}
+          className="cursor-grab active:cursor-grabbing"
+        />
 
         {/* Left Curved Word (bottom-to-top, top of letters pointing LEFT outward) */}
         <g
