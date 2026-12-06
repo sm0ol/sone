@@ -682,10 +682,11 @@ export class AmbientSynth {
 
     // 1. Autonomous Slow Markov Harmony Clock (only when Ambient owns harmonic progression)
     if (!harmonyFollower && now >= this.nextHarmonyShiftTime) {
-      this.harmony.advanceStep();
+      const shiftSec = 15.3 + Math.random() * 9.4;
+      this.harmony.advanceStep(shiftSec);
       this.applyDroneSmooth(now, 1.1);
       // Irrational slow harmonic cadence (15.3s .. 24.7s), never synced to pad voice breath periods
-      this.nextHarmonyShiftTime = now + 15.3 + Math.random() * 9.4;
+      this.nextHarmonyShiftTime = now + shiftSec;
       this.notifyHarmony();
     }
 

@@ -768,15 +768,25 @@ export class GenerativeHarmonyEngine {
 
   private phraseLength = 4;
   private stepInPhrase = 0;
-  private chordsSinceModulation = 0;
-  private modulationTargetChords = 28;
+  private elapsedSinceModulationSec = 0;
+  private modulationTargetSec = 330; // 4.5 - 7.0 minutes per settled movement
   private totalSteps = 0;
+
+  // Cohesive A / A' / B / A song identity so each 5-minute movement feels settled & musical
+  private homeTheme: string[] = [];
+  private activePhrasePlan: string[] = [];
+  private phrasesInMovement = 0;
+  private consecutiveBridgePhrases = 0;
 
   constructor(seed?: number) {
     this.sessionSeed = seed ?? createSessionEntropySeed();
     this.rng = new SeededRng(this.sessionSeed);
-    this.currentChord = this.buildChord(this.getSpec().chords[0], false);
-    this.nextTemplateId = this.pickNextTemplateId(this.currentTemplateId, 1, this.phraseLength);
+    this.homeTheme = this.composeHomeTheme();
+    this.activePhrasePlan = this.homeTheme.slice();
+    this.phraseLength = this.activePhrasePlan.length;
+    this.currentTemplateId = this.activePhrasePlan[0];
+    this.currentChord = this.buildChord(this.findTemplate(this.currentTemplateId), false);
+    this.nextTemplateId = this.activePhrasePlan[1] ?? this.pickNextTemplateId(this.currentTemplateId, 1, this.phraseLength);
     this.nextChord = this.buildChord(this.findTemplate(this.nextTemplateId), true);
   }
 
@@ -905,38 +915,49 @@ export class GenerativeHarmonyEngine {
 
   /**
    * Advances one harmonic step (1 bar in Lo-Fi, or 1 slow harmonic shift in Ambient).
-   * Automatically handles asymmetric phrases (4/6/8 bars), cadence gravity, borrowed chords,
-   * and smooth pivot-chord key modulations over long sessions.
+   * Plays cohesive A / A' / B / A song phrases over a 4.5–7.0 minute movement before smoothly
+   * pivot-chord modulating into a neighboring key with a fresh home theme.
    */
-  advanceStep(): { chord: GenerativeChord; nextChord: GenerativeChord; modulated: boolean } {
+  advanceStep(stepDurationSec = 3.24): {
+    chord: GenerativeChord;
+    nextChord: GenerativeChord;
+    modulated: boolean;
+  } {
     let modulated = false;
     this.totalSteps++;
     this.stepInPhrase++;
-    this.chordsSinceModulation++;
+    this.elapsedSinceModulationSec += clamp(stepDurationSec, 1, 40);
 
     // Advance into the previously previewed chord so bass pickups always landed cleanly!
     this.currentTemplateId = this.nextTemplateId;
     this.currentChord = this.buildChord(this.findTemplate(this.currentTemplateId), false);
 
-    // Check for subtle pivot-chord key modulation at phrase boundaries after 24..40 steps
+    // At phrase boundary: either modulate cleanly after 4.5-7.0 min, or choose next A / A' / B phrase
     if (this.stepInPhrase >= this.phraseLength) {
       this.stepInPhrase = 0;
-      this.phraseLength = this.pickPhraseLength();
+      this.phrasesInMovement++;
 
       if (
         !this.keyLockedToLegacy &&
-        this.chordsSinceModulation >= this.modulationTargetChords
+        this.elapsedSinceModulationSec >= this.modulationTargetSec
       ) {
         modulated = this.tryPivotModulation();
+      } else {
+        this.activePhrasePlan = this.planNextPhrase();
+        this.phraseLength = this.activePhrasePlan.length;
       }
     }
 
     // Preview next chord for bass approach notes & melodic anticipation
-    this.nextTemplateId = this.pickNextTemplateId(
-      this.currentTemplateId,
-      this.stepInPhrase + 1,
-      this.phraseLength
-    );
+    const nextIdx = this.stepInPhrase + 1;
+    if (nextIdx < this.activePhrasePlan.length) {
+      this.nextTemplateId = this.activePhrasePlan[nextIdx];
+    } else {
+      // Peek cleanly into the opening of the upcoming phrase (usually returning home to theme[0])
+      this.nextTemplateId =
+        this.homeTheme[0] ??
+        this.pickNextTemplateId(this.currentTemplateId, nextIdx, this.phraseLength);
+    }
     this.nextChord = this.buildChord(this.findTemplate(this.nextTemplateId), true);
 
     return {
@@ -1035,35 +1056,113 @@ export class GenerativeHarmonyEngine {
   }
 
   private resetProgressionState(): void {
-    const spec = this.getSpec();
     this.prevLofiVoicing = null;
     this.prevAmbientVoicing = null;
-    this.phraseLength = this.pickPhraseLength();
     this.stepInPhrase = 0;
-    this.chordsSinceModulation = 0;
-    this.modulationTargetChords = this.rng.int(24, 38);
+    this.elapsedSinceModulationSec = 0;
+    this.modulationTargetSec = this.rng.range(270, 420); // 4.5 - 7.0 minutes per settled movement
+    this.phrasesInMovement = 0;
+    this.consecutiveBridgePhrases = 0;
 
-    // 72% start on tonic chord, 28% start on lush mediant/subdominant for non-Groundhog-Day openings
-    const startCandidates = spec.chords.filter(
-      (c) => c.role === 'tonic' || c.role === 'mediant' || c.role === 'subdominant'
-    );
-    const startTemplate =
-      this.rng.next() < 0.72
-        ? spec.chords[0]
-        : this.rng.pick(startCandidates.length > 0 ? startCandidates : spec.chords);
+    this.homeTheme = this.composeHomeTheme();
+    this.activePhrasePlan = this.homeTheme.slice();
+    this.phraseLength = this.activePhrasePlan.length;
 
-    this.currentTemplateId = startTemplate.id;
-    this.currentChord = this.buildChord(startTemplate, false);
-    this.nextTemplateId = this.pickNextTemplateId(this.currentTemplateId, 1, this.phraseLength);
+    this.currentTemplateId = this.activePhrasePlan[0];
+    this.currentChord = this.buildChord(this.findTemplate(this.currentTemplateId), false);
+    this.nextTemplateId =
+      this.activePhrasePlan[1] ??
+      this.pickNextTemplateId(this.currentTemplateId, 1, this.phraseLength);
     this.nextChord = this.buildChord(this.findTemplate(this.nextTemplateId), true);
   }
 
-  private pickPhraseLength(): number {
-    return this.rng.weightedPick<number>([
-      [4, 0.42],
-      [6, 0.36],
-      [8, 0.22],
-    ]);
+  /**
+   * Composes a signature 4-bar or 6-bar Home Theme (Section A) for the current movement
+   * so each ~5-minute song settles warmly into focus instead of wandering aimlessly.
+   */
+  private composeHomeTheme(): string[] {
+    const spec = this.getSpec();
+    const len = this.rng.next() < 0.64 ? 4 : 6;
+    const startCandidates = spec.chords.filter(
+      (c) => c.role === 'tonic' || c.role === 'mediant' || c.role === 'subdominant'
+    );
+    const start =
+      this.rng.next() < 0.78
+        ? spec.chords[0]
+        : this.rng.pick(startCandidates.length > 0 ? startCandidates : spec.chords);
+
+    const theme: string[] = [start.id];
+    let cur = start.id;
+    for (let i = 1; i < len; i++) {
+      let next = this.pickNextTemplateId(cur, i, len);
+      // Keep the Home Theme harmonically flowing without back-to-back stagnant chords
+      if (next === cur) {
+        const from = this.findTemplate(cur);
+        const nonSame = from.transitions.filter(([id]) => id !== cur);
+        if (nonSame.length > 0) {
+          next = this.rng.weightedPick(nonSame);
+        }
+      }
+      theme.push(next);
+      cur = next;
+    }
+    return theme;
+  }
+
+  /**
+   * Plans the next phrase inside a settled 5-minute movement using A / A' / B / A song form:
+   * - Phrase 1 plays A' (same opening 2-3 chords + fresh turnaround)
+   * - Subsequent phrases weave organically between Home Theme (A), Variation (A'), and Bridge (B)
+   *   so the song feels deeply settled while staying endlessly fresh.
+   */
+  private planNextPhrase(): string[] {
+    const theme = this.homeTheme.length >= 4 ? this.homeTheme : this.composeHomeTheme();
+
+    let form: 'A' | 'A-var' | 'B';
+    if (this.phrasesInMovement === 1) {
+      form = 'A-var';
+    } else if (this.phrasesInMovement === 2) {
+      form = this.rng.next() < 0.65 ? 'A' : 'B';
+    } else if (this.consecutiveBridgePhrases >= 1) {
+      form = this.rng.next() < 0.62 ? 'A' : 'A-var';
+    } else {
+      const r = this.rng.next();
+      form = r < 0.36 ? 'A' : r < 0.68 ? 'A-var' : 'B';
+    }
+
+    if (form === 'A') {
+      this.consecutiveBridgePhrases = 0;
+      return theme.slice();
+    }
+
+    if (form === 'A-var') {
+      this.consecutiveBridgePhrases = 0;
+      // Preserve opening 2-3 signature chords of the song, vary the final 1-2 chord turnaround
+      const out = theme.slice();
+      const pivotIdx = Math.max(1, out.length - 2);
+      out[pivotIdx] = this.pickNextTemplateId(out[pivotIdx - 1], pivotIdx, out.length);
+      if (pivotIdx + 1 < out.length) {
+        out[pivotIdx + 1] = this.pickNextTemplateId(out[pivotIdx], pivotIdx + 1, out.length);
+      }
+      return out;
+    }
+
+    // Section B (Bridge): fresh 4-or-6 bar Markov excursion in the same key
+    this.consecutiveBridgePhrases++;
+    const bridgeLen = this.rng.next() < 0.55 ? 4 : 6;
+    const spec = this.getSpec();
+    const bridgeStarts = spec.chords.filter(
+      (c) => c.id !== theme[0] && (c.role === 'subdominant' || c.role === 'mediant' || c.role === 'predominant')
+    );
+    const startId =
+      bridgeStarts.length > 0 ? this.rng.pick(bridgeStarts).id : this.pickNextTemplateId(theme[theme.length - 1], 0, bridgeLen);
+    const bridge: string[] = [startId];
+    let cur = startId;
+    for (let i = 1; i < bridgeLen; i++) {
+      cur = this.pickNextTemplateId(cur, i, bridgeLen);
+      bridge.push(cur);
+    }
+    return bridge;
   }
 
   private getSpec(): ModalSpec {
@@ -1147,12 +1246,16 @@ export class GenerativeHarmonyEngine {
     const choice = this.rng.pick(moves);
     this.tonicPc = (this.tonicPc + choice.delta) % 12;
     this.modalFamily = choice.nextFamily;
-    this.chordsSinceModulation = 0;
-    this.modulationTargetChords = this.rng.int(24, 40);
+    this.elapsedSinceModulationSec = 0;
+    this.modulationTargetSec = this.rng.range(270, 420); // Next settled 4.5-7.0 min movement
+    this.phrasesInMovement = 0;
+    this.consecutiveBridgePhrases = 0;
 
-    // Anchor into new key's tonic on next step via smooth voice leading
-    const newSpec = this.getSpec();
-    this.currentTemplateId = newSpec.chords[0].id;
+    // Compose a fresh Home Theme anchored smoothly in the new key
+    this.homeTheme = this.composeHomeTheme();
+    this.activePhrasePlan = this.homeTheme.slice();
+    this.phraseLength = this.activePhrasePlan.length;
+    this.currentTemplateId = this.activePhrasePlan[0];
     return true;
   }
 

@@ -274,7 +274,8 @@ export class LofiSynth {
   private nextStepTime = 0;
   private totalBarsPlayed = 0;
   private barsInSection = 0;
-  private sectionTargetBars = 12;
+  private sectionTargetBars = 80;
+  private sectionMutationPhase = 0; // Evolves 1 dimension at a time so songs settle deeply (4-6 min)
 
   // Living arrangement arc & per-bar human drummer state
   private arrangementIndex = 0;
@@ -528,10 +529,10 @@ export class LofiSynth {
       openingArticulations[Math.floor(Math.random() * openingArticulations.length)];
     this.registerLift = Math.random() < 0.35;
 
-    // Begin directly in a welcoming warm-pocket or full-groove so opening bars feel studio-present
-    this.arrangementIndex = Math.random() < 0.62 ? 1 : 2;
+    // Begin directly in a welcoming warm-pocket or full-groove so opening bars settle warmly
+    this.arrangementIndex = Math.random() < 0.65 ? 1 : 2;
     this.barsInArrangement = 0;
-    this.arrangementTargetBars = 5 + Math.floor(Math.random() * 4);
+    this.arrangementTargetBars = 14 + Math.floor(Math.random() * 7); // 14-20 bars (~45-65s)
 
     const now = this.ctx.currentTime;
     if (!this.started) {
@@ -547,7 +548,9 @@ export class LofiSynth {
     this.stepInBar = 0;
     this.totalBarsPlayed = 0;
     this.barsInSection = 0;
-    this.sectionTargetBars = 10 + Math.floor(Math.random() * 7);
+    // Settle into a cohesive 4-to-6 minute track (~72-108 bars at 74 BPM) before evolving
+    this.sectionTargetBars = 72 + Math.floor(Math.random() * 37);
+    this.sectionMutationPhase = 0;
     this.activePhrase = null;
     this.lastAntecedent = null;
     this.phraseBarCursor = 0;
@@ -641,42 +644,54 @@ export class LofiSynth {
     this.timbreIndex = (this.timbreIndex + 1) % TIMBRE_ORDER.length;
     this.registerLift = !this.registerLift;
     this.barsInSection = 0;
+    this.sectionMutationPhase = 0;
     this.arrangementIndex = 1; // warm-pocket immediate landing
     this.barsInArrangement = 0;
-    this.arrangementTargetBars = 4 + Math.floor(Math.random() * 3);
+    this.arrangementTargetBars = 14 + Math.floor(Math.random() * 7);
     this.activePhrase = null;
     this.lastAntecedent = null;
     this.phraseRestBarsRemaining = 0;
     const groove = this.getCurrentGroove();
-    this.sectionTargetBars = groove.id === 'beatless-drift' ? 6 : 12;
+    this.sectionTargetBars = groove.id === 'beatless-drift' ? 16 : 72 + Math.floor(Math.random() * 37);
     this.notifyHarmony();
   }
 
+  /**
+   * Evolves ONE musical dimension at a time across 4–6 minute movements (articulation -> timbre -> groove)
+   * so songs settle deeply into focus and dissolve imperceptibly into the next rather than abruptly swapping.
+   */
   private advanceSection(): void {
-    const stepChoices = [1, 2, 3];
-    const grooveJump = stepChoices[Math.floor(Math.random() * stepChoices.length)];
-    this.grooveIndex = (this.grooveIndex + grooveJump) % GROOVE_ORDER.length;
-    this.timbreIndex = (this.timbreIndex + 1) % TIMBRE_ORDER.length;
+    const phase = this.sectionMutationPhase % 3;
+    this.sectionMutationPhase++;
 
-    const nextGroove = this.getCurrentGroove();
-    if (nextGroove.id === 'beatless-drift') {
-      this.articulationIndex = Math.random() < 0.55 ? 2 : 0; // sparse-sustain or rolled-strum
-      this.sectionTargetBars = 6 + Math.floor(Math.random() * 4);
-    } else if (nextGroove.id === 'minimal-pulse') {
-      this.articulationIndex = Math.random() < 0.5 ? 3 : 1; // arpeggiated-pulse or syncopated-comp
-      this.sectionTargetBars = 12 + Math.floor(Math.random() * 7);
-    } else {
+    if (phase === 0) {
+      // Subtle B-chapter refresh: evolve comping articulation & optional register lift (same timbre & groove!)
       this.articulationIndex =
         (this.articulationIndex + 1 + Math.floor(Math.random() * 2)) %
         ARTICULATION_ORDER.length;
-      this.sectionTargetBars = 12 + Math.floor(Math.random() * 7);
+      if (Math.random() < 0.5) {
+        this.registerLift = !this.registerLift;
+      }
+      this.sectionTargetBars = 56 + Math.floor(Math.random() * 28); // ~3.0-4.5 min
+    } else if (phase === 1) {
+      // Gentle keyboard timbre shift (Felt Piano <-> Layered Keys <-> Wurlitzer) while groove stays anchored
+      this.timbreIndex = (this.timbreIndex + 1) % TIMBRE_ORDER.length;
+      this.sectionTargetBars = 64 + Math.floor(Math.random() * 32); // ~3.5-5.2 min
+    } else {
+      // Smooth pocket evolution (85% rhythmic groove, 15% calm beatless-drift interlude)
+      const prevGroove = this.grooveIndex;
+      if (Math.random() < 0.15) {
+        this.grooveIndex = 4; // beatless-drift
+        this.articulationIndex = Math.random() < 0.55 ? 2 : 0;
+        this.sectionTargetBars = 14 + Math.floor(Math.random() * 7); // ~45-68s calm interlude
+      } else {
+        const rhythmicGrooves = [0, 1, 2, 3].filter((g) => g !== prevGroove);
+        this.grooveIndex = rhythmicGrooves[Math.floor(Math.random() * rhythmicGrooves.length)];
+        this.sectionTargetBars = 72 + Math.floor(Math.random() * 37); // ~4.0-6.0 min settled song
+      }
     }
 
     this.barsInSection = 0;
-
-    if (this.totalBarsPlayed >= 16 && Math.random() < 0.55) {
-      this.registerLift = !this.registerLift;
-    }
   }
 
   private advanceArrangementIfDue(): void {
@@ -687,11 +702,13 @@ export class LofiSynth {
     this.arrangementIndex = (this.arrangementIndex + 1) % ARRANGEMENT_FLOW.length;
     const phase = this.getCurrentArrangement();
     if (phase === 'beatless-breath') {
-      this.arrangementTargetBars = 3 + Math.floor(Math.random() * 2); // 3-4 bars open breath
+      this.arrangementTargetBars = 4 + Math.floor(Math.random() * 3); // 4-6 bars (~15s) open exhale
     } else if (phase === 'intro-sparse') {
-      this.arrangementTargetBars = 2 + Math.floor(Math.random() * 2); // 2-3 bars light intro
+      this.arrangementTargetBars = 4 + Math.floor(Math.random() * 3); // 4-6 bars gentle re-entry
+    } else if (phase === 'rim-float') {
+      this.arrangementTargetBars = 10 + Math.floor(Math.random() * 7); // 10-16 bars (~35-52s)
     } else {
-      this.arrangementTargetBars = 4 + Math.floor(Math.random() * 4); // 4-7 bars living pocket
+      this.arrangementTargetBars = 14 + Math.floor(Math.random() * 9); // 14-22 bars (~45-72s) settled pocket
     }
   }
 
@@ -870,7 +887,7 @@ export class LofiSynth {
         if (this.totalBarsPlayed > 0) {
           this.barsInSection++;
           this.advanceArrangementIfDue();
-          this.harmony.advanceStep();
+          this.harmony.advanceStep(240 / this.bpm);
 
           if (this.barsInSection >= this.sectionTargetBars) {
             this.advanceSection();
