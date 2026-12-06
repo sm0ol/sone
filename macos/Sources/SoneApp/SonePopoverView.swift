@@ -145,7 +145,8 @@ struct SonePopoverView: View {
                             primaryColor: activeTint,
                             secondaryColor: state.inkColor
                         )
-                        .frame(height: 22)
+                        .frame(height: 36)
+                        .padding(.vertical, -7)
                     }
 
                     HStack(spacing: 7) {
@@ -335,116 +336,358 @@ private func modeWaveCycles(_ mode: SoneMode) -> Double {
     }
 }
 
+/// Stateful 1:1 capillary wave simulation matching BinauralVisualizer.tsx:
+/// - Flows left -> right (`- phase`) with exact binaural beat envelope & harmonic ghost strand.
+/// - Freezes in place on Pause (zero snap!) and slowly bleeds into cotton paper over ~2.4s, then sleeps at 0% CPU.
+/// - Wicks cleanly back into a razor-sharp 1px living wave over ~440ms on Play right from the frozen phase.
+/// - Smoothly morphs wave density when switching modes.
+@MainActor
+private final class PopoverWaveController: ObservableObject {
+    var phase: Double = 1.15
+    var linearSoak: Double = 1.0
+    var currentCycles: Double = 2.2
+    var currentBeatCycles: Double = 2.0
+    var currentPureBlend: Double = 0.0
+    private var lastFrameTime: TimeInterval?
+
+    @Published var isAnimating: Bool = false
+
+    func configureInitial(mode: SoneMode, playing: Bool) {
+        currentCycles = Self.targetCycles(for: mode)
+        currentBeatCycles = Self.targetBeatCycles(for: mode)
+        currentPureBlend = mode == .pure ? 1.0 : 0.0
+        linearSoak = playing ? 0.0 : 1.0
+        isAnimating = playing
+        lastFrameTime = nil
+    }
+
+    func wakeIfNeeded(mode: SoneMode, playing: Bool) {
+        let needsSoak = playing ? (linearSoak > 0.002) : (linearSoak < 0.998)
+        let needsMorph = abs(currentCycles - Self.targetCycles(for: mode)) > 0.015
+            || abs(currentPureBlend - (mode == .pure ? 1.0 : 0.0)) > 0.01
+        let shouldRun = playing || needsSoak || needsMorph
+        if shouldRun != isAnimating {
+            if shouldRun {
+                lastFrameTime = nil
+            }
+            isAnimating = shouldRun
+        }
+    }
+
+    func step(now: TimeInterval, mode: SoneMode, playing: Bool) {
+        let dt: Double
+        if let prev = lastFrameTime {
+            dt = min(0.05, max(0.001, now - prev))
+        } else {
+            dt = 1.0 / 60.0
+        }
+        lastFrameTime = now
+
+        // 1. Advance phase left -> right ONLY while playing (and gradually decelerate to 0 while bleeding out)
+        let speed = Self.targetSpeed(for: mode)
+        if playing {
+            phase += dt * speed
+        } else if linearSoak < 0.35 {
+            // Gentle inertial coast into stillness on pause instead of a brick-wall freeze
+            let coast = max(0.0, 1.0 - linearSoak / 0.35)
+            phase += dt * speed * coast * coast * 0.45
+        }
+
+        // 2. Smooth mode frequency & Pure horizon morph
+        let lerpAlpha = 1.0 - pow(0.0015, dt)
+        let tgtCycles = Self.targetCycles(for: mode)
+        let tgtBeat = Self.targetBeatCycles(for: mode)
+        let tgtPure = mode == .pure ? 1.0 : 0.0
+        currentCycles += (tgtCycles - currentCycles) * lerpAlpha
+        currentBeatCycles += (tgtBeat - currentBeatCycles) * lerpAlpha
+        currentPureBlend += (tgtPure - currentPureBlend) * lerpAlpha
+
+        // 3. Poetic ~2.4s capillary bleed on Pause, crisp ~0.44s wick-back on Play (matches BinauralVisualizer!)
+        if playing {
+            linearSoak = max(0.0, linearSoak - dt / 0.44)
+        } else {
+            linearSoak = min(1.0, linearSoak + dt / 2.4)
+        }
+
+        // Sleep at 0% idle CPU once paused bleed & mode morph have completely settled
+        let settled = !playing
+            && linearSoak >= 0.999
+            && abs(currentCycles - tgtCycles) < 0.015
+            && abs(currentPureBlend - tgtPure) < 0.01
+        if settled && isAnimating {
+            linearSoak = 1.0
+            currentCycles = tgtCycles
+            currentBeatCycles = tgtBeat
+            currentPureBlend = tgtPure
+            lastFrameTime = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.isAnimating = false
+            }
+        }
+    }
+
+    static func targetCycles(for mode: SoneMode) -> Double {
+        switch mode {
+        case .pure: return 1.2
+        case .relax: return 1.8
+        case .focus: return 2.8
+        case .adhdBeta: return 3.8
+        case .adhdGamma: return 5.0
+        }
+    }
+
+    static func targetBeatCycles(for mode: SoneMode) -> Double {
+        switch mode {
+        case .pure: return 1.0
+        case .relax: return 1.4
+        case .focus: return 2.0
+        case .adhdBeta: return 2.8
+        case .adhdGamma: return 3.6
+        }
+    }
+
+    static func targetSpeed(for mode: SoneMode) -> Double {
+        switch mode {
+        case .pure: return 0.75
+        case .relax: return 1.15
+        case .focus: return 1.45
+        case .adhdBeta: return 1.85
+        case .adhdGamma: return 2.35
+        }
+    }
+}
+
 /// Living 60fps dual-strand capillary ink wave for the macOS Menu Bar popover.
-/// Flows organically when playing (two phase-offset binaural strands + soft ink halo)
-/// and settles into a soaked capillary ink bleed with 0 idle frames when paused.
+/// 1:1 visual twin of Sone's Sanctuary BinauralVisualizer: flows left -> right,
+/// fades cleanly into cotton paper on all 4 edges (zero hard box cutoff), and freezes
+/// in place on Pause to bleed softly into paper before sleeping at 0% CPU.
 private struct LivingCapillaryWaveView: View {
     let mode: SoneMode
     let playing: Bool
     let primaryColor: Color
     let secondaryColor: Color
 
+    @StateObject private var controller = PopoverWaveController()
+    @State private var initialized = false
+
     var body: some View {
-        TimelineView(.animation(paused: !playing)) { timeline in
-            let t = playing ? timeline.date.timeIntervalSinceReferenceDate : 0.0
-            let speed = modeFlowSpeed(mode)
-            let phase = t * speed
-
+        TimelineView(.animation(paused: !controller.isAnimating)) { timeline in
             Canvas { ctx, size in
-                let w = size.width
-                let h = size.height
-                let midY = h * 0.5
-                let amp = h * 0.36
-                let cycles = modeWaveCycles(mode)
-
-                let primaryPath = buildOrganicWave(
-                    width: w,
-                    midY: midY,
-                    amp: amp,
-                    cycles: cycles,
-                    phase: phase,
-                    harmonic2: mode == .pure ? 0.12 : 0.26,
-                    phase2Offset: 0.7
-                )
-
-                let secondaryPath = buildOrganicWave(
-                    width: w,
-                    midY: midY,
-                    amp: amp * (mode == .pure ? 0.55 : 0.68),
-                    cycles: mode == .pure ? 0.8 : cycles * 0.78,
-                    phase: -phase * 0.72 + 1.35,
-                    harmonic2: 0.22,
-                    phase2Offset: -0.45
-                )
-
-                // 1. Soft capillary ink-bleed soak halo (wider when paused, crisp when flowing)
-                ctx.drawLayer { layer in
-                    layer.addFilter(.blur(radius: playing ? 1.8 : 3.2))
-                    layer.stroke(
-                        primaryPath,
-                        with: .color(primaryColor.opacity(playing ? 0.22 : 0.30)),
-                        style: StrokeStyle(lineWidth: playing ? 3.2 : 4.4, lineCap: .round, lineJoin: .round)
-                    )
-                    layer.stroke(
-                        secondaryPath,
-                        with: .color(secondaryColor.opacity(playing ? 0.10 : 0.14)),
-                        style: StrokeStyle(lineWidth: playing ? 2.4 : 3.4, lineCap: .round, lineJoin: .round)
+                if controller.isAnimating {
+                    controller.step(
+                        now: timeline.date.timeIntervalSinceReferenceDate,
+                        mode: mode,
+                        playing: playing
                     )
                 }
 
-                // 2. Intertwined secondary binaural ghost strand
-                ctx.stroke(
-                    secondaryPath,
-                    with: .color(secondaryColor.opacity(playing ? 0.24 : 0.16)),
-                    style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
+                let w = size.width
+                let h = size.height
+                let midY = h * 0.5
+                // Generous horizontal & vertical margins so even wide paused capillary blur NEVER clips!
+                let padX: CGFloat = min(w * 0.08, 12)
+                let innerW = max(1, w - padX * 2)
+                let amp: CGFloat = min(h * 0.28, 9.5)
+
+                let soakLinear = controller.linearSoak
+                let soak: Double = playing
+                    ? (soakLinear < 0.5
+                        ? 4 * soakLinear * soakLinear * soakLinear
+                        : 1 - pow(-2 * soakLinear + 2, 3) / 2)
+                    : (1 - pow(1 - soakLinear, 3))
+
+                let primaryPath = buildPrimaryWave(
+                    padX: padX,
+                    innerW: innerW,
+                    midY: midY,
+                    amp: amp,
+                    cycles: controller.currentCycles,
+                    beatCycles: controller.currentBeatCycles,
+                    pureBlend: controller.currentPureBlend,
+                    phase: controller.phase
                 )
 
-                // 3. Primary fountain-pen ink strand
-                ctx.stroke(
-                    primaryPath,
-                    with: .color(primaryColor.opacity(playing ? 0.88 : 0.52)),
-                    style: StrokeStyle(lineWidth: playing ? 1.45 : 1.15, lineCap: .round, lineJoin: .round)
+                let secondaryPath = buildSecondaryWave(
+                    padX: padX,
+                    innerW: innerW,
+                    midY: midY,
+                    amp: amp,
+                    cycles: controller.currentCycles,
+                    pureBlend: controller.currentPureBlend,
+                    phase: controller.phase
                 )
+
+                if soak <= 0.005 {
+                    // Settled live state: razor-sharp 1px forest sine + delicate secondary harmonic (matches Sanctuary!)
+                    ctx.stroke(
+                        secondaryPath,
+                        with: .color(primaryColor.opacity(0.22)),
+                        style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
+                    )
+                    ctx.stroke(
+                        primaryPath,
+                        with: .color(primaryColor.opacity(0.94)),
+                        style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
+                    )
+                } else {
+                    // Multi-layer organic capillary bleed into cotton paper (back -> front, 1:1 with BinauralVisualizer)
+                    let liveFactor = 1.0 - soak
+
+                    // Layer 4: Wide deep paper soak halo
+                    ctx.drawLayer { layer in
+                        layer.addFilter(.blur(radius: CGFloat(5.2 * soak)))
+                        layer.stroke(
+                            primaryPath,
+                            with: .color(primaryColor.opacity(0.11 * soak)),
+                            style: StrokeStyle(
+                                lineWidth: CGFloat(1.2 + 7.5 * soak),
+                                lineCap: .round,
+                                lineJoin: .round
+                            )
+                        )
+                    }
+
+                    // Layer 3: Mid fiber capillary halo + secondary bleed
+                    ctx.drawLayer { layer in
+                        layer.addFilter(.blur(radius: CGFloat(2.4 * soak)))
+                        layer.stroke(
+                            primaryPath,
+                            with: .color(primaryColor.opacity(0.20 * soak)),
+                            style: StrokeStyle(
+                                lineWidth: CGFloat(1.2 + 3.4 * soak),
+                                lineCap: .round,
+                                lineJoin: .round
+                            )
+                        )
+                        layer.stroke(
+                            secondaryPath,
+                            with: .color(secondaryColor.opacity(0.10 * soak)),
+                            style: StrokeStyle(
+                                lineWidth: CGFloat(0.9 + 2.0 * soak),
+                                lineCap: .round,
+                                lineJoin: .round
+                            )
+                        )
+                    }
+
+                    // Layer 2: Secondary ghost strand
+                    ctx.stroke(
+                        secondaryPath,
+                        with: .color(
+                            liveFactor > 0.5
+                                ? primaryColor.opacity(0.22 * liveFactor + 0.14 * soak)
+                                : secondaryColor.opacity(0.18 * soak + 0.14 * liveFactor)
+                        ),
+                        style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
+                    )
+
+                    // Layer 1: Primary ink strand softening from crisp 1.15pt -> absorbed 1.05pt
+                    ctx.drawLayer { layer in
+                        if soak > 0.12 {
+                            layer.addFilter(.blur(radius: CGFloat(0.55 * soak)))
+                        }
+                        layer.stroke(
+                            primaryPath,
+                            with: .color(primaryColor.opacity(0.94 * liveFactor + 0.44 * soak)),
+                            style: StrokeStyle(
+                                lineWidth: CGFloat(1.15 * liveFactor + 1.05 * soak),
+                                lineCap: .round,
+                                lineJoin: .round
+                            )
+                        )
+                    }
+                }
+            }
+            // Feathered horizontal paper-edge mask so ink & capillary soak dissolve organically with zero cutoff
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black, location: 0.11),
+                        .init(color: .black, location: 0.89),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        }
+        .onAppear {
+            if !initialized {
+                initialized = true
+                controller.configureInitial(mode: mode, playing: playing)
+            } else {
+                controller.wakeIfNeeded(mode: mode, playing: playing)
             }
         }
-    }
-
-    private func modeFlowSpeed(_ mode: SoneMode) -> Double {
-        switch mode {
-        case .pure: return 0.55
-        case .relax: return 0.95
-        case .focus: return 1.45
-        case .adhdBeta: return 2.05
-        case .adhdGamma: return 2.65
+        .onChange(of: playing) { _, nextPlaying in
+            controller.wakeIfNeeded(mode: mode, playing: nextPlaying)
+        }
+        .onChange(of: mode) { _, nextMode in
+            controller.wakeIfNeeded(mode: nextMode, playing: playing)
         }
     }
 
-    private func buildOrganicWave(
-        width: CGFloat,
+    private func buildPrimaryWave(
+        padX: CGFloat,
+        innerW: CGFloat,
         midY: CGFloat,
         amp: CGFloat,
         cycles: Double,
-        phase: Double,
-        harmonic2: Double,
-        phase2Offset: Double
+        beatCycles: Double,
+        pureBlend: Double,
+        phase: Double
     ) -> Path {
         var path = Path()
-        let steps = 84
+        let steps = 96
         for i in 0...steps {
             let u = Double(i) / Double(steps)
-            let x = CGFloat(u) * width
-            // Smooth Hanning^1.35 envelope for feathered acoustic endpoints
-            let env = pow(sin(u * .pi), 1.35)
-            let yOffset: Double
-            if cycles <= 0.1 {
-                // Pure: gentle breathing bedside horizon ripple
-                yOffset = (sin(u * .pi * 2.0 + phase) * 0.20 + sin(u * .pi * 3.0 - phase * 0.6) * 0.08) * env
+            let x = padX + CGFloat(u) * innerW
+            let taper = pow(sin(u * .pi), 0.72)
+
+            // Pure bedside horizon swell (flows left -> right via `- phase`)
+            let pureSwell = (
+                0.52 * sin(u * .pi * 2.0 - phase * 0.55)
+                + 0.28 * sin(u * .pi) * cos(phase * 0.35)
+                + 0.16 * sin(u * .pi * 5.0 - phase * 0.85)
+            ) * 0.36 * taper
+
+            // Musical binaural beat-modulated carrier (1:1 with BinauralVisualizer.tsx, left -> right!)
+            let beatEnv = 0.55 + 0.45 * cos(u * beatCycles * .pi - phase * 0.14)
+            let tonalVal = sin(u * cycles * .pi * 2.0 - phase) * beatEnv * taper
+
+            let yNorm = tonalVal * (1.0 - pureBlend) + pureSwell * pureBlend
+            let y = midY - CGFloat(yNorm) * amp
+            if i == 0 {
+                path.move(to: CGPoint(x: x, y: y))
             } else {
-                let f1 = sin(u * .pi * cycles * 2.0 + phase)
-                let f2 = sin(u * .pi * (cycles * 1.45) * 2.0 - phase * 0.65 + phase2Offset) * harmonic2
-                yOffset = (f1 + f2) / (1.0 + harmonic2) * env
+                path.addLine(to: CGPoint(x: x, y: y))
             }
-            let y = midY + CGFloat(yOffset) * amp
+        }
+        return path
+    }
+
+    private func buildSecondaryWave(
+        padX: CGFloat,
+        innerW: CGFloat,
+        midY: CGFloat,
+        amp: CGFloat,
+        cycles: Double,
+        pureBlend: Double,
+        phase: Double
+    ) -> Path {
+        var path = Path()
+        let steps = 96
+        for i in 0...steps {
+            let u = Double(i) / Double(steps)
+            let x = padX + CGFloat(u) * innerW
+            let taper = pow(sin(u * .pi), 0.86)
+
+            let pureMist = (sin(u * .pi * 1.6 - phase * 0.32 + 0.9) * 0.22 - 0.08) * taper
+            let tonalGhost = sin(u * (cycles * 0.5) * .pi * 2.0 - phase * 0.58) * 0.38 * taper
+
+            let yNorm = tonalGhost * (1.0 - pureBlend) + pureMist * pureBlend
+            let y = midY - CGFloat(yNorm) * amp
             if i == 0 {
                 path.move(to: CGPoint(x: x, y: y))
             } else {
