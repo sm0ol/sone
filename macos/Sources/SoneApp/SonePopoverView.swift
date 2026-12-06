@@ -145,8 +145,9 @@ struct SonePopoverView: View {
                             primaryColor: activeTint,
                             secondaryColor: state.inkColor
                         )
-                        .frame(height: 36)
-                        .padding(.vertical, -7)
+                        .frame(height: 64)
+                        .padding(.vertical, -20)
+                        .allowsHitTesting(false)
                     }
 
                     Button(action: onTogglePlay) {
@@ -326,14 +327,56 @@ private func modeWaveCycles(_ mode: SoneMode) -> Double {
 /// - Smoothly morphs wave density when switching modes.
 @MainActor
 private final class PopoverWaveController: ObservableObject {
+    static let sampleCount = 120
+
     var phase: Double = 1.15
     var linearSoak: Double = 1.0
     var currentCycles: Double = 2.2
     var currentBeatCycles: Double = 2.0
     var currentPureBlend: Double = 0.0
+    var bleedMod: [Double] = []
+    var driftY: [Double] = []
     private var lastFrameTime: TimeInterval?
 
     @Published var isAnimating: Bool = false
+
+    init() {
+        regeneratePaperGrain()
+    }
+
+    func regeneratePaperGrain() {
+        // Fresh harmonic cotton-tooth fiber profile on each pause (1:1 with BinauralVisualizer.tsx)
+        let p1 = Double.random(in: 0..<(Double.pi * 2))
+        let p2 = Double.random(in: 0..<(Double.pi * 2))
+        let p3 = Double.random(in: 0..<(Double.pi * 2))
+        let p4 = Double.random(in: 0..<(Double.pi * 2))
+        let d1 = Double.random(in: 0..<(Double.pi * 2))
+        let d2 = Double.random(in: 0..<(Double.pi * 2))
+        let d3 = Double.random(in: 0..<(Double.pi * 2))
+
+        var mods = [Double]()
+        var drifts = [Double]()
+        mods.reserveCapacity(Self.sampleCount)
+        drifts.reserveCapacity(Self.sampleCount)
+
+        for i in 0..<Self.sampleCount {
+            let u = Double(i) / Double(Self.sampleCount - 1)
+            let grain =
+                0.24 * sin(u * .pi * 2 * 3 + p1)
+                + 0.18 * sin(u * .pi * 2 * 7 + p2)
+                + 0.12 * sin(u * .pi * 2 * 13 + p3)
+                + 0.08 * sin(u * .pi * 2 * 21 + p4)
+            mods.append(min(1.6, max(0.5, 1.0 + grain)))
+
+            let drift =
+                0.50 * sin(u * .pi * 2 * 2.5 + d1)
+                + 0.32 * sin(u * .pi * 2 * 6.5 + d2)
+                + 0.18 * sin(u * .pi * 2 * 11.5 + d3)
+            drifts.append(drift * 1.45)
+        }
+        bleedMod = mods
+        driftY = drifts
+    }
 
     func configureInitial(mode: SoneMode, playing: Bool) {
         currentCycles = Self.targetCycles(for: mode)
@@ -344,7 +387,10 @@ private final class PopoverWaveController: ObservableObject {
         lastFrameTime = nil
     }
 
-    func wakeIfNeeded(mode: SoneMode, playing: Bool) {
+    func wakeIfNeeded(mode: SoneMode, playing: Bool, justPaused: Bool = false) {
+        if justPaused {
+            regeneratePaperGrain()
+        }
         let needsSoak = playing ? (linearSoak > 0.002) : (linearSoak < 0.998)
         let needsMorph = abs(currentCycles - Self.targetCycles(for: mode)) > 0.015
             || abs(currentPureBlend - (mode == .pure ? 1.0 : 0.0)) > 0.01
@@ -453,6 +499,30 @@ private struct LivingCapillaryWaveView: View {
     @StateObject private var controller = PopoverWaveController()
     @State private var initialized = false
 
+    private static let horizontalFeather = Gradient(stops: [
+        .init(color: .clear, location: 0.00),
+        .init(color: .clear, location: 0.02),
+        .init(color: .black.opacity(0.06), location: 0.05),
+        .init(color: .black.opacity(0.24), location: 0.09),
+        .init(color: .black.opacity(0.58), location: 0.14),
+        .init(color: .black.opacity(0.90), location: 0.19),
+        .init(color: .black, location: 0.23),
+        .init(color: .black, location: 0.77),
+        .init(color: .black.opacity(0.90), location: 0.81),
+        .init(color: .black.opacity(0.58), location: 0.86),
+        .init(color: .black.opacity(0.24), location: 0.91),
+        .init(color: .black.opacity(0.06), location: 0.95),
+        .init(color: .clear, location: 0.98),
+        .init(color: .clear, location: 1.00),
+    ])
+
+    private static let verticalFeather = Gradient(stops: [
+        .init(color: .clear, location: 0.00),
+        .init(color: .black, location: 0.12),
+        .init(color: .black, location: 0.88),
+        .init(color: .clear, location: 1.00),
+    ])
+
     var body: some View {
         TimelineView(.animation(paused: !controller.isAnimating)) { timeline in
             Canvas { ctx, size in
@@ -467,10 +537,8 @@ private struct LivingCapillaryWaveView: View {
                 let w = size.width
                 let h = size.height
                 let midY = h * 0.5
-                // Generous horizontal & vertical margins so even wide paused capillary blur NEVER clips!
-                let padX: CGFloat = min(w * 0.08, 12)
-                let innerW = max(1, w - padX * 2)
-                let amp: CGFloat = min(h * 0.28, 9.5)
+                let amp: CGFloat = min(h * 0.16, 8.6)
+                let count = PopoverWaveController.sampleCount
 
                 let soakLinear = controller.linearSoak
                 let soak: Double = playing
@@ -479,9 +547,8 @@ private struct LivingCapillaryWaveView: View {
                         : 1 - pow(-2 * soakLinear + 2, 3) / 2)
                     : (1 - pow(1 - soakLinear, 3))
 
-                let primaryPath = buildPrimaryWave(
-                    padX: padX,
-                    innerW: innerW,
+                let primaryY = samplePrimaryY(
+                    count: count,
                     midY: midY,
                     amp: amp,
                     cycles: controller.currentCycles,
@@ -489,10 +556,8 @@ private struct LivingCapillaryWaveView: View {
                     pureBlend: controller.currentPureBlend,
                     phase: controller.phase
                 )
-
-                let secondaryPath = buildSecondaryWave(
-                    padX: padX,
-                    innerW: innerW,
+                let secondaryY = sampleSecondaryY(
+                    count: count,
                     midY: midY,
                     amp: amp,
                     cycles: controller.currentCycles,
@@ -500,100 +565,140 @@ private struct LivingCapillaryWaveView: View {
                     phase: controller.phase
                 )
 
-                if soak <= 0.005 {
-                    // Settled live state: razor-sharp 1px forest sine + delicate secondary harmonic (matches Sanctuary!)
-                    ctx.stroke(
-                        secondaryPath,
-                        with: .color(primaryColor.opacity(0.22)),
-                        style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
-                    )
-                    ctx.stroke(
-                        primaryPath,
-                        with: .color(primaryColor.opacity(0.94)),
-                        style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
-                    )
-                } else {
-                    // Multi-layer organic capillary bleed into cotton paper (back -> front, 1:1 with BinauralVisualizer)
-                    let liveFactor = 1.0 - soak
+                let primaryPath = buildStrokePath(width: w, yCoords: primaryY)
+                let secondaryPath = buildStrokePath(width: w, yCoords: secondaryY)
 
-                    // Layer 4: Wide deep paper soak halo
-                    ctx.drawLayer { layer in
-                        layer.addFilter(.blur(radius: CGFloat(5.2 * soak)))
-                        layer.stroke(
-                            primaryPath,
-                            with: .color(primaryColor.opacity(0.11 * soak)),
-                            style: StrokeStyle(
-                                lineWidth: CGFloat(1.2 + 7.5 * soak),
-                                lineCap: .round,
-                                lineJoin: .round
-                            )
-                        )
-                    }
-
-                    // Layer 3: Mid fiber capillary halo + secondary bleed
-                    ctx.drawLayer { layer in
-                        layer.addFilter(.blur(radius: CGFloat(2.4 * soak)))
-                        layer.stroke(
-                            primaryPath,
-                            with: .color(primaryColor.opacity(0.20 * soak)),
-                            style: StrokeStyle(
-                                lineWidth: CGFloat(1.2 + 3.4 * soak),
-                                lineCap: .round,
-                                lineJoin: .round
-                            )
-                        )
-                        layer.stroke(
+                // Composite wave + organic capillary bleed inside an isolated transparency layer,
+                // then feather all 4 edges via .destinationIn so zero bleed or strand ever clips
+                // AND the underlying cotton paper background is never affected.
+                ctx.drawLayer { waveCtx in
+                    if soak <= 0.005 {
+                        // Settled live state: razor-sharp 1px forest sine + delicate secondary harmonic (matches Sanctuary!)
+                        waveCtx.stroke(
                             secondaryPath,
-                            with: .color(secondaryColor.opacity(0.10 * soak)),
-                            style: StrokeStyle(
-                                lineWidth: CGFloat(0.9 + 2.0 * soak),
-                                lineCap: .round,
-                                lineJoin: .round
-                            )
+                            with: .color(primaryColor.opacity(0.22)),
+                            style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
                         )
-                    }
-
-                    // Layer 2: Secondary ghost strand
-                    ctx.stroke(
-                        secondaryPath,
-                        with: .color(
-                            liveFactor > 0.5
-                                ? primaryColor.opacity(0.22 * liveFactor + 0.14 * soak)
-                                : secondaryColor.opacity(0.18 * soak + 0.14 * liveFactor)
-                        ),
-                        style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round)
-                    )
-
-                    // Layer 1: Primary ink strand softening from crisp 1.15pt -> absorbed 1.05pt
-                    ctx.drawLayer { layer in
-                        if soak > 0.12 {
-                            layer.addFilter(.blur(radius: CGFloat(0.55 * soak)))
-                        }
-                        layer.stroke(
+                        waveCtx.stroke(
                             primaryPath,
-                            with: .color(primaryColor.opacity(0.94 * liveFactor + 0.44 * soak)),
-                            style: StrokeStyle(
-                                lineWidth: CGFloat(1.15 * liveFactor + 1.05 * soak),
-                                lineCap: .round,
-                                lineJoin: .round
-                            )
+                            with: .color(primaryColor.opacity(0.94)),
+                            style: StrokeStyle(lineWidth: 1.1, lineCap: .round, lineJoin: .round)
                         )
+                    } else {
+                        // Multi-layer organic cotton-tooth capillary bleed (1:1 with BinauralVisualizer.tsx)
+                        let mods = controller.bleedMod
+                        let drifts = controller.driftY
+
+                        // Layer 4: Deep Paper Soak Halo (airy watercolor wash, zero heavy shadow)
+                        let l4Alpha = 0.052 * soak
+                        if l4Alpha > 0.002 {
+                            let ribbon = buildOrganicBleedRibbon(
+                                width: w,
+                                yCoords: primaryY,
+                                bleedMod: mods,
+                                driftY: drifts,
+                                baseWidth: CGFloat(1.0 + 9.5 * soak),
+                                modStrength: 0.72 * soak,
+                                driftScale: CGFloat(0.85 * soak)
+                            )
+                            waveCtx.drawLayer { layer in
+                                layer.addFilter(.blur(radius: CGFloat(4.2 * soak)))
+                                layer.fill(ribbon, with: .color(primaryColor.opacity(l4Alpha)))
+                            }
+                        }
+
+                        // Layer 3: Mid Capillary Bleed
+                        let l3Alpha = 0.082 * soak
+                        if l3Alpha > 0.002 {
+                            let ribbon = buildOrganicBleedRibbon(
+                                width: w,
+                                yCoords: primaryY,
+                                bleedMod: mods,
+                                driftY: drifts,
+                                baseWidth: CGFloat(1.0 + 5.6 * soak),
+                                modStrength: 0.65 * soak,
+                                driftScale: CGFloat(0.50 * soak)
+                            )
+                            waveCtx.drawLayer { layer in
+                                layer.addFilter(.blur(radius: CGFloat(2.4 * soak)))
+                                layer.fill(ribbon, with: .color(primaryColor.opacity(l3Alpha)))
+                            }
+                        }
+
+                        // Secondary Harmonic Wave: gently wicks into paper
+                        let secAlpha = 0.20 - 0.125 * soak
+                        if secAlpha > 0.002 {
+                            let secRibbon = buildOrganicBleedRibbon(
+                                width: w,
+                                yCoords: secondaryY,
+                                bleedMod: mods,
+                                driftY: drifts,
+                                baseWidth: CGFloat(0.85 + 2.2 * soak),
+                                modStrength: 0.45 * soak,
+                                driftScale: CGFloat(0.30 * soak)
+                            )
+                            waveCtx.drawLayer { layer in
+                                layer.addFilter(.blur(radius: CGFloat(1.2 * soak)))
+                                layer.fill(secRibbon, with: .color(secondaryColor.opacity(secAlpha)))
+                            }
+                        }
+
+                        // Layer 2: Inner Paper-Tooth Wick
+                        let l2Alpha = soak < 0.45
+                            ? (soak / 0.45) * 0.13
+                            : 0.13 - ((soak - 0.45) / 0.55) * 0.04
+                        if l2Alpha > 0.002 {
+                            let ribbon = buildOrganicBleedRibbon(
+                                width: w,
+                                yCoords: primaryY,
+                                bleedMod: mods,
+                                driftY: drifts,
+                                baseWidth: CGFloat(1.0 + 2.8 * soak),
+                                modStrength: 0.55 * soak,
+                                driftScale: CGFloat(0.22 * soak)
+                            )
+                            waveCtx.drawLayer { layer in
+                                layer.addFilter(.blur(radius: CGFloat(1.2 * soak)))
+                                layer.fill(ribbon, with: .color(primaryColor.opacity(l2Alpha)))
+                            }
+                        }
+
+                        // Layer 1: Core Soaked Strand (crisp 1.1pt @ 0.94 -> softly absorbed 1.55pt @ 0.30)
+                        let coreAlpha = 0.94 - 0.64 * pow(soak, 0.85)
+                        let coreWidth = CGFloat(1.1 + 0.45 * soak)
+                        waveCtx.drawLayer { layer in
+                            if soak > 0.10 {
+                                layer.addFilter(.blur(radius: CGFloat(0.75 * soak)))
+                            }
+                            layer.stroke(
+                                primaryPath,
+                                with: .color(primaryColor.opacity(coreAlpha)),
+                                style: StrokeStyle(lineWidth: coreWidth, lineCap: .round, lineJoin: .round)
+                            )
+                        }
                     }
+
+                    // Smooth 4-edge alpha feather directly on the isolated wave layer
+                    let fullRect = Path(CGRect(origin: .zero, size: size))
+                    waveCtx.blendMode = .destinationIn
+                    waveCtx.fill(
+                        fullRect,
+                        with: .linearGradient(
+                            Self.horizontalFeather,
+                            startPoint: .zero,
+                            endPoint: CGPoint(x: w, y: 0)
+                        )
+                    )
+                    waveCtx.fill(
+                        fullRect,
+                        with: .linearGradient(
+                            Self.verticalFeather,
+                            startPoint: .zero,
+                            endPoint: CGPoint(x: 0, y: h)
+                        )
+                    )
                 }
             }
-            // Feathered horizontal paper-edge mask so ink & capillary soak dissolve organically with zero cutoff
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: .black, location: 0.11),
-                        .init(color: .black, location: 0.89),
-                        .init(color: .clear, location: 1.0),
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
         }
         .onAppear {
             if !initialized {
@@ -603,30 +708,28 @@ private struct LivingCapillaryWaveView: View {
                 controller.wakeIfNeeded(mode: mode, playing: playing)
             }
         }
-        .onChange(of: playing) { _, nextPlaying in
-            controller.wakeIfNeeded(mode: mode, playing: nextPlaying)
+        .onChange(of: playing) { wasPlaying, nextPlaying in
+            controller.wakeIfNeeded(mode: mode, playing: nextPlaying, justPaused: wasPlaying && !nextPlaying)
         }
         .onChange(of: mode) { _, nextMode in
             controller.wakeIfNeeded(mode: nextMode, playing: playing)
         }
     }
 
-    private func buildPrimaryWave(
-        padX: CGFloat,
-        innerW: CGFloat,
+    private func samplePrimaryY(
+        count: Int,
         midY: CGFloat,
         amp: CGFloat,
         cycles: Double,
         beatCycles: Double,
         pureBlend: Double,
         phase: Double
-    ) -> Path {
-        var path = Path()
-        let steps = 96
-        for i in 0...steps {
-            let u = Double(i) / Double(steps)
-            let x = padX + CGFloat(u) * innerW
-            let taper = pow(sin(u * .pi), 0.72)
+    ) -> [CGFloat] {
+        var ys = [CGFloat]()
+        ys.reserveCapacity(count)
+        for i in 0..<count {
+            let u = Double(i) / Double(count - 1)
+            let taper = pow(sin(u * .pi), 0.78)
 
             // Pure bedside horizon swell (flows left -> right via `- phase`)
             let pureSwell = (
@@ -640,43 +743,81 @@ private struct LivingCapillaryWaveView: View {
             let tonalVal = sin(u * cycles * .pi * 2.0 - phase) * beatEnv * taper
 
             let yNorm = tonalVal * (1.0 - pureBlend) + pureSwell * pureBlend
-            let y = midY - CGFloat(yNorm) * amp
-            if i == 0 {
-                path.move(to: CGPoint(x: x, y: y))
-            } else {
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
+            ys.append(midY - CGFloat(yNorm) * amp)
         }
-        return path
+        return ys
     }
 
-    private func buildSecondaryWave(
-        padX: CGFloat,
-        innerW: CGFloat,
+    private func sampleSecondaryY(
+        count: Int,
         midY: CGFloat,
         amp: CGFloat,
         cycles: Double,
         pureBlend: Double,
         phase: Double
-    ) -> Path {
-        var path = Path()
-        let steps = 96
-        for i in 0...steps {
-            let u = Double(i) / Double(steps)
-            let x = padX + CGFloat(u) * innerW
-            let taper = pow(sin(u * .pi), 0.86)
+    ) -> [CGFloat] {
+        var ys = [CGFloat]()
+        ys.reserveCapacity(count)
+        for i in 0..<count {
+            let u = Double(i) / Double(count - 1)
+            let taper = pow(sin(u * .pi), 0.90)
 
             let pureMist = (sin(u * .pi * 1.6 - phase * 0.32 + 0.9) * 0.22 - 0.08) * taper
             let tonalGhost = sin(u * (cycles * 0.5) * .pi * 2.0 - phase * 0.58) * 0.38 * taper
 
             let yNorm = tonalGhost * (1.0 - pureBlend) + pureMist * pureBlend
-            let y = midY - CGFloat(yNorm) * amp
-            if i == 0 {
-                path.move(to: CGPoint(x: x, y: y))
-            } else {
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
+            ys.append(midY - CGFloat(yNorm) * amp)
         }
+        return ys
+    }
+
+    private func buildStrokePath(width: CGFloat, yCoords: [CGFloat]) -> Path {
+        var path = Path()
+        let n = yCoords.count
+        guard n > 1 else { return path }
+        for i in 0..<n {
+            let x = width * CGFloat(i) / CGFloat(n - 1)
+            let pt = CGPoint(x: x, y: yCoords[i])
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        return path
+    }
+
+    private func buildOrganicBleedRibbon(
+        width: CGFloat,
+        yCoords: [CGFloat],
+        bleedMod: [Double],
+        driftY: [Double],
+        baseWidth: CGFloat,
+        modStrength: Double,
+        driftScale: CGFloat
+    ) -> Path {
+        var path = Path()
+        let n = yCoords.count
+        guard n > 1 else { return path }
+        let baseHalf = Double(baseWidth) * 0.5
+
+        for i in 0..<n {
+            let u = Double(i) / Double(n - 1)
+            let x = width * CGFloat(u)
+            let edgeTaper = pow(sin(u * .pi), 0.72)
+            let mod = i < bleedMod.count ? bleedMod[i] : 1.0
+            let drift = i < driftY.count ? driftY[i] : 0.0
+            let halfW = max(0.18, baseHalf * (1.0 + (mod - 1.0) * modStrength) * (0.04 + 0.96 * edgeTaper))
+            let y = yCoords[i] + CGFloat(drift) * driftScale - CGFloat(halfW)
+            if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            let u = Double(i) / Double(n - 1)
+            let x = width * CGFloat(u)
+            let edgeTaper = pow(sin(u * .pi), 0.72)
+            let mod = i < bleedMod.count ? bleedMod[i] : 1.0
+            let drift = i < driftY.count ? driftY[i] : 0.0
+            let halfW = max(0.18, baseHalf * (1.0 + (mod - 1.0) * modStrength) * (0.04 + 0.96 * edgeTaper))
+            let y = yCoords[i] + CGFloat(drift) * driftScale + CGFloat(halfW)
+            path.addLine(to: CGPoint(x: x, y: y))
+        }
+        path.closeSubpath()
         return path
     }
 }
