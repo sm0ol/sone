@@ -601,7 +601,7 @@ export function CelestialControl({
         {celestial.body === 'sun' ? (
           <SunGlyph sunAltitude={sunAltitude} />
         ) : (
-          <MoonGlyph phase={compact ? 0 : moonPhase} />
+          <MoonGlyph phase={0} />
         )}
       </span>
     </span>
