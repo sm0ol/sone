@@ -16,6 +16,7 @@ import { isIOSNativeApp } from '../native/macBridge';
 import { AmbientSynth, type HarmonyInfo } from './ambientSynth';
 import { BinauralEngine } from './binaural';
 import { SchedulerClock } from './clockWorker';
+import { GenerativeHarmonyEngine } from './generativeHarmony';
 import { LofiSynth } from './lofiSynth';
 import { MasterComfortStage } from './masterComfort';
 import { NeuralDspRack } from './neuralDsp';
@@ -231,6 +232,8 @@ export class OpenBrainAudioEngine {
   private binaural: BinauralEngine | null = null;
   private neuralDsp: NeuralDspRack | null = null;
   private noiseMixer: NoiseMixer | null = null;
+  private readonly harmonyBrain = new GenerativeHarmonyEngine();
+  private userLockedLabKey = false;
   private ambientSynth: AmbientSynth | null = null;
   private lofiSynth: LofiSynth | null = null;
 
@@ -543,7 +546,8 @@ export class OpenBrainAudioEngine {
         this.ambientHarmony = info;
         this.syncHarmonicLockAndNotify();
       },
-      sampleLoader
+      sampleLoader,
+      this.harmonyBrain
     );
     const lofiSynth = new LofiSynth(
       ctx,
@@ -551,7 +555,8 @@ export class OpenBrainAudioEngine {
         this.lofiHarmony = info;
         this.syncHarmonicLockAndNotify();
       },
-      sampleLoader
+      sampleLoader,
+      this.harmonyBrain
     );
 
     // Wire Music + Pressings -> 3-Band Neural AM Rack -> musicBusGain -> mixMasterGain
@@ -672,21 +677,22 @@ export class OpenBrainAudioEngine {
       };
     }
 
-    const keyDef = getKeyDefinition(this.config.music.keyIndex);
     const { source, hybridBalance } = this.config.music;
     const preferLofi = source === 'lofi' || (source === 'hybrid' && hybridBalance >= 0.5);
 
     const chosen = preferLofi ? this.lofiHarmony : this.ambientHarmony;
+    const liveKey = this.harmonyBrain.getKeyContext();
+    const liveChord = this.harmonyBrain.getCurrentChord();
     return {
-      rootHz: keyDef.rootHz,
-      chordName: chosen.chordName || keyDef.shortName,
+      rootHz: chosen.rootHz || liveKey.rootHz,
+      chordName: chosen.chordName || liveChord.name || liveKey.keyLabel,
     };
   }
 
   private syncHarmonicLockAndNotify(): void {
     const harmony = this.getActiveHarmony();
     if (this.binaural) {
-      this.binaural.setMusicalRootHz(harmony.rootHz);
+      this.binaural.setMusicalRootHz(harmony.rootHz, 0.35);
     }
     this.emitTelemetry();
   }
@@ -728,10 +734,24 @@ export class OpenBrainAudioEngine {
     const blendT = phaseProgress > 0.65 ? (phaseProgress - 0.65) / 0.35 : 0;
     const smoothT = 0.5 - 0.5 * Math.cos(blendT * Math.PI);
 
-    const openness = current.openness + (next.openness - current.openness) * smoothT;
-    const density = current.density + (next.density - current.density) * smoothT;
-    const padRichness =
-      current.padRichness + (next.padRichness - current.padRichness) * smoothT;
+    // Add ultra-slow irrational drift so multi-hour sessions never repeat the exact same 11.5-minute arc
+    const driftA = Math.sin(this.sessionPlayAgeSec * 0.0023);
+    const driftB = Math.cos(this.sessionPlayAgeSec * 0.0037);
+    const openness = clamp(
+      current.openness + (next.openness - current.openness) * smoothT + driftA * 0.06,
+      0.22,
+      0.94
+    );
+    const density = clamp(
+      current.density + (next.density - current.density) * smoothT + driftB * 0.06,
+      0.2,
+      0.9
+    );
+    const padRichness = clamp(
+      current.padRichness + (next.padRichness - current.padRichness) * smoothT + driftA * 0.04,
+      0.72,
+      1.04
+    );
 
     this.ambientSynth?.setMacroState(openness, density, padRichness);
     this.lofiSynth?.setMacroState(openness, density);
@@ -761,6 +781,16 @@ export class OpenBrainAudioEngine {
   private startMusicSubsystems(now: number): void {
     const { music, neural } = this.config;
     const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
+
+    // Fresh 12-key circadian session acoustic identity (honors Lab key lock if user explicitly chose one)
+    const keyCtx = this.harmonyBrain.initSession({
+      mode: this.config.mode,
+      fallbackKeyIndex: music.keyIndex,
+      lockToFallbackKey: this.userLockedLabKey,
+    });
+    const openingChord = this.harmonyBrain.getCurrentChord();
+    this.ambientHarmony = { rootHz: keyCtx.rootHz, chordName: openingChord.name };
+    this.lofiHarmony = { rootHz: keyCtx.rootHz, chordName: openingChord.name };
     const harmony = this.getActiveHarmony();
 
     this.ambientSynth?.start(
@@ -805,8 +835,10 @@ export class OpenBrainAudioEngine {
     this.clock?.start(() => {
       if (!this.isPlaying || this.isPureMode()) return;
       const gains = this.getEffectiveSourceMixGains();
-      this.ambientSynth?.tick(gains.ambientGain > 0.01);
-      this.lofiSynth?.tick(gains.lofiGain > 0.01);
+      const lofiAudible = gains.lofiGain > 0.01;
+      // In Hybrid mode, LofiSynth drives the shared Markov chord bar clock and AmbientSynth follows seamlessly
+      this.ambientSynth?.tick(gains.ambientGain > 0.01, lofiAudible);
+      this.lofiSynth?.tick(lofiAudible);
       this.noiseMixer?.tickEvents();
       this.stepMacroDirector(performance.now());
     });
@@ -1024,12 +1056,26 @@ export class OpenBrainAudioEngine {
     const modeChanged = prevMode !== this.config.mode;
     const isNowPure = this.isPureMode();
     const { music, noise, noiseTone, masterVolume } = this.config;
-    const keyDef = getKeyDefinition(music.keyIndex);
     this.refreshSessionArc();
 
-    if (prevKeyIndex !== music.keyIndex) {
-      this.ambientHarmony = { rootHz: keyDef.rootHz, chordName: keyDef.shortName };
-      this.lofiHarmony = { rootHz: keyDef.rootHz, chordName: keyDef.shortName };
+    if (!modeChanged && prevKeyIndex !== music.keyIndex) {
+      // Explicit Lab key selection locks cleanly to the user's chosen key
+      this.userLockedLabKey = true;
+      const locked = this.harmonyBrain.lockToLegacyKeyIndex(music.keyIndex);
+      const liveChord = this.harmonyBrain.getCurrentChord();
+      this.ambientHarmony = { rootHz: locked.rootHz, chordName: liveChord.name };
+      this.lofiHarmony = { rootHz: locked.rootHz, chordName: liveChord.name };
+    } else if (modeChanged && !isNowPure) {
+      // Switching mental modes wakes a fresh harmonically appropriate 12-key circadian world
+      this.userLockedLabKey = false;
+      const fresh = this.harmonyBrain.initSession({
+        mode: this.config.mode,
+        fallbackKeyIndex: music.keyIndex,
+        lockToFallbackKey: false,
+      });
+      const liveChord = this.harmonyBrain.getCurrentChord();
+      this.ambientHarmony = { rootHz: fresh.rootHz, chordName: liveChord.name };
+      this.lofiHarmony = { rootHz: fresh.rootHz, chordName: liveChord.name };
     }
 
     if (this.ctx) {
@@ -1158,10 +1204,10 @@ export class OpenBrainAudioEngine {
       this.binaural &&
       (beatChanged || phaseChanged)
     ) {
-      const keyDef = getKeyDefinition(this.config.music.keyIndex);
+      const harmony = this.getActiveHarmony();
       this.binaural.update(
         this.getEffectiveBinauralConfig(),
-        keyDef.rootHz,
+        harmony.rootHz,
         shouldAutoTuckBinaural(this.config)
       );
     }
@@ -1417,6 +1463,7 @@ export class OpenBrainAudioEngine {
 
       this.skipTimer = setTimeout(() => {
         this.skipTimer = null;
+        this.harmonyBrain.jumpToFreshWorld(this.config.mode);
         this.ambientSynth?.nextVariation();
         this.lofiSynth?.nextVariation();
         if (this.ctx && this.isPlaying && this.musicBusGain) {
@@ -1432,6 +1479,7 @@ export class OpenBrainAudioEngine {
       return;
     }
 
+    this.harmonyBrain.jumpToFreshWorld(this.config.mode);
     this.ambientSynth?.nextVariation();
     this.lofiSynth?.nextVariation();
     this.emitTelemetry();

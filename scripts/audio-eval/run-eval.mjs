@@ -36,9 +36,10 @@ const ALL_SCENARIOS = [
     sampleRate: 44100,
     needsSamples: ['/samples/atmosphere/waves.mp3', '/samples/atmosphere/wind.mp3'],
   },
-  { id: 'drift-ambient', durationSec: 36, sampleRate: 44100, needsSamples: 'all-music+rain' },
-  { id: 'steady-hybrid', durationSec: 36, sampleRate: 44100, needsSamples: 'all-music+rain' },
-  { id: 'pulse-lofi', durationSec: 36, sampleRate: 44100, needsSamples: 'all-music+vinyl' },
+  { id: 'drift-ambient', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl' },
+  { id: 'steady-hybrid', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain' },
+  { id: 'pulse-lofi', durationSec: 48, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl' },
+  { id: 'pulse-lofi-sessionB', durationSec: 36, sampleRate: 44100, needsSamples: 'all-music+rain+vinyl' },
   { id: 'binaural-iso-check', durationSec: 6, sampleRate: 44100, needsSamples: [] },
 ];
 
@@ -255,7 +256,8 @@ window.__SONE_SCENARIO__ = ${JSON.stringify({
             evalResultId = send(
               'Runtime.evaluate',
               {
-                expression: 'document.getElementById("sone-eval-result")?.textContent ?? ""',
+                expression:
+                  'JSON.stringify({ wav: document.getElementById("sone-eval-result")?.textContent ?? "", meta: document.getElementById("sone-eval-meta")?.textContent ?? "" })',
                 returnByValue: true,
               },
               pageSid
@@ -277,9 +279,20 @@ window.__SONE_SCENARIO__ = ${JSON.stringify({
           if (val.startsWith('Error') || val.includes('at ') || val.length < 100) {
             fail(new Error(`Harness failed on ${scenario.id}:\n${val}`));
           } else {
+            let wavB64 = val.trim();
+            let meta = null;
+            if (wavB64.startsWith('{')) {
+              try {
+                const parsed = JSON.parse(wavB64);
+                wavB64 = String(parsed.wav ?? '').trim();
+                meta = parsed.meta ? JSON.parse(parsed.meta) : null;
+              } catch {
+                // fallback
+              }
+            }
             finished = true;
             cleanup();
-            resolve(Buffer.from(val.trim(), 'base64'));
+            resolve({ wavBuf: Buffer.from(wavB64, 'base64'), meta });
           }
         }
       }
@@ -611,17 +624,24 @@ async function main() {
   for (const sc of scenarios) {
     const t0 = Date.now();
     process.stdout.write(`  Rendering ${sc.id} (${sc.durationSec}s @ ${sc.sampleRate}Hz)... `);
-    const wavBuf = await renderScenarioInChrome(bundleJs, sc, simulatedElapsedHours);
+    const { wavBuf, meta } = await renderScenarioInChrome(bundleJs, sc, simulatedElapsedHours);
     const wavPath = path.join(outDir, `${sc.id}.wav`);
     const mp3Path = path.join(outDir, `${sc.id}.mp3`);
     fs.writeFileSync(wavPath, wavBuf);
     encodeMp3(wavPath, mp3Path);
 
     const metrics = analyzeAudio(wavBuf, sc.id);
+    if (meta && meta.keyLabel) {
+      metrics.sessionMeta = meta;
+    }
     results[sc.id] = metrics;
     const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+    const metaStr =
+      meta && meta.keyLabel
+        ? ` | Key=${meta.keyLabel} (${meta.modalFamily}) [${(meta.chords ?? []).slice(0, 6).join('->')}]`
+        : '';
     console.log(
-      `done (${elapsed}s) | Tilt=${metrics.spectralTiltDbPerOct} dB/oct | 2-5kFatigue=${metrics.fatigueIndexDb} dB | WaveLoop=${metrics.maxWaveLoopCorr}@${metrics.maxWaveLoopLagSec}s | EnvLoop=${metrics.maxEnvLoopCorr}@${metrics.maxEnvLoopLagSec}s`
+      `done (${elapsed}s) | Tilt=${metrics.spectralTiltDbPerOct} dB/oct | 2-5kFatigue=${metrics.fatigueIndexDb} dB | WaveLoop=${metrics.maxWaveLoopCorr}@${metrics.maxWaveLoopLagSec}s | EnvLoop=${metrics.maxEnvLoopCorr}@${metrics.maxEnvLoopLagSec}s${metaStr}`
     );
   }
 

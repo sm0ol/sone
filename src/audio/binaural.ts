@@ -282,12 +282,12 @@ export class BinauralEngine {
     this.applyParameters(0.14);
   }
 
-  setMusicalRootHz(musicalRootHz: number): void {
+  setMusicalRootHz(musicalRootHz: number, glideSec = 0.075): void {
     if (this.disposed || !Number.isFinite(musicalRootHz)) return;
     if (Math.abs(musicalRootHz - this.musicalRootHz) < 0.01) return;
     this.musicalRootHz = musicalRootHz;
-    // Gentle 0.075s glide when harmonic lock follows a key/root change
-    this.applyParameters(0.075);
+    // Smooth glide when harmonic lock follows a key/root change or pivot-chord modulation
+    this.applyParameters(clamp(glideSec, 0.04, 1.5));
   }
 
   private resolveDeliveryMode(): 'binaural' | 'isochronic' {

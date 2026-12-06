@@ -1,11 +1,12 @@
 import { AmbientSynth } from '../../src/audio/ambientSynth';
 import { BinauralEngine } from '../../src/audio/binaural';
+import { GenerativeHarmonyEngine } from '../../src/audio/generativeHarmony';
 import { LofiSynth } from '../../src/audio/lofiSynth';
 import { MasterComfortStage } from 'virtual:sone-master-comfort';
 import { NeuralDspRack } from '../../src/audio/neuralDsp';
 import { NoiseMixer } from '../../src/audio/noiseMixer';
 import { SampleLoader } from '../../src/audio/sampleLoader';
-import { clamp, getKeyDefinition } from '../../src/audio/utils';
+import { clamp } from '../../src/audio/utils';
 import {
   DEFAULT_NOISE_TONE,
   MODE_PRESETS,
@@ -141,7 +142,7 @@ function buildScenarioConfig(id: string): {
   if (id === 'steady-hybrid') {
     return { config: structuredClone(MODE_PRESETS.focus) };
   }
-  if (id === 'pulse-lofi') {
+  if (id === 'pulse-lofi' || id === 'pulse-lofi-sessionB') {
     return { config: structuredClone(MODE_PRESETS['adhd-beta']) };
   }
   if (id === 'binaural-iso-check') {
@@ -225,6 +226,12 @@ async function run(): Promise<void> {
     scheduleNext(stepSec);
   };
 
+  const sessionMeta: {
+    keyLabel?: string;
+    modalFamily?: string;
+    chords: string[];
+  } = { chords: [] };
+
   if (binauralOnly) {
     const binaural = new BinauralEngine(audioCtx);
     binaural.output.connect(mixMasterGain);
@@ -260,8 +267,24 @@ async function run(): Promise<void> {
     if (!isPure) {
       const neuralDsp = new NeuralDspRack(audioCtx);
       const binaural = new BinauralEngine(audioCtx);
-      ambientSynth = new AmbientSynth(audioCtx, undefined, sampleLoader);
-      lofiSynth = new LofiSynth(audioCtx, undefined, sampleLoader);
+      const harmonyBrain = new GenerativeHarmonyEngine();
+      const keyCtx = harmonyBrain.initSession({
+        mode: config.mode,
+        fallbackKeyIndex: config.music.keyIndex,
+        lockToFallbackKey: false,
+      });
+      sessionMeta.keyLabel = keyCtx.keyLabel;
+      sessionMeta.modalFamily = keyCtx.modalFamily;
+
+      const recordChord = (info: { rootHz: number; chordName: string }) => {
+        binaural.setMusicalRootHz(info.rootHz, 0.35);
+        if (sessionMeta.chords[sessionMeta.chords.length - 1] !== info.chordName) {
+          sessionMeta.chords.push(info.chordName);
+        }
+      };
+
+      ambientSynth = new AmbientSynth(audioCtx, recordChord, sampleLoader, harmonyBrain);
+      lofiSynth = new LofiSynth(audioCtx, recordChord, sampleLoader, harmonyBrain);
 
       ambientSynth.output.connect(musicSumGain);
       lofiSynth.output.connect(musicSumGain);
@@ -275,6 +298,7 @@ async function run(): Promise<void> {
         source === 'ambient' ? 1 : source === 'lofi' ? 0 : Math.cos(clamp(hybridBalance, 0, 1) * Math.PI * 0.5);
       const lofiGain =
         source === 'lofi' ? 1 : source === 'ambient' ? 0 : Math.sin(clamp(hybridBalance, 0, 1) * Math.PI * 0.5);
+      const lofiAudible = lofiGain > 0.01;
 
       musicBusGain.gain.setValueAtTime(Math.pow(clamp(volume, 0, 1), 1.25) * 0.88, 0);
       ambientSynth.start(keyIndex, brightness, ambientGain, config.music.ambientChapter, config.music.melodyEnabled);
@@ -285,12 +309,11 @@ async function run(): Promise<void> {
         melodyEnabled: config.music.melodyEnabled,
       });
       neuralDsp.start(config.neural);
-      const keyDef = getKeyDefinition(keyIndex);
-      binaural.start(config.binaural, keyDef.rootHz, source === 'ambient' || volume < 0.28);
+      binaural.start(config.binaural, keyCtx.rootHz, source === 'ambient' || volume < 0.28);
 
       scheduleSteps(0.05, (snapT) => {
-        ambientSynth?.tick(ambientGain > 0.01);
-        lofiSynth?.tick(lofiGain > 0.01);
+        ambientSynth?.tick(ambientGain > 0.01, lofiAudible);
+        lofiSynth?.tick(lofiAudible);
         const maybeTick = (noiseMixer as unknown as { tickEvents?: () => void }).tickEvents;
         if (typeof maybeTick === 'function') {
           maybeTick.call(noiseMixer);
@@ -313,6 +336,11 @@ async function run(): Promise<void> {
   const rendered = await ctx.startRendering();
   const wavBytes = encodeWav16Stereo(rendered);
   const b64 = uint8ToBase64(wavBytes);
+
+  const metaEl = document.createElement('pre');
+  metaEl.id = 'sone-eval-meta';
+  metaEl.textContent = JSON.stringify(sessionMeta);
+  document.body.appendChild(metaEl);
 
   const pre = document.createElement('pre');
   pre.id = 'sone-eval-result';
