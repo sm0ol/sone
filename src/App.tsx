@@ -408,9 +408,12 @@ export function App() {
   }, [timerPause, timerStart]);
 
   const handleTimerReset = useCallback(() => {
+    setTimerHeld(false);
     timerReset();
-    setTimerHeld(isPlayingRef.current);
-  }, [timerReset]);
+    if (isPlayingRef.current) {
+      timerStart();
+    }
+  }, [timerReset, timerStart]);
 
   const handleSkipPhase = useCallback(() => {
     setTimerHeld(false);

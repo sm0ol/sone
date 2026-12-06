@@ -1,3 +1,4 @@
+import MediaPlayer
 import UIKit
 import WebKit
 
@@ -11,6 +12,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     private(set) var webView: WKWebView!
     private var terminateObserver: NSObjectProtocol?
+    private var lastRemoteToggleAt: TimeInterval = 0
 
     var onStateUpdated: ((SoneState) -> Void)?
     var onToastRequested: ((String, String, String) -> Void)?
@@ -90,6 +92,50 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
         audioSession.onRequestPause = { [weak self] in
             self?.callBridge("pause()")
+        }
+        registerRemoteCommands()
+    }
+
+    /// Registers native MPRemoteCommandCenter handlers WITHOUT overwriting MPNowPlayingInfoCenter
+    /// metadata (which WebKit's MediaSession owns), ensuring Lock Screen & AirPods Play/Pause/Skip
+    /// always execute reliably even while the iPhone screen is locked and JS timers are throttled.
+    private func registerRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+
+        center.playCommand.isEnabled = true
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.play()
+            }
+            return .success
+        }
+
+        center.pauseCommand.isEnabled = true
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pause()
+            }
+            return .success
+        }
+
+        center.togglePlayPauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - self.lastRemoteToggleAt > 0.3 else { return }
+                self.lastRemoteToggleAt = now
+                self.togglePlay()
+            }
+            return .success
+        }
+
+        center.nextTrackCommand.isEnabled = true
+        center.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.nextVariation()
+            }
+            return .success
         }
     }
 

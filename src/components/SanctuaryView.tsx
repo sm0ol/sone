@@ -594,15 +594,20 @@ export function SanctuaryView({
             <div className="overflow-hidden">
               <div className="flex items-center justify-center gap-3 pb-0.5">
                 {isHeldVisual ? (
-                  <span
-                    className={`font-mono-tech text-[10px] uppercase tracking-[0.12em] opacity-75 ${
+                  <button
+                    type="button"
+                    onClick={onTimerToggle}
+                    tabIndex={isTimed ? 0 : -1}
+                    aria-label="Resume held session timer"
+                    title="Tap to resume clock"
+                    className={`appearance-none bg-transparent border-0 p-0 cursor-pointer font-mono-tech text-[10px] uppercase tracking-[0.12em] opacity-80 hover:opacity-100 underline underline-offset-4 decoration-dashed transition-opacity ${
                       isPomodoro
                         ? 'text-[var(--rust)]'
                         : 'text-[var(--accent)]'
                     }`}
                   >
                     Held
-                  </span>
+                  </button>
                 ) : isPomodoro ? (
                   <span
                     className={`font-mono-tech text-[10px] uppercase tracking-[0.12em] font-bold ${
