@@ -286,8 +286,21 @@ export class OpenBrainAudioEngine {
   }
 
   private readonly handleCtxStateChange = (): void => {
+    if (!this.ctx) return;
+
+    // On native iOS, there is no silent <audio> keep-alive element: when the user taps Pause
+    // on the Lock Screen / Control Center media player, WebKit suspends AudioContext directly.
+    // Never fight iOS by auto-resuming a suspended context — sync Sone cleanly to paused instead!
+    // (Phone-call/Siri interruptions are handled cleanly by native AudioSessionCoordinator.)
+    if (isIOSNativeApp()) {
+      if (this.isPlaying && this.ctx.state !== 'running') {
+        this.stop();
+      }
+      return;
+    }
+
     const keepAliveActive = !this.keepAliveAudio || !this.keepAliveAudio.paused;
-    if (this.isPlaying && keepAliveActive && this.ctx && this.ctx.state !== 'running') {
+    if (this.isPlaying && keepAliveActive && this.ctx.state !== 'running') {
       void this.ctx.resume().catch(() => {
         // Ignore transient interruption resume errors until iOS restores audio focus
       });
