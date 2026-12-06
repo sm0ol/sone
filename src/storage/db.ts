@@ -21,6 +21,38 @@ export interface KvEntry {
 export type ViewMode = 'sanctuary' | 'lab';
 export type PinnedAtmospheres = AtmosphereKey[];
 export type ModeConfigMap = Partial<Record<MentalMode, AudioMixConfig>>;
+export type SkyBucket = 'Dawn' | 'Daylight' | 'Golden' | 'Moonlit';
+
+export interface ListeningArchive {
+  totalSec: number;
+  byModeSec: Record<MentalMode, number>;
+  bySkySec: Record<SkyBucket, number>;
+  byDaySec: Record<string, number>;
+  longestStretchSec: number;
+  stretchesCount: number;
+}
+
+export function createEmptyListeningArchive(): ListeningArchive {
+  return {
+    totalSec: 0,
+    byModeSec: {
+      pure: 0,
+      relax: 0,
+      focus: 0,
+      'adhd-beta': 0,
+      'adhd-gamma': 0,
+    },
+    bySkySec: {
+      Dawn: 0,
+      Daylight: 0,
+      Golden: 0,
+      Moonlit: 0,
+    },
+    byDaySec: {},
+    longestStretchSec: 0,
+    stretchesCount: 0,
+  };
+}
 
 export class OpenBrainDB extends Dexie {
   presets!: EntityTable<SavedPreset, 'id'>;
@@ -43,6 +75,7 @@ const SEED_FLAG_KEY = 'starterPresetsSeeded_v1';
 const VIEW_MODE_KEY = 'viewMode';
 const PINNED_ATMOSPHERES_KEY = 'pinnedAtmospheres_v1';
 const MODE_CONFIGS_KEY = 'modeConfigs_v1';
+const LISTENING_ARCHIVE_KEY = 'listeningArchive_v1';
 
 export function cloneNoiseTone(raw?: NoiseToneConfig): NoiseToneConfig {
   const source = raw ?? DEFAULT_NOISE_TONE;
@@ -241,4 +274,45 @@ export async function getModeConfigs(): Promise<ModeConfigMap> {
 
 export async function setModeConfigs(configs: ModeConfigMap): Promise<void> {
   await setKv<ModeConfigMap>(MODE_CONFIGS_KEY, configs);
+}
+
+export async function getListeningArchive(): Promise<ListeningArchive> {
+  const stored = await getKv<unknown>(LISTENING_ARCHIVE_KEY);
+  const base = createEmptyListeningArchive();
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) {
+    return base;
+  }
+  const obj = stored as Partial<ListeningArchive>;
+  const safeNum = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0;
+
+  base.totalSec = safeNum(obj.totalSec);
+  base.longestStretchSec = safeNum(obj.longestStretchSec);
+  base.stretchesCount = Math.floor(safeNum(obj.stretchesCount));
+
+  if (obj.byModeSec && typeof obj.byModeSec === 'object') {
+    for (const k of Object.keys(base.byModeSec) as MentalMode[]) {
+      base.byModeSec[k] = safeNum(obj.byModeSec[k]);
+    }
+  }
+  if (obj.bySkySec && typeof obj.bySkySec === 'object') {
+    for (const k of Object.keys(base.bySkySec) as SkyBucket[]) {
+      base.bySkySec[k] = safeNum(obj.bySkySec[k]);
+    }
+  }
+  if (obj.byDaySec && typeof obj.byDaySec === 'object') {
+    for (const [day, sec] of Object.entries(obj.byDaySec)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+        const val = safeNum(sec);
+        if (val > 0) base.byDaySec[day] = val;
+      }
+    }
+  }
+  return base;
+}
+
+export async function setListeningArchive(
+  archive: ListeningArchive,
+): Promise<void> {
+  await setKv<ListeningArchive>(LISTENING_ARCHIVE_KEY, archive);
 }

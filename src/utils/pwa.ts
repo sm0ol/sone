@@ -4,6 +4,7 @@ import type { FocusSessionRecord, MentalMode } from '../types/audio';
 const NOTIFICATIONS_ENABLED_KEY = 'sone:notifications-enabled';
 const LIVE_ACTIVITIES_ENABLED_KEY = 'sone:live-activities-enabled';
 const AUTO_RELAX_ON_BREAK_KEY = 'sone:auto-relax-on-break';
+const CLOCK_24H_KEY = 'sone:clock-24h';
 
 const VALID_LAUNCH_MODES: readonly MentalMode[] = [
   'pure',
@@ -166,6 +167,28 @@ export function writeAutoRelaxOnBreak(enabled: boolean): void {
       return;
     }
     localStorage.setItem(AUTO_RELAX_ON_BREAK_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+export function readUse24HourClock(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return false;
+    }
+    return localStorage.getItem(CLOCK_24H_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeUse24HourClock(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return;
+    }
+    localStorage.setItem(CLOCK_24H_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore storage quota or private-mode errors.
   }

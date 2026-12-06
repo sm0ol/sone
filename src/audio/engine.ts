@@ -247,6 +247,7 @@ export class OpenBrainAudioEngine {
   private startSequence = 0;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private skipTimer: ReturnType<typeof setTimeout> | null = null;
+  private modeMorphTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Gentle 3-second ease-in guard so non-volume updates during ease-in don't cut it short
   private easeInUntilTime = 0;
@@ -830,6 +831,7 @@ export class OpenBrainAudioEngine {
 
       this.mixMasterGain.gain.cancelScheduledValues(now);
       this.clearSuspendTimer();
+      this.clearModeMorphTimer();
 
       if (isBackgrounded) {
         // On a locked phone / backgrounded iOS PWA, setTimeout is throttled — silence & suspend immediately
@@ -866,14 +868,54 @@ export class OpenBrainAudioEngine {
     this.emitTelemetry();
   }
 
+  private clearModeMorphTimer(): void {
+    if (this.modeMorphTimer !== null) {
+      clearTimeout(this.modeMorphTimer);
+      this.modeMorphTimer = null;
+    }
+  }
+
+  private applyLiveMusicAndNeuralParams(now: number, rampSec: number): void {
+    const { music, neural } = this.config;
+    const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
+    const harmony = this.getActiveHarmony();
+
+    this.ambientSynth?.update(
+      music.keyIndex,
+      music.brightness,
+      ambientGain,
+      music.ambientChapter,
+      music.melodyEnabled
+    );
+    this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
+      drumsEnabled: music.drumsEnabled,
+      lofiGroove: music.lofiGroove,
+      lofiTimbre: music.lofiTimbre,
+      melodyEnabled: music.melodyEnabled,
+    });
+    this.neuralDsp?.update(neural);
+    this.binaural?.update(
+      this.getEffectiveBinauralConfig(),
+      harmony.rootHz,
+      shouldAutoTuckBinaural(this.config)
+    );
+
+    if (this.musicBusGain) {
+      const targetMusicGain = Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88;
+      smoothParam(this.musicBusGain.gain, targetMusicGain, now, rampSec);
+    }
+  }
+
   updateConfig(config: AudioMixConfig): void {
+    const prevMode = this.config.mode;
     const wasPure = this.isPureMode();
     const prevKeyIndex = this.config.music.keyIndex;
     const prevMasterVolume = this.config.masterVolume;
     this.config = cloneConfig(config);
 
+    const modeChanged = prevMode !== this.config.mode;
     const isNowPure = this.isPureMode();
-    const { music, neural, noise, noiseTone, masterVolume } = this.config;
+    const { music, noise, noiseTone, masterVolume } = this.config;
     const keyDef = getKeyDefinition(music.keyIndex);
     this.refreshSessionArc();
 
@@ -887,47 +929,57 @@ export class OpenBrainAudioEngine {
       this.noiseMixer?.update(noise, this.isPlaying, noiseTone ?? DEFAULT_NOISE_TONE);
 
       if (this.noiseBusGain) {
-        smoothParam(this.noiseBusGain.gain, this.getNoiseBusTargetGain(), now, 0.06);
+        smoothParam(this.noiseBusGain.gain, this.getNoiseBusTargetGain(), now, modeChanged ? 0.16 : 0.06);
       }
 
       if (isNowPure) {
+        this.clearModeMorphTimer();
         if (!wasPure) {
-          this.stopMusicSubsystems(now);
+          if (this.isPlaying && this.musicBusGain) {
+            // Gracefully dissolve music into atmosphere before stopping music synths
+            smoothParam(this.musicBusGain.gain, 0, now, 0.12);
+            this.binaural?.stop();
+            this.modeMorphTimer = setTimeout(() => {
+              this.modeMorphTimer = null;
+              if (this.ctx && this.isPureMode()) {
+                this.stopMusicSubsystems(this.ctx.currentTime);
+              }
+            }, 340);
+          } else {
+            this.stopMusicSubsystems(now);
+          }
         }
       } else if (wasPure && this.isPlaying) {
-        // Switching from Pure back to a music/neural mode while playing: restart cleanly!
-        this.startMusicSubsystems(now);
-      } else {
-        const { ambientGain, lofiGain } = this.getEffectiveSourceMixGains();
-        const harmony = this.getActiveHarmony();
-
-        this.ambientSynth?.update(
-          music.keyIndex,
-          music.brightness,
-          ambientGain,
-          music.ambientChapter,
-          music.melodyEnabled
-        );
-        this.lofiSynth?.update(music.keyIndex, music.bpm, music.brightness, lofiGain, {
-          drumsEnabled: music.drumsEnabled,
-          lofiGroove: music.lofiGroove,
-          lofiTimbre: music.lofiTimbre,
-          melodyEnabled: music.melodyEnabled,
-        });
-        this.neuralDsp?.update(neural);
-        this.binaural?.update(
-          this.getEffectiveBinauralConfig(),
-          harmony.rootHz,
-          shouldAutoTuckBinaural(this.config)
-        );
-
+        // Switching from Pure into a music mode while playing: gently bloom music in
+        this.clearModeMorphTimer();
         if (this.musicBusGain) {
-          smoothParam(
-            this.musicBusGain.gain,
-            Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88,
-            now,
-            0.055
-          );
+          this.musicBusGain.gain.cancelScheduledValues(now);
+          this.musicBusGain.gain.setValueAtTime(0.0001, now);
+        }
+        this.startMusicSubsystems(now);
+        if (this.musicBusGain) {
+          const targetMusicGain = Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88;
+          this.musicBusGain.gain.cancelScheduledValues(now);
+          this.musicBusGain.gain.setValueAtTime(0.0001, now);
+          smoothParam(this.musicBusGain.gain, targetMusicGain, now, 0.22);
+        }
+      } else if (modeChanged && this.isPlaying && this.musicBusGain) {
+        // Harmonic studio console crossfade between musical modes (cancellable on rapid clicking)
+        this.clearModeMorphTimer();
+        const targetMusicGain = Math.pow(clamp(music.volume, 0, 1), 1.25) * 0.88;
+        const valleyGain = Math.min(targetMusicGain * 0.14, 0.08);
+        smoothParam(this.musicBusGain.gain, valleyGain, now, 0.075);
+
+        this.modeMorphTimer = setTimeout(() => {
+          this.modeMorphTimer = null;
+          if (!this.ctx || !this.isPlaying || this.isPureMode()) return;
+          this.applyLiveMusicAndNeuralParams(this.ctx.currentTime, 0.19);
+        }, 210);
+      } else {
+        // If a mode morph is in flight, let its valley commit pick up the latest config;
+        // otherwise apply live parameter tweaks immediately.
+        if (this.modeMorphTimer === null) {
+          this.applyLiveMusicAndNeuralParams(now, 0.055);
         }
       }
 

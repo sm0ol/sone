@@ -22,6 +22,8 @@ interface SettingsDialogProps {
   onToggleLiveActivities: (enabled: boolean) => void;
   autoRelaxOnBreak: boolean;
   onToggleAutoRelax: (enabled: boolean) => void;
+  use24HourClock: boolean;
+  onToggleUse24HourClock: (enabled: boolean) => void;
 }
 
 /**
@@ -41,6 +43,8 @@ export function SettingsDialog({
   onToggleLiveActivities,
   autoRelaxOnBreak,
   onToggleAutoRelax,
+  use24HourClock,
+  onToggleUse24HourClock,
 }: SettingsDialogProps) {
   const rows = (
     <div className="divide-y divide-[var(--rule)]">
@@ -113,6 +117,28 @@ export function SettingsDialog({
             onToggleAutoRelax(checked);
           }}
           aria-label="Toggle Drift on Pomodoro breaks"
+          className="shrink-0"
+        >
+          <SwitchThumb />
+        </Switch>
+      </div>
+
+      {/* 4. 24-Hour Clock Format (defaults to 12-hour) */}
+      <div className="py-4 flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-1 min-w-0">
+          <span className="font-mono-tech text-xs text-[var(--ink)]">
+            24-hour clock
+          </span>
+          <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+            Display circadian time in 24-hour format (20:30 instead of 8:30 PM).
+          </span>
+        </div>
+        <Switch
+          checked={use24HourClock}
+          onCheckedChange={(checked) => {
+            onToggleUse24HourClock(checked);
+          }}
+          aria-label="Toggle 24-hour clock format"
           className="shrink-0"
         >
           <SwitchThumb />

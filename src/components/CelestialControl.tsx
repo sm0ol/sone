@@ -28,6 +28,7 @@ interface CelestialControlProps {
   onOpenChange?: (open: boolean) => void;
   onShareMoment?: () => void;
   shareCopied?: boolean;
+  use24HourClock?: boolean;
 }
 
 const SUN_RAY_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315] as const;
@@ -503,6 +504,7 @@ export function CelestialControl({
   onOpenChange,
   onShareMoment,
   shareCopied = false,
+  use24HourClock = false,
 }: CelestialControlProps) {
   const [open, setOpen] = useState(false);
   const [tapPulseKey, setTapPulseKey] = useState(0);
@@ -550,9 +552,9 @@ export function CelestialControl({
     };
   }, [open]);
 
-  const timeStr = formatMinutesHHMM(celestial.minutesOfDay);
-  const sunriseStr = formatMinutesHHMM(celestial.sunriseMin);
-  const sunsetStr = formatMinutesHHMM(celestial.sunsetMin);
+  const timeStr = formatMinutesHHMM(celestial.minutesOfDay, use24HourClock);
+  const sunriseStr = formatMinutesHHMM(celestial.sunriseMin, use24HourClock);
+  const sunsetStr = formatMinutesHHMM(celestial.sunsetMin, use24HourClock);
   const presets = getCelestialPresets({
     sunriseMin: celestial.sunriseMin,
     sunsetMin: celestial.sunsetMin,
@@ -733,9 +735,9 @@ export function CelestialControl({
             </Slider>
 
             <div className="flex justify-between font-mono-tech text-[0.625rem] text-[var(--ink-faint)] select-none">
-              <span>00:00</span>
-              <span>12:00</span>
-              <span>24:00</span>
+              <span>{use24HourClock ? '00:00' : '12 AM'}</span>
+              <span>{use24HourClock ? '12:00' : '12 PM'}</span>
+              <span>{use24HourClock ? '24:00' : '12 AM'}</span>
             </div>
 
             <div className="flex items-center justify-between font-mono-tech text-[0.625rem] text-[var(--ink-faint)] select-none">

@@ -7,8 +7,9 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@ui-sdk/react/dialog';
-import type { WeeklyStats } from '../hooks/usePersistence';
-import { MODE_META, type FocusSessionRecord } from '../types/audio';
+import type { SkyBucket, WeeklyStats } from '../hooks/usePersistence';
+import { MODE_META, type FocusSessionRecord, type MentalMode } from '../types/audio';
+import { TaperedRule } from './CottonPaperCanvas';
 import { InkStamp } from './InkStamp';
 
 interface LedgerSheetProps {
@@ -16,24 +17,44 @@ interface LedgerSheetProps {
   onOpenChange: (open: boolean) => void;
   stats: WeeklyStats;
   inlinePage?: boolean;
+  standardBuildSec?: number;
+  standardBuildGoalSec?: number;
+  standardChainCount?: number;
 }
+
+const MODE_ORDER: readonly MentalMode[] = [
+  'pure',
+  'relax',
+  'focus',
+  'adhd-beta',
+  'adhd-gamma',
+];
+
+const SKY_ORDER: readonly SkyBucket[] = [
+  'Dawn',
+  'Daylight',
+  'Golden',
+  'Moonlit',
+];
 
 const SPECIMEN_SEALS: readonly {
   id: string;
   seed: number;
   mode: FocusSessionRecord['mode'];
   durationSec: number;
-  timerMode: 'countdown' | 'pomodoro';
+  timerMode: 'countdown' | 'pomodoro' | 'infinite';
   cycleNumber: number;
+  subtitle: string;
   waveSignature: number[];
 }[] = [
   {
-    id: 'specimen-steady-01',
+    id: 'specimen-standard-01',
     seed: 410821,
     mode: 'focus',
     durationSec: 1500,
     timerMode: 'countdown',
     cycleNumber: 1,
+    subtitle: '25m Standard',
     waveSignature: [
       0.04, 0.34, 0.62, 0.78, 0.68, 0.36, -0.05, -0.44, -0.71, -0.76, -0.54,
       -0.16, 0.28, 0.64, 0.82, 0.74, 0.42, -0.04, -0.46, -0.73, -0.68, -0.42,
@@ -41,12 +62,13 @@ const SPECIMEN_SEALS: readonly {
     ],
   },
   {
-    id: 'specimen-pulse-02',
+    id: 'specimen-pomo-02',
     seed: 892347,
     mode: 'adhd-beta',
     durationSec: 1500,
     timerMode: 'pomodoro',
     cycleNumber: 2,
+    subtitle: '25m Pomodoro',
     waveSignature: [
       -0.08, 0.48, 0.88, 0.56, -0.18, -0.76, -0.84, -0.28, 0.46, 0.91, 0.68,
       -0.06, -0.72, -0.89, -0.36, 0.38, 0.85, 0.62, -0.14, -0.74, -0.81, -0.32,
@@ -54,19 +76,28 @@ const SPECIMEN_SEALS: readonly {
     ],
   },
   {
-    id: 'specimen-lucid-03',
+    id: 'specimen-deep-03',
     seed: 635194,
-    mode: 'adhd-gamma',
-    durationSec: 3000,
-    timerMode: 'pomodoro',
+    mode: 'pure',
+    durationSec: 5400,
+    timerMode: 'infinite',
     cycleNumber: 3,
+    subtitle: '90m Tier III',
     waveSignature: [
-      0.12, 0.76, 0.24, -0.68, -0.46, 0.58, 0.82, -0.18, -0.86, -0.14, 0.78,
-      0.48, -0.52, -0.84, 0.16, 0.88, 0.22, -0.74, -0.44, 0.64, 0.72, -0.26,
-      -0.58, -0.06,
+      0.08, 0.28, 0.44, 0.38, 0.14, -0.18, -0.42, -0.36, -0.08, 0.26, 0.48,
+      0.42, 0.12, -0.22, -0.44, -0.32, -0.04, 0.28, 0.46, 0.34, 0.08, -0.18,
+      -0.24, -0.04,
     ],
   },
 ];
+
+function formatDurationCompact(minutes: number): string {
+  const safe = Math.max(0, Math.round(minutes));
+  if (safe < 60) return `${safe}m`;
+  const hrs = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return rem === 0 ? `${hrs}h` : `${hrs}h ${rem}m`;
+}
 
 function formatShortDate(timestamp: number): string {
   const date = new Date(timestamp);
@@ -95,20 +126,45 @@ function deriveFallbackSeed(session: FocusSessionRecord, index: number): number 
 }
 
 /**
- * Flat Acoustic Print v2 Session Ledger modal.
- * Showcases each completed session's unique wave-etched Hanko seal alongside
- * a vintage hairline Ledger Table, or 3 handcrafted Specimen Acoustic Seals
- * before the user's first timed session is completed.
+ * Flat Acoustic Print v2 Session Ledger & Quiet Listening Archive.
+ * - Forest-pine circular Standard seals (Tier I -> II -> III as sessions build up)
+ * - Vermilion-rust square Hanko Pomodoro seals
+ * - Quiet all-time listening archive tucked underneath the ledger
  */
 export function LedgerSheet({
   open,
   onOpenChange,
   stats,
   inlinePage = false,
+  standardBuildSec = 0,
+  standardBuildGoalSec = 1500,
+  standardChainCount = 0,
 }: LedgerSheetProps) {
   const completed = stats.completedSessions;
   const totalCompleted = completed.length;
   const isSpecimenMode = totalCompleted === 0;
+
+  const buildProgress = Math.max(
+    0,
+    Math.min(1, standardBuildSec / Math.max(1, standardBuildGoalSec)),
+  );
+  const buildMins = Math.floor(standardBuildSec / 60);
+  const buildGoalMins = Math.max(1, Math.round(standardBuildGoalSec / 60));
+  const nextTierLabel =
+    standardChainCount >= 2
+      ? 'Tier III'
+      : standardChainCount === 1
+        ? 'Tier II'
+        : 'Tier I';
+
+  const maxModeMinutes = Math.max(
+    1,
+    ...MODE_ORDER.map((m) => stats.allTimeByModeMin[m] ?? 0),
+  );
+  const totalSkyMinutes = SKY_ORDER.reduce(
+    (sum, k) => sum + (stats.allTimeBySkyMin[k] ?? 0),
+    0,
+  );
 
   const ledgerBody = (
     <>
@@ -119,7 +175,7 @@ export function LedgerSheet({
             Today
           </span>
           <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
-            {stats.todayMinutes} min
+            {formatDurationCompact(stats.todayMinutes)}
           </span>
         </div>
 
@@ -128,13 +184,13 @@ export function LedgerSheet({
             7 Days
           </span>
           <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
-            {stats.weekMinutes} min
+            {formatDurationCompact(stats.weekMinutes)}
           </span>
         </div>
 
         <div className="p-3.5 flex flex-col gap-0.5">
           <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
-            Completed
+            Seals
           </span>
           <div className="flex items-baseline gap-2 flex-wrap">
             <span className="font-mono-tech text-lg font-bold text-[var(--accent)]">
@@ -149,26 +205,54 @@ export function LedgerSheet({
         </div>
       </div>
 
+      {/* Live Standard Seal Build-Up Progress (forest-pine open-ended listening charge) */}
+      {standardBuildSec > 0 ? (
+        <div className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-3.5 py-2.5 flex flex-col gap-2">
+          <div className="flex items-baseline justify-between gap-2 font-mono-tech text-[0.6875rem]">
+            <span className="text-[var(--accent)]">
+              Building Standard Seal ({nextTierLabel})
+            </span>
+            <span className="text-[var(--ink-muted)]">
+              {buildMins}m / {buildGoalMins}m
+            </span>
+          </div>
+          <div className="relative h-[3px] w-full bg-[var(--rule)] overflow-hidden">
+            <div
+              className="absolute inset-y-0 left-0 bg-[var(--accent)] transition-[width] duration-500 ease-out"
+              style={{ width: `${(buildProgress * 100).toFixed(1)}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+
       {/* Collected Acoustic Seals Gallery (or Specimen Preview when 0 real sessions) */}
       <section aria-label="Collected Acoustic Seals" className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--ink-muted)]">
             {isSpecimenMode
-              ? 'SPECIMEN SEALS — Complete a timed session to press your own'
+              ? 'SPECIMEN SEALS — Forest Standard & Rust Pomodoro'
               : 'Collected Acoustic Seals'}
           </span>
-          {!isSpecimenMode && stats.completedPomodoros > 0 ? (
-            <span className="font-mono-tech text-[0.65rem] text-[var(--rust)]">
-              {stats.completedPomodoros}{' '}
-              {stats.completedPomodoros === 1 ? 'Pomodoro' : 'Pomodoros'}
-            </span>
+          {!isSpecimenMode ? (
+            <div className="flex items-baseline gap-3 font-mono-tech text-[0.65rem]">
+              {stats.completedStandard > 0 ? (
+                <span className="text-[var(--accent)]">
+                  {stats.completedStandard} Standard
+                </span>
+              ) : null}
+              {stats.completedPomodoros > 0 ? (
+                <span className="text-[var(--rust)]">
+                  {stats.completedPomodoros}{' '}
+                  {stats.completedPomodoros === 1 ? 'Pomodoro' : 'Pomodoros'}
+                </span>
+              ) : null}
+            </div>
           ) : null}
         </div>
 
         {isSpecimenMode ? (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {SPECIMEN_SEALS.map((specimen) => {
-              const mins = Math.round(specimen.durationSec / 60);
               const isPomodoro = specimen.timerMode === 'pomodoro';
               return (
                 <div
@@ -195,7 +279,7 @@ export function LedgerSheet({
                           : 'text-[var(--accent)]'
                       }`}
                     >
-                      {mins}m {isPomodoro ? 'Pomodoro' : 'Countdown'}
+                      {specimen.subtitle}
                     </span>
                     <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
                       Specimen {String(specimen.cycleNumber).padStart(2, '0')}
@@ -211,6 +295,7 @@ export function LedgerSheet({
               const mins = Math.max(1, Math.round(session.durationSec / 60));
               const seed = deriveFallbackSeed(session, idx);
               const ordinal = session.cycleNumber ?? totalCompleted - idx;
+              const isPomodoro = session.timerMode === 'pomodoro';
               return (
                 <div
                   key={session.id ?? `${session.endedAt}-${idx}`}
@@ -229,7 +314,13 @@ export function LedgerSheet({
                     <span className="font-display text-base leading-tight text-[var(--ink)] truncate max-w-full">
                       {MODE_META[session.mode].name}
                     </span>
-                    <span className="font-mono-tech text-[0.65rem] text-[var(--ink-muted)]">
+                    <span
+                      className={`font-mono-tech text-[0.65rem] ${
+                        isPomodoro
+                          ? 'text-[var(--rust)]'
+                          : 'text-[var(--accent)]'
+                      }`}
+                    >
                       {mins}m
                     </span>
                     <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
@@ -250,8 +341,8 @@ export function LedgerSheet({
         </span>
 
         {isSpecimenMode ? (
-          <div className="border-t border-b border-[var(--ink)] py-5 text-center font-mono-tech text-xs text-[var(--ink-faint)]">
-            Complete a timed session to record your first entry. Each finished block etches its live wave into a permanent seal.
+          <div className="border-t border-b border-[var(--ink)] py-5 text-center font-mono-tech text-xs text-[var(--ink-faint)] leading-relaxed">
+            Every 25 minutes of open-ended listening builds a Forest Standard seal (growing from Tier I to Tier III), and every Pomodoro block presses a Vermilion square seal.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -268,6 +359,11 @@ export function LedgerSheet({
                 {completed.map((session, idx) => {
                   const mins = Math.max(1, Math.round(session.durationSec / 60));
                   const isPomodoro = session.timerMode === 'pomodoro';
+                  const sealTypeLabel = isPomodoro
+                    ? 'Pomodoro'
+                    : session.timerMode === 'infinite'
+                      ? 'Continuous'
+                      : 'Standard';
                   return (
                     <tr key={session.id ?? `row-${session.endedAt}-${idx}`}>
                       <td className="py-2 pr-3 font-display text-base text-[var(--ink)]">
@@ -281,7 +377,7 @@ export function LedgerSheet({
                               : 'text-[var(--accent)]'
                           }
                         >
-                          {isPomodoro ? 'Pomodoro' : 'Countdown'}
+                          {sealTypeLabel}
                         </span>
                       </td>
                       <td className="py-2 px-3 font-mono-tech text-xs font-bold text-[var(--ink)] text-right">
@@ -300,6 +396,148 @@ export function LedgerSheet({
           </div>
         )}
       </section>
+
+      {/* Quiet Listening Archive & Lifetime Statistics */}
+      <TaperedRule />
+
+      <section aria-label="Listening Archive Statistics" className="flex flex-col gap-4">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+            Listening Archive
+          </span>
+          <span className="font-mono-tech text-[0.65rem] text-[var(--ink-faint)]">
+            All-time on this device
+          </span>
+        </div>
+
+        {/* 6-Cell Hairline Metric Ledger */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 border border-[var(--rule)] rounded-[2px] bg-[var(--paper-elevated)]/55">
+          <div className="p-3 flex flex-col gap-0.5 border-b border-r border-[var(--rule)]">
+            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+              Total Listened
+            </span>
+            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+              {formatDurationCompact(stats.allTimeMinutes)}
+            </span>
+          </div>
+
+          <div className="p-3 flex flex-col gap-0.5 border-b sm:border-r border-[var(--rule)]">
+            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+              Standard Seals
+            </span>
+            <span className="font-mono-tech text-sm font-bold text-[var(--accent)]">
+              {stats.completedStandard}
+            </span>
+          </div>
+
+          <div className="p-3 flex flex-col gap-0.5 border-b border-r sm:border-r-0 border-[var(--rule)]">
+            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+              Pomodoros
+            </span>
+            <span className="font-mono-tech text-sm font-bold text-[var(--rust)]">
+              {stats.completedPomodoros}
+            </span>
+          </div>
+
+          <div className="p-3 flex flex-col gap-0.5 border-b sm:border-b-0 sm:border-r border-[var(--rule)]">
+            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+              Longest Stretch
+            </span>
+            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+              {formatDurationCompact(stats.longestSessionMinutes)}
+            </span>
+          </div>
+
+          <div className="p-3 flex flex-col gap-0.5 border-r border-[var(--rule)]">
+            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+              Best Streak
+            </span>
+            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+              {stats.bestStreakDays} {stats.bestStreakDays === 1 ? 'day' : 'days'}
+            </span>
+          </div>
+
+          <div className="p-3 flex flex-col gap-0.5">
+            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+              Active Days
+            </span>
+            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+              {stats.activeDaysCount}
+              {stats.stretchesCount > 0 ? (
+                <span className="font-normal text-[0.6875rem] text-[var(--ink-faint)] ml-1.5">
+                  ({stats.stretchesCount} plays)
+                </span>
+              ) : null}
+            </span>
+          </div>
+        </div>
+
+        {/* Mode Listening Breakdown */}
+        <div className="flex flex-col gap-2">
+          <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+            Time by Mode
+          </span>
+          <div className="flex flex-col gap-2">
+            {MODE_ORDER.map((modeId) => {
+              const mins = stats.allTimeByModeMin[modeId] ?? 0;
+              const pct = mins > 0 ? Math.max(4, (mins / maxModeMinutes) * 100) : 0;
+              return (
+                <div
+                  key={modeId}
+                  className="grid grid-cols-[62px_1fr_52px] items-center gap-3 font-mono-tech text-xs"
+                >
+                  <span className="font-display text-[15px] leading-none text-[var(--ink)]">
+                    {MODE_META[modeId].name}
+                  </span>
+                  <div className="h-[3px] w-full bg-[var(--rule)] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--accent)] transition-[width] duration-300"
+                      style={{ width: `${pct.toFixed(1)}%` }}
+                    />
+                  </div>
+                  <span className="text-right text-[0.7rem] text-[var(--ink-muted)]">
+                    {formatDurationCompact(mins)}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Circadian Sky Breakdown */}
+        <div className="flex flex-col gap-2">
+          <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+            Time by Sky
+          </span>
+          <div className="grid grid-cols-4 border border-[var(--rule)] rounded-[2px] divide-x divide-[var(--rule)] bg-[var(--paper-elevated)]/45">
+            {SKY_ORDER.map((sky) => {
+              const mins = stats.allTimeBySkyMin[sky] ?? 0;
+              const share =
+                totalSkyMinutes > 0
+                  ? Math.round((mins / totalSkyMinutes) * 100)
+                  : 0;
+              return (
+                <div
+                  key={sky}
+                  className="px-2 py-2.5 flex flex-col items-center text-center gap-0.5"
+                >
+                  <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
+                    {sky}
+                  </span>
+                  <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
+                    {formatDurationCompact(mins)}
+                  </span>
+                  {share > 0 ? (
+                    <span className="font-mono-tech text-[0.6rem] text-[var(--ink-faint)]">
+                      {share}%
+                    </span>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
     </>
   );
 
@@ -315,7 +553,7 @@ export function LedgerSheet({
             Session Ledger
           </h2>
           <p className="font-display italic text-[14px] text-[var(--ink-muted)] m-0">
-            Collected acoustic wave seals pressed from completed focus blocks.
+            Collected acoustic seals and listening archive.
           </p>
         </header>
 
@@ -338,7 +576,7 @@ export function LedgerSheet({
               Session Ledger
             </DialogTitle>
             <DialogDescription className="font-mono-tech text-xs text-[var(--ink-muted)] mt-0">
-              Collected acoustic wave seals pressed from completed focus blocks.
+              Collected acoustic seals and listening archive.
             </DialogDescription>
           </div>
           <DialogClose

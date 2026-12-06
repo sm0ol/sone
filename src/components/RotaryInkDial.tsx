@@ -37,7 +37,9 @@ const DETENT_ANGLE_DEG = 5;
 const BOTTOM_GAP_ANGLE_DEG = 145;
 const ANTI_WRAP_JUMP_DEG = 165;
 const IOS_HOME_GUARD_PX = 32;
-const TOUCH_HOLD_ARM_MS = 160;
+const TOUCH_HOLD_ARM_MS = 85;
+const TOUCH_DRAG_RANGE_PX = 136;
+const TOUCH_CENTER_DETENT_HALF = 0.024;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -195,6 +197,9 @@ export function RotaryInkDial({
     pointerType: string;
     startX: number;
     startY: number;
+    anchorX: number;
+    anchorY: number;
+    anchorVal: number;
     lastX: number;
     lastY: number;
     lastTheta: number;
@@ -358,6 +363,28 @@ export function RotaryInkDial({
     }
   };
 
+  const applyTouchLinearDrag = (
+    drag: NonNullable<typeof dragRef.current>,
+    clientX: number,
+    clientY: number,
+  ) => {
+    // Pro-audio relative linear knob turn: drag right/up = clockwise, left/down = counter-clockwise.
+    // Eliminates thumb-obscured polar jitter and accidental 6-o'clock wrap jumps on mobile touch.
+    const dx = clientX - drag.anchorX;
+    const dy = drag.anchorY - clientY; // up is positive
+    const combinedDelta = dx + dy * 0.45;
+    let nextVal = clamp(drag.anchorVal + combinedDelta / TOUCH_DRAG_RANGE_PX, 0, 1);
+    if (Math.abs(nextVal - 0.5) <= TOUCH_CENTER_DETENT_HALF) {
+      nextVal = 0.5;
+    } else if (nextVal < 0.015) {
+      nextVal = 0;
+    } else if (nextVal > 0.985) {
+      nextVal = 1;
+    }
+    drag.lastTheta = (nextVal - 0.5) * 2 * MAX_ANGLE_DEG;
+    emitDragValue(nextVal);
+  };
+
   const applyDialPolar = (
     svgEl: SVGSVGElement,
     drag: NonNullable<typeof dragRef.current>,
@@ -414,6 +441,9 @@ export function RotaryInkDial({
         pointerType: 'touch',
         startX: event.clientX,
         startY: event.clientY,
+        anchorX: event.clientX,
+        anchorY: event.clientY,
+        anchorVal: clampedValue,
         lastX: event.clientX,
         lastY: event.clientY,
         lastTheta: currentTheta,
@@ -425,6 +455,9 @@ export function RotaryInkDial({
         if (dragRef.current !== pending || pending.armed) return;
         pending.holdTimerId = null;
         pending.armed = true;
+        pending.anchorX = pending.lastX;
+        pending.anchorY = pending.lastY;
+        pending.anchorVal = targetValRef.current;
         touchArmedRef.current = true;
         isDraggingRef.current = true;
         setIsGrabbed(true);
@@ -434,7 +467,6 @@ export function RotaryInkDial({
         } catch {
           // Ignore if pointer already ended
         }
-        applyDialPolar(svgEl, pending, pending.lastX, pending.lastY);
       }, TOUCH_HOLD_ARM_MS);
 
       dragRef.current = pending;
@@ -459,6 +491,9 @@ export function RotaryInkDial({
         pointerType: event.pointerType,
         startX: event.clientX,
         startY: event.clientY,
+        anchorX: event.clientX,
+        anchorY: event.clientY,
+        anchorVal: thetaToValue(nextTheta),
         lastX: event.clientX,
         lastY: event.clientY,
         lastTheta: nextTheta,
@@ -472,6 +507,9 @@ export function RotaryInkDial({
         pointerType: event.pointerType,
         startX: event.clientX,
         startY: event.clientY,
+        anchorX: event.clientX,
+        anchorY: event.clientY,
+        anchorVal: clampedValue,
         lastX: event.clientX,
         lastY: event.clientY,
         lastTheta: currentTheta,
@@ -491,18 +529,21 @@ export function RotaryInkDial({
     if (!drag.armed) {
       const dx = event.clientX - drag.startX;
       const dy = event.clientY - drag.startY;
-      // Vertical scroll intent -> cancel arming immediately so page scrolls freely with 0 dial jump
-      if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx) * 1.05) {
+      // Clear vertical scroll flick -> cancel arming immediately so page scrolls freely with 0 dial jump
+      if (Math.abs(dy) > 9 && Math.abs(dy) >= Math.abs(dx) * 1.2) {
         clearDragHoldTimer(drag);
         dragRef.current = null;
         touchArmedRef.current = false;
         isDraggingRef.current = false;
         return;
       }
-      // Clear horizontal turn intent -> arm dial immediately
-      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      // Clear horizontal turn intent -> arm relative linear knob immediately!
+      if (Math.abs(dx) > 6 && Math.abs(dx) > Math.abs(dy) * 1.05) {
         clearDragHoldTimer(drag);
         drag.armed = true;
+        drag.anchorX = drag.startX;
+        drag.anchorY = drag.startY;
+        drag.anchorVal = targetValRef.current;
         touchArmedRef.current = true;
         isDraggingRef.current = true;
         setIsGrabbed(true);
@@ -512,12 +553,16 @@ export function RotaryInkDial({
         } catch {
           // Ignore if capture unsupported
         }
-        applyDialPolar(event.currentTarget, drag, event.clientX, event.clientY);
+        applyTouchLinearDrag(drag, event.clientX, event.clientY);
       }
       return;
     }
 
-    applyDialPolar(event.currentTarget, drag, event.clientX, event.clientY);
+    if (drag.pointerType === 'touch') {
+      applyTouchLinearDrag(drag, event.clientX, event.clientY);
+    } else {
+      applyDialPolar(event.currentTarget, drag, event.clientX, event.clientY);
+    }
   };
 
   const endDialDrag = (event: ReactPointerEvent<SVGSVGElement>) => {

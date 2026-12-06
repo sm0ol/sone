@@ -66,6 +66,7 @@ interface SoneHeaderProps {
   onTogglePiP?: () => void;
   onShareMoment?: () => void;
   momentCopied?: boolean;
+  use24HourClock?: boolean;
 }
 
 const UNDOCK_SCROLL_Y = 8;
@@ -118,6 +119,7 @@ export function SoneHeader({
   onTogglePiP,
   onShareMoment,
   momentCopied = false,
+  use24HourClock = false,
 }: SoneHeaderProps) {
   const headerInnerRef = useRef<HTMLDivElement | null>(null);
   const logoSlotRef = useRef<HTMLSpanElement | null>(null);
@@ -577,6 +579,7 @@ export function SoneHeader({
               disabled={isFloating}
               onShareMoment={onShareMoment}
               shareCopied={momentCopied}
+              use24HourClock={use24HourClock}
             />
 
             {pipSupported && onTogglePiP ? (
@@ -654,6 +657,7 @@ export function SoneHeader({
           onMinutesChange={onMinutesChange}
           onShareMoment={onShareMoment}
           shareCopied={momentCopied}
+          use24HourClock={use24HourClock}
         />
       </div>
     </>

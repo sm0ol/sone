@@ -9,19 +9,24 @@ import {
 } from '../types/audio';
 import {
   cloneMixConfig,
+  createEmptyListeningArchive,
   db,
   ensureDatabaseReady,
   getKv,
+  getListeningArchive,
   getModeConfigs,
   getPinnedAtmospheres,
   getViewMode,
   sanitizePinnedAtmospheres,
   setKv,
+  setListeningArchive as persistListeningArchive,
   setModeConfigs as persistModeConfigs,
   setPinnedAtmospheres as persistPinnedAtmospheres,
   setViewMode as persistViewMode,
+  type ListeningArchive,
   type ModeConfigMap,
   type PinnedAtmospheres,
+  type SkyBucket,
   type ViewMode,
 } from '../storage/db';
 import {
@@ -35,18 +40,33 @@ import {
   type StorageStatus,
 } from '../storage/durability';
 
-export type { ModeConfigMap, PinnedAtmospheres, StorageStatus, ViewMode };
+export type {
+  ListeningArchive,
+  ModeConfigMap,
+  PinnedAtmospheres,
+  SkyBucket,
+  StorageStatus,
+  ViewMode,
+};
 
 export interface WeeklyStats {
   todayMinutes: number;
   weekMinutes: number;
+  allTimeMinutes: number;
   totalSessions: number;
   streakDays: number;
+  bestStreakDays: number;
+  activeDaysCount: number;
+  longestSessionMinutes: number;
+  stretchesCount: number;
   byMode: Record<MentalMode, number>;
+  allTimeByModeMin: Record<MentalMode, number>;
+  allTimeBySkyMin: Record<SkyBucket, number>;
   recentSessions: FocusSessionRecord[];
   completedSessions: FocusSessionRecord[];
   completedToday: number;
   completedPomodoros: number;
+  completedStandard: number;
 }
 
 const LAST_CONFIG_KEY = 'lastConfig';
@@ -84,7 +104,42 @@ function sortPresets(list: SavedPreset[]): SavedPreset[] {
   });
 }
 
-function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
+function normalizeSkyBucket(skyPhase: string): SkyBucket {
+  const lower = skyPhase.toLowerCase();
+  if (lower.includes('dawn') || lower.includes('morning')) return 'Dawn';
+  if (lower.includes('gold') || lower.includes('dusk') || lower.includes('sunset')) {
+    return 'Golden';
+  }
+  if (lower.includes('moon') || lower.includes('night') || lower.includes('twilight')) {
+    return 'Moonlit';
+  }
+  return 'Daylight';
+}
+
+function computeBestStreak(activeDayKeys: Set<string>): number {
+  if (activeDayKeys.size === 0) return 0;
+  const sorted = Array.from(activeDayKeys).sort();
+  let best = 1;
+  let current = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    const prevParts = sorted[i - 1].split('-').map(Number);
+    const currParts = sorted[i].split('-').map(Number);
+    const prevDate = Date.UTC(prevParts[0], prevParts[1] - 1, prevParts[2]);
+    const currDate = Date.UTC(currParts[0], currParts[1] - 1, currParts[2]);
+    if (currDate - prevDate === DAY_MS) {
+      current += 1;
+      if (current > best) best = current;
+    } else if (currDate !== prevDate) {
+      current = 1;
+    }
+  }
+  return best;
+}
+
+function computeWeeklyStats(
+  sessions: FocusSessionRecord[],
+  archive: ListeningArchive,
+): WeeklyStats {
   const now = new Date();
   const todayStart = new Date(
     now.getFullYear(),
@@ -92,10 +147,20 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
     now.getDate(),
   ).getTime();
   const weekStart = todayStart - 6 * DAY_MS;
+  const todayKey = toLocalDayKey(todayStart);
 
-  let todaySec = 0;
-  let weekSec = 0;
-  const byModeSec: Record<MentalMode, number> = {
+  let sessionTodaySec = 0;
+  let sessionWeekSec = 0;
+  let sessionAllTimeSec = 0;
+  let maxSessionSec = archive.longestStretchSec;
+  const weekByModeSec: Record<MentalMode, number> = {
+    pure: 0,
+    focus: 0,
+    'adhd-beta': 0,
+    'adhd-gamma': 0,
+    relax: 0,
+  };
+  const sessionAllModeSec: Record<MentalMode, number> = {
     pure: 0,
     focus: 0,
     'adhd-beta': 0,
@@ -105,19 +170,42 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
 
   const activeDays = new Set<string>();
 
+  for (const [dayKey, sec] of Object.entries(archive.byDaySec)) {
+    if (sec >= 30) {
+      activeDays.add(dayKey);
+    }
+  }
+
   for (const session of sessions) {
     const duration = Math.max(0, session.durationSec);
     if (duration > 0) {
       activeDays.add(toLocalDayKey(session.startedAt));
+      sessionAllTimeSec += duration;
+      sessionAllModeSec[session.mode] += duration;
+      if (duration > maxSessionSec) {
+        maxSessionSec = duration;
+      }
     }
     if (session.startedAt >= todayStart) {
-      todaySec += duration;
+      sessionTodaySec += duration;
     }
     if (session.startedAt >= weekStart) {
-      weekSec += duration;
-      byModeSec[session.mode] += duration;
+      sessionWeekSec += duration;
+      weekByModeSec[session.mode] += duration;
     }
   }
+
+  // Archive today & 7-day sums (tracks passive/untimed listening too!)
+  const archiveTodaySec = archive.byDaySec[todayKey] ?? 0;
+  let archiveWeekSec = 0;
+  for (let offset = 0; offset < 7; offset++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+    archiveWeekSec += archive.byDaySec[toLocalDayKey(d.getTime())] ?? 0;
+  }
+
+  const todaySec = Math.max(sessionTodaySec, archiveTodaySec);
+  const weekSec = Math.max(sessionWeekSec, archiveWeekSec);
+  const allTimeSec = Math.max(sessionAllTimeSec, archive.totalSec);
 
   let streakDays = 0;
   const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -128,6 +216,7 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
     streakDays += 1;
     cursor.setDate(cursor.getDate() - 1);
   }
+  const bestStreakDays = Math.max(streakDays, computeBestStreak(activeDays));
 
   const recentSessions = [...sessions]
     .sort((a, b) => b.startedAt - a.startedAt)
@@ -136,30 +225,58 @@ function computeWeeklyStats(sessions: FocusSessionRecord[]): WeeklyStats {
   const allCompleted = sessions.filter((s) => s.completed);
   const completedSessions = [...allCompleted]
     .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, 30);
+    .slice(0, 40);
   const completedToday = allCompleted.filter(
     (s) => s.startedAt >= todayStart,
   ).length;
   const completedPomodoros = allCompleted.filter(
     (s) => s.timerMode === 'pomodoro',
   ).length;
+  const completedStandard = allCompleted.length - completedPomodoros;
+
+  const allTimeByModeMin: Record<MentalMode, number> = {
+    pure: Math.round(Math.max(sessionAllModeSec.pure, archive.byModeSec.pure) / 60),
+    relax: Math.round(Math.max(sessionAllModeSec.relax, archive.byModeSec.relax) / 60),
+    focus: Math.round(Math.max(sessionAllModeSec.focus, archive.byModeSec.focus) / 60),
+    'adhd-beta': Math.round(
+      Math.max(sessionAllModeSec['adhd-beta'], archive.byModeSec['adhd-beta']) / 60,
+    ),
+    'adhd-gamma': Math.round(
+      Math.max(sessionAllModeSec['adhd-gamma'], archive.byModeSec['adhd-gamma']) / 60,
+    ),
+  };
+
+  const allTimeBySkyMin: Record<SkyBucket, number> = {
+    Dawn: Math.round(archive.bySkySec.Dawn / 60),
+    Daylight: Math.round(archive.bySkySec.Daylight / 60),
+    Golden: Math.round(archive.bySkySec.Golden / 60),
+    Moonlit: Math.round(archive.bySkySec.Moonlit / 60),
+  };
 
   return {
     todayMinutes: Math.round(todaySec / 60),
     weekMinutes: Math.round(weekSec / 60),
+    allTimeMinutes: Math.round(allTimeSec / 60),
     totalSessions: sessions.length,
     streakDays,
+    bestStreakDays,
+    activeDaysCount: activeDays.size,
+    longestSessionMinutes: Math.round(maxSessionSec / 60),
+    stretchesCount: Math.max(archive.stretchesCount, sessions.length),
     byMode: {
-      pure: Math.round(byModeSec.pure / 60),
-      focus: Math.round(byModeSec.focus / 60),
-      'adhd-beta': Math.round(byModeSec['adhd-beta'] / 60),
-      'adhd-gamma': Math.round(byModeSec['adhd-gamma'] / 60),
-      relax: Math.round(byModeSec.relax / 60),
+      pure: Math.round(weekByModeSec.pure / 60),
+      focus: Math.round(weekByModeSec.focus / 60),
+      'adhd-beta': Math.round(weekByModeSec['adhd-beta'] / 60),
+      'adhd-gamma': Math.round(weekByModeSec['adhd-gamma'] / 60),
+      relax: Math.round(weekByModeSec.relax / 60),
     },
+    allTimeByModeMin,
+    allTimeBySkyMin,
     recentSessions,
     completedSessions,
     completedToday,
     completedPomodoros,
+    completedStandard,
   };
 }
 
@@ -218,6 +335,13 @@ export interface UsePersistenceResult {
   toggleFavorite: (id: string) => Promise<void>;
   deletePreset: (id: string) => Promise<void>;
   logSession: (session: Omit<FocusSessionRecord, 'id'>) => Promise<number>;
+  recordListeningTick: (
+    deltaSec: number,
+    mode: MentalMode,
+    skyPhase: string,
+    stretchSec: number,
+  ) => void;
+  recordStretchStarted: () => void;
   stats: WeeklyStats;
   storageStatus: StorageStatus;
   requestPersistence: () => Promise<boolean>;
@@ -241,6 +365,11 @@ export function usePersistence(): UsePersistenceResult {
     useState<PinnedAtmospheres>(() => [...DEFAULT_PINNED_ATMOSPHERES]);
   const [presets, setPresets] = useState<SavedPreset[]>([]);
   const [sessions, setSessions] = useState<FocusSessionRecord[]>([]);
+  const [archive, setArchive] = useState<ListeningArchive>(() =>
+    createEmptyListeningArchive(),
+  );
+  const archiveRef = useRef<ListeningArchive>(archive);
+  const archiveSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(
     DEFAULT_STORAGE_STATUS,
   );
@@ -292,6 +421,7 @@ export function usePersistence(): UsePersistenceResult {
           storedModeConfigsRaw,
           storedViewMode,
           storedPinned,
+          storedArchive,
           status,
         ] = await Promise.all([
           db.presets.toArray(),
@@ -300,6 +430,7 @@ export function usePersistence(): UsePersistenceResult {
           getModeConfigs(),
           getViewMode(),
           getPinnedAtmospheres(),
+          getListeningArchive(),
           getStorageStatus(),
         ]);
 
@@ -309,6 +440,8 @@ export function usePersistence(): UsePersistenceResult {
 
         setPresets(sortPresets(allPresets));
         setSessions(allSessions);
+        archiveRef.current = storedArchive;
+        setArchive(storedArchive);
         setStorageStatus(status);
         if (!viewModeOverriddenRef.current) {
           setViewModeState(storedViewMode);
@@ -357,6 +490,11 @@ export function usePersistence(): UsePersistenceResult {
 
     return () => {
       cancelled = true;
+      if (archiveSaveTimerRef.current !== null) {
+        clearTimeout(archiveSaveTimerRef.current);
+        archiveSaveTimerRef.current = null;
+        void persistListeningArchive(archiveRef.current);
+      }
       if (saveTimerRef.current !== null) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -582,7 +720,68 @@ export function usePersistence(): UsePersistenceResult {
       });
   }, []);
 
-  const stats = useMemo(() => computeWeeklyStats(sessions), [sessions]);
+  const scheduleArchivePersist = useCallback(() => {
+    if (archiveSaveTimerRef.current !== null) return;
+    archiveSaveTimerRef.current = setTimeout(() => {
+      archiveSaveTimerRef.current = null;
+      void ensureDatabaseReady()
+        .then(() => persistListeningArchive(archiveRef.current))
+        .catch(() => {
+          // Ignore transient IndexedDB write errors.
+        });
+    }, 15_000);
+  }, []);
+
+  const recordListeningTick = useCallback(
+    (
+      deltaSec: number,
+      mode: MentalMode,
+      skyPhase: string,
+      stretchSec: number,
+    ) => {
+      if (!Number.isFinite(deltaSec) || deltaSec <= 0) return;
+      const cur = archiveRef.current;
+      const dayKey = toLocalDayKey(Date.now());
+      const sky = normalizeSkyBucket(skyPhase);
+      const next: ListeningArchive = {
+        totalSec: cur.totalSec + deltaSec,
+        byModeSec: {
+          ...cur.byModeSec,
+          [mode]: (cur.byModeSec[mode] ?? 0) + deltaSec,
+        },
+        bySkySec: {
+          ...cur.bySkySec,
+          [sky]: (cur.bySkySec[sky] ?? 0) + deltaSec,
+        },
+        byDaySec: {
+          ...cur.byDaySec,
+          [dayKey]: (cur.byDaySec[dayKey] ?? 0) + deltaSec,
+        },
+        longestStretchSec: Math.max(cur.longestStretchSec, Math.round(stretchSec)),
+        stretchesCount: cur.stretchesCount,
+      };
+      archiveRef.current = next;
+      setArchive(next);
+      scheduleArchivePersist();
+    },
+    [scheduleArchivePersist],
+  );
+
+  const recordStretchStarted = useCallback(() => {
+    const cur = archiveRef.current;
+    const next: ListeningArchive = {
+      ...cur,
+      stretchesCount: cur.stretchesCount + 1,
+    };
+    archiveRef.current = next;
+    setArchive(next);
+    scheduleArchivePersist();
+  }, [scheduleArchivePersist]);
+
+  const stats = useMemo(
+    () => computeWeeklyStats(sessions, archive),
+    [sessions, archive],
+  );
 
   return {
     ready,
@@ -599,6 +798,8 @@ export function usePersistence(): UsePersistenceResult {
     toggleFavorite,
     deletePreset,
     logSession,
+    recordListeningTick,
+    recordStretchStarted,
     stats,
     storageStatus,
     requestPersistence,

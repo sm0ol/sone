@@ -69,6 +69,7 @@ import {
   readAutoRelaxOnBreak,
   readLiveActivitiesEnabled,
   readNotificationsEnabled,
+  readUse24HourClock,
   registerSoneServiceWorker,
   requestNotificationPermission,
   sendSessionNotification,
@@ -76,6 +77,7 @@ import {
   writeAutoRelaxOnBreak,
   writeLiveActivitiesEnabled,
   writeNotificationsEnabled,
+  writeUse24HourClock,
 } from './utils/pwa';
 
 function cloneConfig(config: AudioMixConfig): AudioMixConfig {
@@ -178,6 +180,23 @@ export function App() {
   const [liveActivitiesEnabled, setLiveActivitiesEnabled] = useState<boolean>(
     () => readLiveActivitiesEnabled(),
   );
+  const [use24HourClock, setUse24HourClock] = useState<boolean>(() =>
+    readUse24HourClock(),
+  );
+  const [standardBuildSec, setStandardBuildSec] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem('sone:standard-seal-build-sec') ?? '0');
+      return Number.isFinite(raw) && raw >= 0 && raw < 1500 ? Math.floor(raw) : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [standardChainCount, setStandardChainCount] = useState<number>(0);
+  const currentStretchSecRef = useRef<number>(0);
+  const standardBuildSecRef = useRef<number>(standardBuildSec);
+  const standardChainCountRef = useRef<number>(0);
+  standardBuildSecRef.current = standardBuildSec;
+  standardChainCountRef.current = standardChainCount;
   const [minutesOfDay, setMinutesOfDay] = useState<number>(
     () => sharedMomentRef.current?.minutesOfDay ?? getCurrentLocalMinutes(),
   );
@@ -421,6 +440,102 @@ export function App() {
     }
   }, [audioTogglePlay, timerStart, timerPause]);
 
+  // Passive Listening Archive tracker & Continuous Standard Seal Builder (ticks every 5s while playing)
+  const recordListeningTick = persistence.recordListeningTick;
+  const recordStretchStarted = persistence.recordStretchStarted;
+  const skyPhaseRef = useRef<string>(celestial.phaseLabel);
+  skyPhaseRef.current = celestial.phaseLabel;
+
+  useEffect(() => {
+    if (!audio.isPlaying) {
+      currentStretchSecRef.current = 0;
+      setStandardChainCount(0);
+      standardChainCountRef.current = 0;
+      return;
+    }
+
+    recordStretchStarted();
+    let lastTickMs = Date.now();
+    const STANDARD_SEAL_GOAL_SEC = 1500; // 25 minutes per Forest Standard Seal
+
+    const intervalId = window.setInterval(() => {
+      const now = Date.now();
+      const deltaSec = Math.max(1, Math.min(60, Math.round((now - lastTickMs) / 1000)));
+      lastTickMs = now;
+
+      const cfg = configRef.current;
+      currentStretchSecRef.current += deltaSec;
+      recordListeningTick(
+        deltaSec,
+        cfg.mode,
+        skyPhaseRef.current,
+        currentStretchSecRef.current,
+      );
+
+      // Standard open-ended listening (∞ or Pure) continuously builds Forest-Pine Standard Seals!
+      const isOpenStandard =
+        cfg.mode === 'pure' || timerStateRef.current.mode === 'infinite';
+      if (!isOpenStandard) return;
+
+      const nextBuild = standardBuildSecRef.current + deltaSec;
+      if (nextBuild >= STANDARD_SEAL_GOAL_SEC) {
+        const remainder = nextBuild % STANDARD_SEAL_GOAL_SEC;
+        const nextChain = standardChainCountRef.current + 1;
+        standardBuildSecRef.current = remainder;
+        standardChainCountRef.current = nextChain;
+        setStandardBuildSec(remainder);
+        setStandardChainCount(nextChain);
+        try {
+          localStorage.setItem('sone:standard-seal-build-sec', String(remainder));
+        } catch {
+          // Ignore storage quota errors
+        }
+
+        // Progressive tier duration: Chain 1 = 25m (Tier I), Chain 2 = 50m (Tier II), Chain 3+ = 75m+ (Tier III)
+        const sealDurationSec = nextChain * STANDARD_SEAL_GOAL_SEC;
+        const tierName =
+          nextChain >= 3 ? 'Tier III' : nextChain === 2 ? 'Tier II' : 'Standard';
+        const mins = Math.round(sealDurationSec / 60);
+        const waveSignature = waveSnapshotRef.current?.();
+
+        postNativeHaptic('success');
+        setFreshStampKey(now);
+        triggerUiFoley('stamp');
+        showToast(`${tierName} seal pressed  ${mins}m ${MODE_META[cfg.mode].name}`);
+
+        void logSessionRef.current({
+          mode: cfg.mode,
+          source: cfg.music.source,
+          binauralHz: cfg.binaural.enabled ? cfg.binaural.beatHz : 0,
+          startedAt: now - sealDurationSec * 1000,
+          endedAt: now,
+          durationSec: sealDurationSec,
+          completed: true,
+          timerMode: 'infinite',
+          waveSignature,
+        });
+      } else {
+        standardBuildSecRef.current = nextBuild;
+        setStandardBuildSec(nextBuild);
+        try {
+          localStorage.setItem('sone:standard-seal-build-sec', String(nextBuild));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    }, 5000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [
+    audio.isPlaying,
+    recordListeningTick,
+    recordStretchStarted,
+    showToast,
+    triggerUiFoley,
+  ]);
+
   // External Lock Screen / Dynamic Island pause sync (preserve elapsed time without marking held)
   const prevIsPlayingRef = useRef<boolean>(audio.isPlaying);
   useEffect(() => {
@@ -547,6 +662,12 @@ export function App() {
     postNativeHaptic('tap');
     writeAutoRelaxOnBreak(enabled);
     setAutoRelaxOnBreak(enabled);
+  }, []);
+
+  const handleSetUse24HourClock = useCallback((enabled: boolean) => {
+    postNativeHaptic('tap');
+    writeUse24HourClock(enabled);
+    setUse24HourClock(enabled);
   }, []);
 
   // Drive neuro-acoustic Brainwave Session Arc smoothly during timed work sessions
@@ -1362,6 +1483,7 @@ export function App() {
             void handleShareMoment();
           }}
           momentCopied={momentCopied}
+          use24HourClock={use24HourClock}
         />
 
       {isIOSNative && iosTab === 'lab' ? (
@@ -1409,6 +1531,9 @@ export function App() {
           inlinePage={true}
           onOpenChange={() => transitionToIosTab('home')}
           stats={persistence.stats}
+          standardBuildSec={standardBuildSec}
+          standardBuildGoalSec={1500}
+          standardChainCount={standardChainCount}
         />
       ) : isIOSNative && iosTab === 'settings' ? (
         <SettingsDialog
@@ -1426,6 +1551,8 @@ export function App() {
           onToggleLiveActivities={handleToggleLiveActivities}
           autoRelaxOnBreak={autoRelaxOnBreak}
           onToggleAutoRelax={handleSetAutoRelaxOnBreak}
+          use24HourClock={use24HourClock}
+          onToggleUse24HourClock={handleSetUse24HourClock}
         />
       ) : activeView === 'sanctuary' ? (
         <SanctuaryView
@@ -1608,6 +1735,9 @@ export function App() {
             open={ledgerOpen}
             onOpenChange={setLedgerOpen}
             stats={persistence.stats}
+            standardBuildSec={standardBuildSec}
+            standardBuildGoalSec={1500}
+            standardChainCount={standardChainCount}
           />
 
           <SettingsDialog
@@ -1624,6 +1754,8 @@ export function App() {
             onToggleLiveActivities={handleToggleLiveActivities}
             autoRelaxOnBreak={autoRelaxOnBreak}
             onToggleAutoRelax={handleSetAutoRelaxOnBreak}
+            use24HourClock={use24HourClock}
+            onToggleUse24HourClock={handleSetUse24HourClock}
           />
         </>
       ) : null}

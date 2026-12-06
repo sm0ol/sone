@@ -1,20 +1,264 @@
 import UIKit
 import WebKit
 
-/// Lightweight container VC for each native tab (`Home`, `Lab`, `Seals`).
+/// Hand-crafted Acoustic Print vector template icons (`25x25pt`, `.alwaysTemplate`)
+/// so iOS 26/27 Liquid Glass renders Sone's own emblems in exact pine/rust/carbon ink.
+@MainActor
+private enum SoneTabIcons {
+    private static let canvasSize = CGSize(width: 25, height: 25)
+
+    static func home(selected: Bool) -> UIImage {
+        render { ctx in
+            let lineWidth: CGFloat = selected ? 1.85 : 1.5
+            ctx.setStrokeColor(UIColor.black.cgColor)
+            ctx.setFillColor(UIColor.black.cgColor)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            // Delicate broken outer compass ring (matching SoneMark)
+            ctx.setLineWidth(selected ? 1.35 : 1.1)
+            let ring = UIBezierPath(
+                arcCenter: CGPoint(x: 12.5, y: 12.5),
+                radius: 9.8,
+                startAngle: -.pi * 0.36,
+                endAngle: .pi * 1.46,
+                clockwise: true
+            )
+            ring.lineCapStyle = .round
+            ring.lineWidth = selected ? 1.35 : 1.1
+            ring.stroke()
+
+            // Zenith dot at 12 o'clock
+            let dotR: CGFloat = selected ? 1.55 : 1.15
+            ctx.fillEllipse(in: CGRect(x: 12.5 - dotR, y: 2.7 - dotR, width: dotR * 2, height: dotR * 2))
+
+            // Signature damped sine wave bisecting the emblem
+            let wave = UIBezierPath()
+            wave.move(to: CGPoint(x: 4.5, y: 12.6))
+            wave.addCurve(
+                to: CGPoint(x: 9.6, y: 12.5),
+                controlPoint1: CGPoint(x: 6.1, y: 7.4),
+                controlPoint2: CGPoint(x: 8.0, y: 7.4)
+            )
+            wave.addCurve(
+                to: CGPoint(x: 15.2, y: 12.5),
+                controlPoint1: CGPoint(x: 11.2, y: 17.8),
+                controlPoint2: CGPoint(x: 13.6, y: 17.8)
+            )
+            wave.addCurve(
+                to: CGPoint(x: 20.5, y: 12.4),
+                controlPoint1: CGPoint(x: 16.8, y: 8.6),
+                controlPoint2: CGPoint(x: 18.8, y: 9.2)
+            )
+            wave.lineWidth = lineWidth
+            wave.lineCapStyle = .round
+            wave.lineJoinStyle = .round
+            wave.stroke()
+        }
+    }
+
+    static func lab(selected: Bool) -> UIImage {
+        render { ctx in
+            let strokeW: CGFloat = selected ? 1.75 : 1.45
+            ctx.setStrokeColor(UIColor.black.cgColor)
+            ctx.setFillColor(UIColor.black.cgColor)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            // Conical Erlenmeyer flask body (matching LabFlaskGlyph)
+            let body = UIBezierPath()
+            body.move(to: CGPoint(x: 10.3, y: 3.4))
+            body.addLine(to: CGPoint(x: 10.3, y: 8.7))
+            body.addLine(to: CGPoint(x: 4.9, y: 18.7))
+            body.addQuadCurve(to: CGPoint(x: 6.7, y: 21.4), controlPoint: CGPoint(x: 4.1, y: 20.8))
+            body.addLine(to: CGPoint(x: 18.3, y: 21.4))
+            body.addQuadCurve(to: CGPoint(x: 20.1, y: 18.7), controlPoint: CGPoint(x: 20.9, y: 20.8))
+            body.addLine(to: CGPoint(x: 14.7, y: 8.7))
+            body.addLine(to: CGPoint(x: 14.7, y: 3.4))
+
+            if selected {
+                // Soft interior liquid meniscus wash when selected
+                ctx.saveGState()
+                body.addClip()
+                let fillWave = UIBezierPath()
+                fillWave.move(to: CGPoint(x: 3.5, y: 15.2))
+                fillWave.addCurve(
+                    to: CGPoint(x: 12.5, y: 15.2),
+                    controlPoint1: CGPoint(x: 6.5, y: 13.4),
+                    controlPoint2: CGPoint(x: 9.5, y: 17.0)
+                )
+                fillWave.addCurve(
+                    to: CGPoint(x: 21.5, y: 15.2),
+                    controlPoint1: CGPoint(x: 15.5, y: 13.4),
+                    controlPoint2: CGPoint(x: 18.5, y: 16.4)
+                )
+                fillWave.addLine(to: CGPoint(x: 22.0, y: 22.5))
+                fillWave.addLine(to: CGPoint(x: 3.0, y: 22.5))
+                fillWave.close()
+                UIColor.black.withAlphaComponent(0.28).setFill()
+                fillWave.fill()
+                ctx.restoreGState()
+            }
+
+            // Sine liquid meniscus inside bulb
+            let meniscus = UIBezierPath()
+            meniscus.move(to: CGPoint(x: 7.3, y: 15.3))
+            meniscus.addCurve(
+                to: CGPoint(x: 12.5, y: 15.3),
+                controlPoint1: CGPoint(x: 9.0, y: 13.7),
+                controlPoint2: CGPoint(x: 10.8, y: 16.9)
+            )
+            meniscus.addCurve(
+                to: CGPoint(x: 17.7, y: 15.3),
+                controlPoint1: CGPoint(x: 14.2, y: 13.7),
+                controlPoint2: CGPoint(x: 16.0, y: 16.6)
+            )
+            meniscus.lineWidth = selected ? 1.5 : 1.25
+            meniscus.lineCapStyle = .round
+            meniscus.stroke()
+
+            // Flared lip
+            let lip = UIBezierPath()
+            lip.move(to: CGPoint(x: 8.8, y: 3.4))
+            lip.addLine(to: CGPoint(x: 16.2, y: 3.4))
+            lip.lineWidth = strokeW
+            lip.lineCapStyle = .round
+            lip.stroke()
+
+            body.lineWidth = strokeW
+            body.lineCapStyle = .round
+            body.lineJoinStyle = .round
+            body.stroke()
+        }
+    }
+
+    static func seals(selected: Bool) -> UIImage {
+        render { ctx in
+            let strokeW: CGFloat = selected ? 1.85 : 1.5
+            ctx.setStrokeColor(UIColor.black.cgColor)
+            ctx.setFillColor(UIColor.black.cgColor)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            // Carved broken Hanko stamp outer ring (2 subtle dry-ink gaps)
+            let arc1 = UIBezierPath(
+                arcCenter: CGPoint(x: 12.5, y: 12.5),
+                radius: 9.5,
+                startAngle: -.pi * 0.44,
+                endAngle: .pi * 0.62,
+                clockwise: true
+            )
+            arc1.lineWidth = strokeW
+            arc1.lineCapStyle = .round
+            arc1.stroke()
+
+            let arc2 = UIBezierPath(
+                arcCenter: CGPoint(x: 12.5, y: 12.5),
+                radius: 9.5,
+                startAngle: .pi * 0.80,
+                endAngle: .pi * 1.42,
+                clockwise: true
+            )
+            arc2.lineWidth = strokeW
+            arc2.lineCapStyle = .round
+            arc2.stroke()
+
+            // Inner acoustic seal wave bisecting the stamp
+            let wave = UIBezierPath()
+            wave.move(to: CGPoint(x: 6.0, y: 12.8))
+            wave.addCurve(
+                to: CGPoint(x: 12.5, y: 12.5),
+                controlPoint1: CGPoint(x: 8.2, y: 8.6),
+                controlPoint2: CGPoint(x: 10.6, y: 8.6)
+            )
+            wave.addCurve(
+                to: CGPoint(x: 19.0, y: 12.2),
+                controlPoint1: CGPoint(x: 14.4, y: 16.4),
+                controlPoint2: CGPoint(x: 16.8, y: 16.4)
+            )
+            wave.lineWidth = selected ? 1.65 : 1.35
+            wave.lineCapStyle = .round
+            wave.stroke()
+
+            // Upper carved duration pip + bottom micro bar
+            let pipR: CGFloat = selected ? 1.55 : 1.15
+            ctx.fillEllipse(in: CGRect(x: 12.5 - pipR, y: 7.2 - pipR, width: pipR * 2, height: pipR * 2))
+
+            let mark = UIBezierPath()
+            mark.move(to: CGPoint(x: 10.4, y: 17.8))
+            mark.addLine(to: CGPoint(x: 14.6, y: 17.8))
+            mark.lineWidth = selected ? 1.55 : 1.2
+            mark.lineCapStyle = .round
+            mark.stroke()
+        }
+    }
+
+    static func settings(selected: Bool) -> UIImage {
+        render { ctx in
+            let strokeW: CGFloat = selected ? 1.65 : 1.4
+            ctx.setStrokeColor(UIColor.black.cgColor)
+            ctx.setFillColor(UIColor.black.cgColor)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+
+            // Precision twin horizontal Acoustic Print letterpress faders
+            let rows: [(y: CGFloat, shoeX: CGFloat)] = [
+                (8.5, 15.2),
+                (16.5, 9.8),
+            ]
+            for row in rows {
+                // Left rail
+                let left = UIBezierPath()
+                left.move(to: CGPoint(x: 3.4, y: row.y))
+                left.addLine(to: CGPoint(x: row.shoeX - 3.3, y: row.y))
+                left.lineWidth = strokeW
+                left.lineCapStyle = .round
+                left.stroke()
+
+                // Right rail
+                let right = UIBezierPath()
+                right.move(to: CGPoint(x: row.shoeX + 3.3, y: row.y))
+                right.addLine(to: CGPoint(x: 21.6, y: row.y))
+                right.lineWidth = strokeW
+                right.lineCapStyle = .round
+                right.stroke()
+
+                // Rectangular letterpress fader shoe (matches VerticalInkFader!)
+                let shoeRect = CGRect(x: row.shoeX - 3.0, y: row.y - 3.6, width: 6.0, height: 7.2)
+                let shoe = UIBezierPath(roundedRect: shoeRect, cornerRadius: 1.5)
+                shoe.lineWidth = strokeW
+                if selected {
+                    shoe.fill()
+                }
+                shoe.stroke()
+            }
+        }
+    }
+
+    private static func render(_ draw: (CGContext) -> Void) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = UIScreen.main.scale
+        let renderer = UIGraphicsImageRenderer(size: canvasSize, format: format)
+        let img = renderer.image { rendererCtx in
+            draw(rendererCtx.cgContext)
+        }
+        return img.withRenderingMode(.alwaysTemplate)
+    }
+}
+
+/// Lightweight container VC for each native tab (`Home`, `Lab`, `Seals`, `Settings`).
 /// The shared persistent `WKWebView` is seamlessly mounted into whichever tab is active,
 /// giving zero audio interruption AND full iOS 26/27 Liquid Glass refraction over the live canvas.
 @MainActor
 final class SoneTabHostViewController: UIViewController {
     let tabSlug: String
 
-    init(tabSlug: String, title: String, systemImage: String, selectedImage: String) {
+    init(tabSlug: String, title: String, image: UIImage, selectedImage: UIImage) {
         self.tabSlug = tabSlug
         super.init(nibName: nil, bundle: nil)
         self.title = title
-        let img = UIImage(systemName: systemImage)
-        let selImg = UIImage(systemName: selectedImage) ?? img
-        self.tabBarItem = UITabBarItem(title: title, image: img, selectedImage: selImg)
+        self.tabBarItem = UITabBarItem(title: title, image: image, selectedImage: selectedImage)
     }
 
     @available(*, unavailable)
@@ -46,26 +290,26 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     private let homeVC = SoneTabHostViewController(
         tabSlug: "home",
         title: "Home",
-        systemImage: "waveform.path",
-        selectedImage: "waveform.path"
+        image: SoneTabIcons.home(selected: false),
+        selectedImage: SoneTabIcons.home(selected: true)
     )
     private let labVC = SoneTabHostViewController(
         tabSlug: "lab",
         title: "Lab",
-        systemImage: "flask",
-        selectedImage: "flask.fill"
+        image: SoneTabIcons.lab(selected: false),
+        selectedImage: SoneTabIcons.lab(selected: true)
     )
     private let sealsVC = SoneTabHostViewController(
         tabSlug: "seals",
         title: "Seals",
-        systemImage: "seal",
-        selectedImage: "seal.fill"
+        image: SoneTabIcons.seals(selected: false),
+        selectedImage: SoneTabIcons.seals(selected: true)
     )
     private let settingsVC = SoneTabHostViewController(
         tabSlug: "settings",
         title: "Settings",
-        systemImage: "gearshape",
-        selectedImage: "gearshape.fill"
+        image: SoneTabIcons.settings(selected: false),
+        selectedImage: SoneTabIcons.settings(selected: true)
     )
 
     private lazy var miniPlayerView: GlassMiniPlayerView = {

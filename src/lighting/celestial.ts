@@ -545,11 +545,20 @@ export function getCurrentLocalMinutes(): number {
   return now.getHours() * 60 + now.getMinutes();
 }
 
-export function formatMinutesHHMM(minutes: number): string {
+export function formatMinutesHHMM(
+  minutes: number,
+  use24Hour = false,
+): string {
   const wrapped = ((Math.round(minutes) % 1440) + 1440) % 1440;
   const hrs = Math.floor(wrapped / 60);
   const mins = wrapped % 60;
-  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+  const mm = String(mins).padStart(2, '0');
+  if (use24Hour) {
+    return `${String(hrs).padStart(2, '0')}:${mm}`;
+  }
+  const period = hrs >= 12 ? 'PM' : 'AM';
+  const h12 = hrs % 12 === 0 ? 12 : hrs % 12;
+  return `${h12}:${mm} ${period}`;
 }
 
 export function computeCelestialState(
