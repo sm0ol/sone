@@ -54,6 +54,7 @@ export function VerticalInkFader({
 }: VerticalInkFaderProps) {
   const clampedValue = clamp(value, 0, 1);
   const [displayVal, setDisplayVal] = useState<number>(clampedValue);
+  const [isGrabbed, setIsGrabbed] = useState<boolean>(false);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const targetValRef = useRef<number>(clampedValue);
@@ -73,6 +74,9 @@ export function VerticalInkFader({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const lastHapticDetentRef = useRef<number>(Math.round(clampedValue * 20));
+  const lastLandmarkRef = useRef<'mute' | 'max' | null>(
+    clampedValue <= 0.005 ? 'mute' : clampedValue >= 0.99 ? 'max' : null,
+  );
 
   targetValRef.current = clampedValue;
 
@@ -174,10 +178,22 @@ export function VerticalInkFader({
     let next = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
     // Clean snap to mute when dragging all the way to the bottom stop
     if (next < 0.015) next = 0;
+    if (next > 0.985) next = 1;
+    const landmark: 'mute' | 'max' | null =
+      next === 0 ? 'mute' : next === 1 ? 'max' : null;
     const detent = Math.round(next * 20);
-    if (detent !== lastHapticDetentRef.current) {
+    if (landmark !== null && landmark !== lastLandmarkRef.current) {
+      lastLandmarkRef.current = landmark;
       lastHapticDetentRef.current = detent;
-      postNativeHaptic('tick');
+      postNativeHaptic('detent');
+    } else {
+      if (landmark === null) {
+        lastLandmarkRef.current = null;
+      }
+      if (detent !== lastHapticDetentRef.current) {
+        lastHapticDetentRef.current = detent;
+        postNativeHaptic('tick');
+      }
     }
     onChangeRef.current(next);
   };
@@ -186,6 +202,8 @@ export function VerticalInkFader({
     if (event.button !== 0) return;
     const el = event.currentTarget;
     lastHapticDetentRef.current = Math.round(clampedValue * 20);
+    lastLandmarkRef.current =
+      clampedValue <= 0.005 ? 'mute' : clampedValue >= 0.99 ? 'max' : null;
 
     if (event.pointerType === 'touch') {
       // Ignore touches starting in the bottom 32px iOS Home Indicator zone
@@ -206,6 +224,8 @@ export function VerticalInkFader({
         touchArmedRef.current = true;
         activePointerIdRef.current = event.pointerId;
         isDraggingRef.current = true;
+        setIsGrabbed(true);
+        postNativeHaptic('tick');
         try {
           el.setPointerCapture(event.pointerId);
         } catch {
@@ -231,6 +251,8 @@ export function VerticalInkFader({
         touchArmedRef.current = true;
         activePointerIdRef.current = pointerId;
         isDraggingRef.current = true;
+        setIsGrabbed(true);
+        postNativeHaptic('tick');
         try {
           el.setPointerCapture(pointerId);
         } catch {
@@ -246,6 +268,7 @@ export function VerticalInkFader({
     el.setPointerCapture(event.pointerId);
     activePointerIdRef.current = event.pointerId;
     isDraggingRef.current = true;
+    setIsGrabbed(true);
     updateFromClientY(el, event.clientY);
   };
 
@@ -277,6 +300,7 @@ export function VerticalInkFader({
     activePointerIdRef.current = null;
     isDraggingRef.current = false;
     touchArmedRef.current = false;
+    setIsGrabbed(false);
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
     } catch {
@@ -385,17 +409,24 @@ export function VerticalInkFader({
           style={{
             bottom: risePct,
             borderWidth: '1.25px',
+            transform: isGrabbed
+              ? 'translate(-50%, 50%) scale(1.12, 1.16)'
+              : 'translate(-50%, 50%) scale(1)',
           }}
-          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-[22px] h-[7px] rounded-[1.5px] bg-[var(--paper)] flex items-center justify-center transition-colors ${
-            isActive
-              ? 'border-[var(--ink)]'
-              : 'border-[var(--ink-faint)]'
+          className={`pointer-events-none absolute left-1/2 w-[22px] h-[7px] rounded-[1.5px] bg-[var(--paper)] flex items-center justify-center transition-[transform,border-color] duration-150 ${
+            isGrabbed
+              ? tone === 'accent'
+                ? 'border-[var(--accent)]'
+                : 'border-[var(--ink)]'
+              : isActive
+                ? 'border-[var(--ink)]'
+                : 'border-[var(--ink-faint)]'
           }`}
         >
           <span
             className="w-[12px] h-px rounded-full"
             style={{
-              backgroundColor: isActive ? riseColorVar : 'var(--ink-faint)',
+              backgroundColor: isActive || isGrabbed ? riseColorVar : 'var(--ink-faint)',
             }}
           />
         </span>
@@ -407,8 +438,11 @@ export function VerticalInkFader({
           <button
             type="button"
             aria-pressed={isActive}
-            onClick={onToggle}
-            className="appearance-none group inline-flex items-center justify-center bg-transparent border-0 p-0 cursor-pointer transition-colors"
+            onClick={() => {
+              postNativeHaptic('tap');
+              onToggle();
+            }}
+            className="sone-tactile appearance-none group inline-flex items-center justify-center bg-transparent border-0 p-0 cursor-pointer"
           >
             <span
               className={`relative font-mono-tech text-[11.5px] leading-none transition-colors ${

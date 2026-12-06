@@ -2,7 +2,7 @@ import type { TimerPhase } from '../hooks/useTimer';
 import type { MentalMode, TimerMode } from '../types/audio';
 
 export type NativePlatform = 'web' | 'macos' | 'ios';
-export type NativeHapticKind = 'tick' | 'tap' | 'tab' | 'seal' | 'success';
+export type NativeHapticKind = 'tick' | 'detent' | 'tap' | 'tab' | 'seal' | 'success';
 export type NativeIOSTab = 'home' | 'lab' | 'seals' | 'settings';
 
 interface NativeWebKitWindow extends Window {

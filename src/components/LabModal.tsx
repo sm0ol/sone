@@ -42,6 +42,7 @@ import {
   type SavedPreset,
   type UiFoleyKind,
 } from '../types/audio';
+import { postNativeHaptic } from '../native/macBridge';
 import { LabFlaskGlyph } from './LabTriggerIcon';
 
 export type PinnedAtmosphereSlots = AtmosphereKey[];
@@ -400,8 +401,11 @@ function InkSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
-      onClick={() => onChange(!checked)}
-      className={`appearance-none relative inline-flex items-center shrink-0 w-[38px] h-[20px] p-[2px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 transition-colors ${
+      onClick={() => {
+        postNativeHaptic('tap');
+        onChange(!checked);
+      }}
+      className={`sone-tactile appearance-none relative inline-flex items-center shrink-0 w-[38px] h-[20px] p-[2px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 ${
         checked
           ? 'border-[var(--accent)] bg-[var(--accent)]'
           : 'border-[var(--ink-muted)] bg-[var(--paper-deep)]'
@@ -681,8 +685,11 @@ export function LabModal({
             id={`lab-tab-${tab.id}`}
             aria-selected={selected}
             aria-controls={`lab-panel-${tab.id}`}
-            onClick={() => setActiveTab(tab.id)}
-            className={`appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-[11px] uppercase tracking-[0.11em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors -mb-px ${
+            onClick={() => {
+              postNativeHaptic('tick');
+              setActiveTab(tab.id);
+            }}
+            className={`sone-tactile appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-[11px] uppercase tracking-[0.11em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] -mb-px ${
               selected
                 ? 'border-[var(--accent)] text-[var(--accent)] font-bold'
                 : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'

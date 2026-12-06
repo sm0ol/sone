@@ -437,7 +437,7 @@ export function SanctuaryView({
           {/* Single quiet editorial caption for hovered or active mode */}
           <p
             key={captionMode}
-            className="min-h-[1.75rem] flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 text-center m-0 animate-[sone-cue-fade_260ms_ease]"
+            className="min-h-[1.75rem] flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 text-center m-0 animate-[sone-cue-fade_280ms_cubic-bezier(0.22,1,0.36,1)]"
           >
             <span
               className={`ink-multiply font-display text-[17px] leading-none transition-colors ${
@@ -518,6 +518,7 @@ export function SanctuaryView({
 
             <ConcentricPlaySeal
               isPlaying={isPlaying}
+              mode={config.mode}
               timerMode={isPureMode ? 'infinite' : timerState.mode}
               timerPhase={timerState.phase}
               timerRunning={!isPureMode && timerState.isRunning}
@@ -677,7 +678,7 @@ export function SanctuaryView({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => handleTimerChip(opt.id)}
-                    className={`appearance-none relative flex flex-col items-center gap-1 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer transition-colors ${
+                    className={`sone-tactile appearance-none relative flex flex-col items-center gap-1 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer ${
                       selected
                         ? 'text-[var(--accent)] font-bold'
                         : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -712,7 +713,7 @@ export function SanctuaryView({
                 onClick={() =>
                   onTimerModeChange(isPomodoro ? 'countdown' : 'pomodoro')
                 }
-                className={`appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer transition-colors ${
+                className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer ${
                   isPomodoro
                     ? 'text-[var(--rust)] font-bold'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'

@@ -5,6 +5,7 @@ import UIKit
 final class HapticBridge {
     private let selectionGenerator = UISelectionFeedbackGenerator()
     private let softImpact = UIImpactFeedbackGenerator(style: .soft)
+    private let rigidImpact = UIImpactFeedbackGenerator(style: .rigid)
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
     private let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
     private let notificationGenerator = UINotificationFeedbackGenerator()
@@ -14,6 +15,7 @@ final class HapticBridge {
     init() {
         selectionGenerator.prepare()
         softImpact.prepare()
+        rigidImpact.prepare()
         lightImpact.prepare()
         mediumImpact.prepare()
     }
@@ -26,6 +28,9 @@ final class HapticBridge {
             lastTickTimestamp = now
             selectionGenerator.selectionChanged()
             selectionGenerator.prepare()
+        case "detent":
+            rigidImpact.impactOccurred(intensity: 0.54)
+            rigidImpact.prepare()
         case "tab":
             softImpact.impactOccurred(intensity: 0.62)
             softImpact.prepare()

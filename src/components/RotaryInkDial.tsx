@@ -180,6 +180,7 @@ export function RotaryInkDial({
 }: RotaryInkDialProps) {
   const clampedValue = clamp(value, 0, 1);
   const [displayVal, setDisplayVal] = useState<number>(clampedValue);
+  const [isGrabbed, setIsGrabbed] = useState<boolean>(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const targetValRef = useRef<number>(clampedValue);
@@ -210,12 +211,38 @@ export function RotaryInkDial({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const lastHapticDetentRef = useRef<number>(Math.round(clampedValue * 20));
+  const lastLandmarkRef = useRef<'left' | 'center' | 'right' | null>(
+    clampedValue <= 0.004
+      ? 'left'
+      : clampedValue >= 0.996
+        ? 'right'
+        : Math.abs(clampedValue - 0.5) <= 0.002
+          ? 'center'
+          : null,
+  );
+
+  const resolveLandmark = (v: number): 'left' | 'center' | 'right' | null => {
+    if (v <= 0.004) return 'left';
+    if (v >= 0.996) return 'right';
+    if (Math.abs(v - 0.5) <= 0.002) return 'center';
+    return null;
+  };
 
   const emitDragValue = (nextValue: number) => {
+    const landmark = resolveLandmark(nextValue);
     const detent = Math.round(nextValue * 20);
-    if (detent !== lastHapticDetentRef.current) {
+    if (landmark !== null && landmark !== lastLandmarkRef.current) {
+      lastLandmarkRef.current = landmark;
       lastHapticDetentRef.current = detent;
-      postNativeHaptic('tick');
+      postNativeHaptic('detent');
+    } else {
+      if (landmark === null) {
+        lastLandmarkRef.current = null;
+      }
+      if (detent !== lastHapticDetentRef.current) {
+        lastHapticDetentRef.current = detent;
+        postNativeHaptic('tick');
+      }
     }
     onChangeRef.current(nextValue);
   };
@@ -366,6 +393,7 @@ export function RotaryInkDial({
     const svgEl = event.currentTarget;
     const currentTheta = (clampedValue - 0.5) * 2 * MAX_ANGLE_DEG;
     lastHapticDetentRef.current = Math.round(clampedValue * 20);
+    lastLandmarkRef.current = resolveLandmark(clampedValue);
 
     if (event.pointerType === 'touch') {
       // Ignore touches originating in the bottom iOS Home Indicator swipe zone
@@ -399,6 +427,8 @@ export function RotaryInkDial({
         pending.armed = true;
         touchArmedRef.current = true;
         isDraggingRef.current = true;
+        setIsGrabbed(true);
+        postNativeHaptic('tick');
         try {
           svgEl.setPointerCapture(pointerId);
         } catch {
@@ -414,6 +444,7 @@ export function RotaryInkDial({
     // Desktop mouse / pen: instant tactile click-and-drag
     svgEl.setPointerCapture(event.pointerId);
     isDraggingRef.current = true;
+    setIsGrabbed(true);
 
     const { rawTheta, dist } = getPointerPolar(
       svgEl,
@@ -474,6 +505,8 @@ export function RotaryInkDial({
         drag.armed = true;
         touchArmedRef.current = true;
         isDraggingRef.current = true;
+        setIsGrabbed(true);
+        postNativeHaptic('tick');
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
         } catch {
@@ -495,6 +528,7 @@ export function RotaryInkDial({
     dragRef.current = null;
     touchArmedRef.current = false;
     isDraggingRef.current = false;
+    setIsGrabbed(false);
     if (wasArmed) {
       try {
         event.currentTarget.releasePointerCapture(event.pointerId);
@@ -537,6 +571,7 @@ export function RotaryInkDial({
     const tap = labelTapRef.current;
     labelTapRef.current = null;
     if (tap?.cancelled) return;
+    postNativeHaptic('detent');
     onChange(targetValue);
   };
 
@@ -591,7 +626,10 @@ export function RotaryInkDial({
         onPointerMove={handleDialPointerMove}
         onPointerUp={endDialDrag}
         onPointerCancel={endDialDrag}
-        onDoubleClick={() => onChange(0.5)}
+        onDoubleClick={() => {
+          postNativeHaptic('detent');
+          onChange(0.5);
+        }}
         onKeyDown={handleKeyDown}
         style={{ touchAction: 'pan-y' }}
         className="ink-multiply w-full max-w-[216px] h-auto overflow-visible cursor-grab active:cursor-grabbing outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
@@ -664,7 +702,7 @@ export function RotaryInkDial({
             x2={needleEnd.x.toFixed(2)}
             y2={needleEnd.y.toFixed(2)}
             stroke="var(--ink)"
-            strokeWidth="1.45"
+            strokeWidth={isGrabbed ? '1.8' : '1.45'}
             strokeLinecap="round"
             opacity={(0.84 * (1 - turnBlend)).toFixed(3)}
           />
@@ -675,7 +713,7 @@ export function RotaryInkDial({
               x2={needleEnd.x.toFixed(2)}
               y2={needleEnd.y.toFixed(2)}
               stroke="var(--accent)"
-              strokeWidth="1.55"
+              strokeWidth={isGrabbed ? '1.9' : '1.55'}
               strokeLinecap="round"
               opacity={(0.94 * turnBlend).toFixed(3)}
             />
@@ -685,7 +723,7 @@ export function RotaryInkDial({
           <circle
             cx={CX}
             cy={CY}
-            r="2.2"
+            r={isGrabbed ? '2.8' : '2.2'}
             fill="var(--ink)"
             opacity={(0.78 * (1 - turnBlend * 0.65)).toFixed(3)}
           />
@@ -693,7 +731,7 @@ export function RotaryInkDial({
             <circle
               cx={CX}
               cy={CY}
-              r="2.2"
+              r={isGrabbed ? '2.8' : '2.2'}
               fill="var(--accent)"
               opacity={(0.9 * turnBlend).toFixed(3)}
             />

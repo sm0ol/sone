@@ -71,6 +71,14 @@ body {
     outline: 1px solid var(--ink);
     outline-offset: 2px;
   }
+
+  button,
+  [role='button'],
+  [role='slider'],
+  [role='switch'],
+  [role='tab'] {
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 /* Compensate for classic desktop scrollbars when @ui-sdk dialogs lock scroll on <html>.
@@ -108,11 +116,96 @@ html.is-macos-app header.sone-app-header {
 @keyframes sone-cue-fade {
   from {
     opacity: 0;
-    transform: translateY(1px);
+    transform: translateY(3px);
+    filter: blur(1.2px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
+    filter: blur(0px);
+  }
+}
+
+@keyframes sone-mode-ink-bloom {
+  0% {
+    transform: scale(0.93);
+  }
+  52% {
+    transform: scale(1.045);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes sone-seal-glyph-press {
+  0% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes sone-seal-ring-bloom {
+  0% {
+    opacity: 0.34;
+    transform: scale(0.97);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
+
+.sone-tactile {
+  transition:
+    transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    color 160ms ease,
+    border-color 160ms ease,
+    opacity 160ms ease;
+}
+
+.sone-tactile:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.sone-seal-btn {
+  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.sone-seal-btn:active {
+  transform: scale(0.935);
+}
+
+.sone-seal-glyph {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sone-seal-glyph-press 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sone-seal-bloom-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sone-seal-ring-bloom 540ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sone-tactile:active:not(:disabled),
+  .sone-seal-btn:active,
+  .mode-sig-btn:active {
+    transform: none;
+  }
+
+  .sone-seal-glyph,
+  .sone-seal-bloom-ring {
+    animation: none;
   }
 }
 
@@ -623,6 +716,14 @@ html.is-macos-app header.sone-app-header {
   }
 
   /* Sanctuary Mode Micro-Wave Signatures — Pure-SVG Capillary Ink Physics (100% WebKit-safe, zero CSS blur) */
+  .mode-sig-btn {
+    transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .mode-sig-btn:active {
+    transform: scale(0.91);
+  }
+
   .mode-microwave {
     color: var(--ink-muted);
     transition: color 240ms ease;
@@ -631,6 +732,7 @@ html.is-macos-app header.sone-app-header {
   .mode-sig-btn[data-active="true"] .mode-microwave {
     color: var(--accent);
     transition: color 320ms ease;
+    animation: sone-mode-ink-bloom 360ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .mode-microwave-bleed-outer {

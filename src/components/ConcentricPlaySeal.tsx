@@ -1,9 +1,10 @@
 import { useRef } from 'react';
 import type { TimerPhase } from '../hooks/useTimer';
-import type { TimerMode } from '../types/audio';
+import type { MentalMode, TimerMode } from '../types/audio';
 
 export interface ConcentricPlaySealProps {
   isPlaying: boolean;
+  mode?: MentalMode;
   timerMode: TimerMode;
   timerPhase: TimerPhase;
   timerRunning: boolean;
@@ -56,6 +57,7 @@ const HOUR_TICKS = Array.from({ length: 12 }, (_, i) => {
  */
 export function ConcentricPlaySeal({
   isPlaying,
+  mode,
   timerMode,
   timerPhase,
   timerRunning,
@@ -64,7 +66,11 @@ export function ConcentricPlaySeal({
   onTogglePlay,
 }: ConcentricPlaySealProps) {
   const prevTimerModeRef = useRef<TimerMode>(timerMode);
+  const prevPlayingRef = useRef<boolean>(isPlaying);
+  const prevModeRef = useRef<MentalMode | undefined>(mode);
   const writeKeyRef = useRef<number>(0);
+  const bloomKeyRef = useRef<number>(0);
+  const glyphKeyRef = useRef<number>(0);
 
   if (prevTimerModeRef.current !== timerMode) {
     const prev = prevTimerModeRef.current;
@@ -77,7 +83,20 @@ export function ConcentricPlaySeal({
     prevTimerModeRef.current = timerMode;
   }
 
+  if (prevPlayingRef.current !== isPlaying) {
+    prevPlayingRef.current = isPlaying;
+    bloomKeyRef.current += 1;
+    glyphKeyRef.current += 1;
+  }
+
+  if (mode !== undefined && prevModeRef.current !== mode) {
+    prevModeRef.current = mode;
+    bloomKeyRef.current += 1;
+  }
+
   const writeKey = writeKeyRef.current;
+  const bloomKey = bloomKeyRef.current;
+  const glyphKey = glyphKeyRef.current;
   const sealColor = isPlaying ? 'var(--accent)' : 'var(--ink)';
   const isTimed = timerMode !== 'infinite';
   const bezelColor =
@@ -107,7 +126,7 @@ export function ConcentricPlaySeal({
         WebkitAppearance: 'none',
         forcedColorAdjust: 'none',
       }}
-      className="relative inline-flex items-center justify-center w-[104px] h-[104px] rounded-full bg-transparent border-0 p-0 cursor-pointer select-none outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-4 active:scale-[0.97] transition-transform duration-150"
+      className="sone-seal-btn relative inline-flex items-center justify-center w-[104px] h-[104px] rounded-full bg-transparent border-0 p-0 cursor-pointer select-none outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-4"
     >
       <svg
         width="104"
@@ -232,6 +251,20 @@ export function ConcentricPlaySeal({
             transition: 'color 260ms ease',
           }}
         >
+          {/* One-shot capillary ink ripple on Play/Pause or Mode change (0% idle CPU) */}
+          {bloomKey > 0 ? (
+            <circle
+              key={`bloom-${bloomKey}`}
+              cx={CX}
+              cy={CY}
+              r="31"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              fill="none"
+              className="sone-seal-bloom-ring pointer-events-none"
+            />
+          ) : null}
+
           {/* Soft capillary halo */}
           <circle
             cx={CX}
@@ -268,18 +301,23 @@ export function ConcentricPlaySeal({
           />
 
           {/* Crisp Play Triangle / Pause Bars */}
-          {isPlaying ? (
-            <g fill="currentColor" opacity="0.94">
-              <rect x="49.2" y="47.5" width="4.2" height="17" rx="0.9" />
-              <rect x="58.6" y="47.5" width="4.2" height="17" rx="0.9" />
-            </g>
-          ) : (
-            <polygon
-              points="50,46.8 65.2,56 50,65.2"
-              fill="currentColor"
-              opacity="0.92"
-            />
-          )}
+          <g
+            key={glyphKey > 0 ? `glyph-${glyphKey}` : 'glyph-initial'}
+            className={glyphKey > 0 ? 'sone-seal-glyph' : undefined}
+          >
+            {isPlaying ? (
+              <g fill="currentColor" opacity="0.94">
+                <rect x="49.2" y="47.5" width="4.2" height="17" rx="0.9" />
+                <rect x="58.6" y="47.5" width="4.2" height="17" rx="0.9" />
+              </g>
+            ) : (
+              <polygon
+                points="50,46.8 65.2,56 50,65.2"
+                fill="currentColor"
+                opacity="0.92"
+              />
+            )}
+          </g>
         </g>
       </svg>
     </button>
