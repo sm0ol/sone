@@ -4,8 +4,13 @@ import WidgetKit
 
 struct SoneLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
+        baseConfiguration
+            .applyWatchSmartStackSupport()
+    }
+
+    private var baseConfiguration: some WidgetConfiguration {
         ActivityConfiguration(for: SoneActivityAttributes.self) { context in
-            SoneLockScreenLiveBanner(state: context.state)
+            SoneActivityLockAndWatchView(state: context.state)
                 .widgetURL(URL(string: "sone-action://tab?name=home"))
         } dynamicIsland: { context in
             let state = context.state
@@ -161,6 +166,135 @@ struct SoneLiveActivityWidget: Widget {
             }
             .keylineTint(highlightColor)
         }
+    }
+}
+
+private extension WidgetConfiguration {
+    func applyWatchSmartStackSupport() -> some WidgetConfiguration {
+        if #available(iOS 18.0, *) {
+            return self.supplementalActivityFamilies([.small])
+        } else {
+            return self
+        }
+    }
+}
+
+private struct SoneActivityLockAndWatchView: View {
+    let state: SoneActivityAttributes.ContentState
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            SoneAdaptiveActivityView(state: state)
+        } else {
+            SoneLockScreenLiveBanner(state: state)
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct SoneAdaptiveActivityView: View {
+    @Environment(\.activityFamily) private var activityFamily
+    let state: SoneActivityAttributes.ContentState
+
+    var body: some View {
+        if activityFamily == .small {
+            SoneWatchSmartStackBanner(state: state)
+        } else {
+            SoneLockScreenLiveBanner(state: state)
+        }
+    }
+}
+
+/// Bespoke Apple Watch Smart Stack & CarPlay Live Activity card (`activityFamily == .small`).
+/// Replaces watchOS's plain black fallback box with Sone's circadian cotton-paper timepiece aesthetic.
+private struct SoneWatchSmartStackBanner: View {
+    let state: SoneActivityAttributes.ContentState
+
+    var body: some View {
+        let paper = Color(soneHex: state.paperBase)
+        let ink = Color(soneHex: state.inkHex)
+        let accent = Color(soneHex: state.accentHex)
+        let rust = Color(soneHex: state.rustHex)
+        let isPomodoro = state.timerMode == "pomodoro"
+        let activeTint = (isPomodoro || state.isDarkSky) ? rust : accent
+        let cycles = soneWaveCycles(for: state.mode)
+
+        VStack(spacing: 8) {
+            HStack(spacing: 7) {
+                SoneEmblemMark(ink: ink, accent: accent, rust: rust, cycles: cycles)
+                    .frame(width: 22, height: 22)
+
+                HStack(spacing: 3.5) {
+                    Text("Sone")
+                        .font(.custom("Georgia-Bold", size: 13.5))
+                        .foregroundStyle(ink)
+                    Text("—")
+                        .font(.custom("Georgia", size: 12))
+                        .foregroundStyle(ink.opacity(0.42))
+                    Text(state.modeName)
+                        .font(.custom("Georgia", size: 13.5))
+                        .foregroundStyle(activeTint)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+
+                Spacer(minLength: 4)
+
+                if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
+                    Text(timerInterval: Date()...endDate, countsDown: true)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(ink)
+                        .multilineTextAlignment(.trailing)
+                } else if !state.isLiveStream && state.timerRemainingSec > 0 {
+                    Text(formatCompactSeconds(state.timerRemainingSec))
+                        .font(.system(size: 13, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(ink.opacity(0.62))
+                } else {
+                    SoneCircadianGlyph(
+                        isDarkSky: state.isDarkSky,
+                        color: ink.opacity(0.70)
+                    )
+                    .frame(width: 12.5, height: 12.5)
+                }
+            }
+
+            if !state.isLiveStream,
+               let startDate = state.timerStartDate,
+               let endDate = state.timerEndDate,
+               state.isPlaying,
+               endDate > startDate {
+                HStack(spacing: 6) {
+                    ProgressView(timerInterval: startDate...endDate, countsDown: false) {
+                        EmptyView()
+                    } currentValueLabel: {
+                        EmptyView()
+                    }
+                    .progressViewStyle(.linear)
+                    .tint(activeTint)
+
+                    if isPomodoro {
+                        Text(state.timerPhase == "break" ? "BREAK" : "WORK")
+                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .tracking(0.6)
+                            .foregroundStyle(activeTint)
+                    }
+                }
+            } else {
+                SoneDualCapillaryWaveView(
+                    cycles: cycles,
+                    isPlaying: state.isPlaying,
+                    primaryColor: activeTint,
+                    secondaryColor: ink
+                )
+                .frame(height: 16)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .activityBackgroundTint(paper.opacity(0.96))
+        .activitySystemActionForegroundColor(ink)
     }
 }
 
