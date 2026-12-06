@@ -72,16 +72,21 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         let allowed = Set(["pure", "relax", "focus", "adhd-beta", "adhd-gamma"])
         let safeMode = allowed.contains(mode) ? mode : "focus"
         let pomoJs = (enablePomodoro && safeMode != "pure")
-            ? "if (window.__soneBridge.togglePomodoro) { window.__soneBridge.togglePomodoro(); }"
+            ? "if (window.__soneBridge.startPomodoro) { window.__soneBridge.startPomodoro(25); }"
             : ""
-        let js = """
-        if (window.__soneBridge) {
-          window.__soneBridge.setMode('\(safeMode)');
-          \(pomoJs)
-          setTimeout(function() { window.__soneBridge && window.__soneBridge.play(); }, 60);
+        audioSession.ensureActiveForPlayback { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let js = """
+                if (window.__soneBridge) {
+                  window.__soneBridge.setMode('\(safeMode)');
+                  \(pomoJs)
+                  setTimeout(function() { window.__soneBridge && window.__soneBridge.play(); }, 180);
+                }
+                """
+                self.webView.evaluateJavaScript(js, completionHandler: nil)
+            }
         }
-        """
-        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func selectTab(_ tab: String) {
@@ -188,8 +193,9 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     /// always execute reliably even while the iPhone screen is locked and JS timers are throttled.
     private func registerRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
+        let enableRemote = !audioSession.isMixingWithOthers
 
-        center.playCommand.isEnabled = true
+        center.playCommand.isEnabled = enableRemote
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.play()
@@ -197,7 +203,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             return .success
         }
 
-        center.pauseCommand.isEnabled = true
+        center.pauseCommand.isEnabled = enableRemote
         center.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.pause()
@@ -205,7 +211,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             return .success
         }
 
-        center.togglePlayPauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.isEnabled = enableRemote
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -217,7 +223,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             return .success
         }
 
-        center.nextTrackCommand.isEnabled = true
+        center.nextTrackCommand.isEnabled = enableRemote
         center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.nextVariation()

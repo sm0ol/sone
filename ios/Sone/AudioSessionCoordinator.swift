@@ -27,6 +27,8 @@ final class AudioSessionCoordinator {
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
 
+    var isMixingWithOthers: Bool { mixWithOthers }
+
     init() {
         configureAndActivateOnce()
         installObservers()
@@ -36,6 +38,22 @@ final class AudioSessionCoordinator {
         self.isPlaying = isPlaying
         if isPlaying {
             pausedByInterruption = false
+        }
+    }
+
+    /// Re-activates AVAudioSession cleanly (e.g. right before a Home Screen widget launches playback).
+    func ensureActiveForPlayback(completion: @escaping @Sendable () -> Void) {
+        let shouldMix = mixWithOthers
+        sessionQueue.async {
+            let session = AVAudioSession.sharedInstance()
+            let options: AVAudioSession.CategoryOptions = shouldMix ? [.mixWithOthers] : []
+            do {
+                try session.setCategory(.playback, mode: .default, options: options)
+                try session.setActive(true)
+            } catch {
+                NSLog("Sone AudioSession activate warning: %@", error.localizedDescription)
+            }
+            completion()
         }
     }
 
@@ -51,6 +69,10 @@ final class AudioSessionCoordinator {
         center.pauseCommand.isEnabled = enableRemote
         center.togglePlayPauseCommand.isEnabled = enableRemote
         center.nextTrackCommand.isEnabled = enableRemote
+        if enabled {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            MPNowPlayingInfoCenter.default().playbackState = .stopped
+        }
 
         if changed {
             configureAndActivateOnce()
@@ -78,15 +100,13 @@ final class AudioSessionCoordinator {
         observers.removeAll()
     }
 
-    /// Configure `.playback` and activate on a background queue.
+    /// Configure `.playback` (Bluetooth A2DP & AirPlay are automatic for `.playback`;
+    /// passing `.allowBluetoothA2DP`/`.allowAirPlay` throws OSStatus -50 on iOS!).
     private func configureAndActivateOnce() {
         let shouldMix = mixWithOthers
         sessionQueue.async {
             let session = AVAudioSession.sharedInstance()
-            var options: AVAudioSession.CategoryOptions = [.allowAirPlay, .allowBluetoothA2DP]
-            if shouldMix {
-                options.insert(.mixWithOthers)
-            }
+            let options: AVAudioSession.CategoryOptions = shouldMix ? [.mixWithOthers] : []
             do {
                 try session.setCategory(
                     .playback,
@@ -95,7 +115,7 @@ final class AudioSessionCoordinator {
                 )
                 try session.setActive(true)
             } catch {
-                // Non-fatal: transient audio route setup
+                NSLog("Sone AudioSession setCategory error: %@", error.localizedDescription)
             }
         }
     }

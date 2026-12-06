@@ -325,6 +325,8 @@ export function App() {
     persistence.lastConfig,
     persistence.saveLastConfig,
     persistence.modeConfigs,
+    null,
+    isIOSNative && mixWithOtherAudio,
   );
 
   // Refs for timer callbacks so they always read fresh config & handlers
@@ -1746,6 +1748,7 @@ export function App() {
     nextVariation: () => void;
     setMasterVolume: (volume: number) => void;
     togglePomodoro: () => void;
+    startPomodoro: (minutes?: number) => void;
     openLab: () => void;
     setTab: (tab: NativeIOSTab) => void;
     scrollToTop: () => void;
@@ -1761,6 +1764,7 @@ export function App() {
     nextVariation: () => {},
     setMasterVolume: () => {},
     togglePomodoro: () => {},
+    startPomodoro: () => {},
     openLab: () => {},
     setTab: () => {},
     scrollToTop: () => {},
@@ -1850,6 +1854,12 @@ export function App() {
         timerStateRef.current.mode === 'pomodoro' ? 'infinite' : 'pomodoro',
       );
     },
+    startPomodoro: (minutes = 25) => {
+      setTimerHeld(false);
+      timerSetMode('pomodoro');
+      timerSetDuration(minutes);
+      timerStart();
+    },
     openLab: () => {
       if (isIOSNative) {
         transitionToIosTab('lab');
@@ -1898,6 +1908,7 @@ export function App() {
       nextVariation: () => macActionsRef.current.nextVariation(),
       setMasterVolume: (volume) => macActionsRef.current.setMasterVolume(volume),
       togglePomodoro: () => macActionsRef.current.togglePomodoro(),
+      startPomodoro: (minutes) => macActionsRef.current.startPomodoro(minutes),
       openLab: () => macActionsRef.current.openLab(),
       setTab: (tab) => macActionsRef.current.setTab(tab),
       scrollToTop: () => macActionsRef.current.scrollToTop(),

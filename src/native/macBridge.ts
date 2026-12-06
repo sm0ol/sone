@@ -22,6 +22,7 @@ interface NativeWebKitWindow extends Window {
     nextVariation: () => void;
     setMasterVolume: (volume: number) => void;
     togglePomodoro: () => void;
+    startPomodoro: (minutes?: number) => void;
     openLab: () => void;
     setTab: (tab: NativeIOSTab) => void;
     scrollToTop: () => void;
@@ -103,6 +104,7 @@ export interface MacBridgeActions {
   nextVariation: () => void;
   setMasterVolume: (volume: number) => void;
   togglePomodoro: () => void;
+  startPomodoro?: (minutes?: number) => void;
   openLab: () => void;
   setTab?: (tab: NativeIOSTab) => void;
   scrollToTop?: () => void;
@@ -226,6 +228,13 @@ export function registerMacBridgeActions(
     },
     togglePomodoro: () => {
       actions.togglePomodoro();
+    },
+    startPomodoro: (minutes?: number) => {
+      const safe =
+        typeof minutes === 'number' && Number.isFinite(minutes) && minutes >= 1
+          ? Math.round(minutes)
+          : 25;
+      actions.startPomodoro?.(safe);
     },
     openLab: () => {
       actions.openLab();

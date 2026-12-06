@@ -137,9 +137,9 @@ export function SettingsDialog({
             <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
               {notificationsDenied
                 ? isIOSNative
-                  ? 'Blocked in iOS Settings for Sone.'
-                  : 'Blocked in browser notification settings.'
-                : 'Alert when a timed session or Pomodoro phase ends.'}
+                  ? 'Blocked in iOS Settings.'
+                  : 'Blocked in browser settings.'
+                : 'Alert when a timer or Pomodoro ends.'}
             </span>
           </div>
           <Switch
@@ -164,7 +164,7 @@ export function SettingsDialog({
               Live Activities
             </span>
             <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
-              Show Sone on the Lock Screen and Dynamic Island while playing.
+              Show Sone on your Lock Screen while playing.
             </span>
           </div>
           <Switch
@@ -188,7 +188,7 @@ export function SettingsDialog({
               Mix with other audio
             </span>
             <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
-              Layer Sone underneath Spotify, podcasts, or lectures without pausing them.
+              Play Sone under Spotify or podcasts. Other apps keep Lock Screen controls.
             </span>
           </div>
           <Switch
@@ -212,7 +212,7 @@ export function SettingsDialog({
               Ear warmth
             </span>
             <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
-              Gentle master tonal tilt to soften bright headphones or open up speakers.
+              Soften bright headphones or open up dark speakers.
             </span>
           </div>
           <button
@@ -263,7 +263,7 @@ export function SettingsDialog({
             Drift on Pomodoro breaks
           </span>
           <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
-            Automatically soften the soundscape during Pomodoro breaks.
+            Switch to calm Drift during Pomodoro breaks.
           </span>
         </div>
         <Switch
@@ -285,7 +285,7 @@ export function SettingsDialog({
             24-hour clock
           </span>
           <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
-            Display circadian time in 24-hour format (20:30 instead of 8:30 PM).
+            Use 24-hour time (20:30 instead of 8:30 PM).
           </span>
         </div>
         <Switch
@@ -519,10 +519,10 @@ export function SettingsDialog({
       >
         <div className="flex flex-col gap-0.5">
           <span className="font-mono-tech text-xs text-[var(--ink)]">
-            Acoustic Liner Notes
+            How Sone Works
           </span>
           <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-faint)]">
-            How the modes, headphones vs. speakers, and offline privacy work.
+            Modes, headphones vs. speakers, and privacy.
           </span>
         </div>
         {linerNotesOpen ? (
@@ -536,28 +536,28 @@ export function SettingsDialog({
         <div className="mt-3.5 pt-3 border-t border-[var(--rule)] flex flex-col gap-3.5 text-[var(--ink)]">
           <div className="flex flex-col gap-1.5">
             <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
-              Five Acoustic Modes
+              The 5 Modes
             </span>
-            <dl className="m-0 grid grid-cols-[64px_1fr] gap-x-2.5 gap-y-1.5 font-mono-tech text-[0.6875rem] leading-relaxed">
+            <dl className="m-0 grid grid-cols-[60px_1fr] gap-x-2.5 gap-y-1.5 font-mono-tech text-[0.6875rem] leading-relaxed">
               <dt className="text-[var(--ink)] font-bold">Pure</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
-                Atmosphere &amp; sculpted noise only (0 Hz) for quiet reading or bedtime rest.
+                Noise &amp; atmosphere only — ideal for reading or sleep.
               </dd>
               <dt className="text-[var(--ink)] font-bold">Drift</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
-                Theta / Alpha (6–8 Hz) slow swells for unhurried calm and reset.
+                Slow calm waves (6–8 Hz) to unwind and reset.
               </dd>
               <dt className="text-[var(--ink)] font-bold">Steady</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
-                SMR / Low Beta (14 Hz) anchored flow for deep sustained work.
+                Balanced focus (14 Hz) for long deep-work blocks.
               </dd>
               <dt className="text-[var(--ink)] font-bold">Pulse</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
-                High Beta (18 Hz) rhythmic drive engineered for ADHD task initiation.
+                Upbeat drive (18 Hz) to kick-start focus on hard tasks.
               </dd>
               <dt className="text-[var(--ink)] font-bold">Lucid</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
-                Gamma (40 Hz) crisp clarity for analytical problem solving.
+                Crisp alertness (40 Hz) for sharp analytical work.
               </dd>
             </dl>
           </div>
@@ -567,16 +567,16 @@ export function SettingsDialog({
               Headphones vs. Speakers
             </span>
             <p className="m-0 font-display text-[14px] leading-relaxed text-[var(--ink-muted)]">
-              True binaural beats require stereo headphones because each ear hears a slightly offset frequency. On speakers, air mixes both channels before reaching your ears — so Sone pairs its speaker-safe 3-band Neural AM rack with an automatic velvety Isochronic pulse whenever speakers are detected (or manually selected in Lab).
+              Binaural tones send a slightly different pitch to each ear, so they need headphones. On speakers, Sone automatically switches to a gentle rhythmic pulse that works cleanly in open air.
             </p>
           </div>
 
           <div className="flex flex-col gap-1">
             <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
-              Zero Accounts &amp; Local Synthesis
+              Offline &amp; Private
             </span>
             <p className="m-0 font-display text-[14px] leading-relaxed text-[var(--ink-muted)]">
-              All oscillators, filters, and atmospheres synthesize directly on your device with zero streaming fees, zero trackers, and zero logins. Optional Sync Phrase data is encrypted locally with AES-256-GCM before it ever leaves your device.
+              All audio is generated directly on your device with no accounts or tracking. Sync Phrase data is encrypted before it ever leaves your phone or Mac.
             </p>
           </div>
         </div>

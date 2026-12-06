@@ -830,8 +830,39 @@ export class OpenBrainAudioEngine {
     const resumePromise = ctx.state !== 'running' ? ctx.resume() : Promise.resolve();
     await resumePromise;
 
+    // On native iOS (especially waking from a Home Screen widget while another audio app is active),
+    // AudioContext may briefly remain suspended/interrupted on the first tick; retry once cleanly.
+    if (
+      isIOSNativeApp() &&
+      seq === this.startSequence &&
+      this.ctx &&
+      (ctx.state as AudioContextState) !== 'running'
+    ) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 160);
+      });
+      if (
+        seq === this.startSequence &&
+        this.ctx &&
+        (ctx.state as AudioContextState) !== 'running'
+      ) {
+        try {
+          await ctx.resume();
+        } catch {
+          // Handled below by state check
+        }
+      }
+    }
+
     // Abort if stop() or dispose() or a newer start() ran while awaiting resume()
     if (seq !== this.startSequence || !this.ctx) {
+      return;
+    }
+
+    // Never claim isPlaying = true if iOS kept AudioContext suspended (keeps UI 100% honest)
+    if (isIOSNativeApp() && (ctx.state as AudioContextState) !== 'running') {
+      this.isPlaying = false;
+      this.emitTelemetry();
       return;
     }
 

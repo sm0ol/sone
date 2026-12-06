@@ -148,6 +148,7 @@ export function useAudioEngine(
   onConfigChange?: (config: AudioMixConfig) => void,
   savedModeConfigs?: ModeConfigMap,
   artworkUrl?: string | null,
+  suppressMediaSession = false,
 ): UseAudioEngineResult {
   const [config, setConfigState] = useState<AudioMixConfig>(() =>
     cloneMixConfig(initialConfig),
@@ -358,7 +359,7 @@ export function useAudioEngine(
     audioEngine.triggerChime(kind);
   }, []);
 
-  // Wire OS media keys & Lock Screen action handlers (macOS/Windows/iOS/Android)
+  // Wire OS media keys & Lock Screen action handlers (suppressed when mixing under Spotify/other apps on iOS)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return;
@@ -375,6 +376,24 @@ export function useAudioEngine(
         // Some browsers do not support all MediaSession actions.
       }
     };
+
+    if (suppressMediaSession) {
+      setHandlerSafe('play', null);
+      setHandlerSafe('pause', null);
+      setHandlerSafe('stop', null);
+      setHandlerSafe('nexttrack', null);
+      setHandlerSafe('previoustrack', null);
+      setHandlerSafe('seekto', null);
+      setHandlerSafe('seekbackward', null);
+      setHandlerSafe('seekforward', null);
+      try {
+        mediaSession.playbackState = 'none';
+        mediaSession.metadata = null;
+      } catch {
+        // Ignore
+      }
+      return;
+    }
 
     setHandlerSafe('play', () => {
       void start();
@@ -412,7 +431,7 @@ export function useAudioEngine(
       setHandlerSafe('seekbackward', null);
       setHandlerSafe('seekforward', null);
     };
-  }, [start, stop, nextVariation, applyMode]);
+  }, [start, stop, nextVariation, applyMode, suppressMediaSession]);
 
   const activeArtworkUrl = artworkUrl ?? manualArtworkUrl;
   const activePomodoroPhase: 'work' | 'break' | null =
@@ -420,9 +439,10 @@ export function useAudioEngine(
       ? mediaTimer.phase
       : null;
 
-  // Keep MediaMetadata calm & stable (no chord-change flashing on Lock Screen)
+  // Keep MediaMetadata calm & stable (skipped when mixing under other apps on iOS so Spotify stays in control)
   useEffect(() => {
     if (
+      suppressMediaSession ||
       typeof navigator === 'undefined' ||
       !('mediaSession' in navigator)
     ) {
@@ -454,6 +474,7 @@ export function useAudioEngine(
       });
     }
   }, [
+    suppressMediaSession,
     config.mode,
     config.music.source,
     telemetry.isPlaying,
@@ -463,11 +484,13 @@ export function useAudioEngine(
 
   // Sync Lock Screen timer scrubber / LIVE state right after playbackState & metadata updates
   useEffect(() => {
+    if (suppressMediaSession) return;
     syncMediaPositionState(mediaTimer, telemetry.isPlaying);
-  }, [mediaTimer, telemetry.isPlaying, config.mode]);
+  }, [suppressMediaSession, mediaTimer, telemetry.isPlaying, config.mode]);
 
   // Re-assert LIVE / timer MediaSession position whenever keep-alive clip wraps or app returns to foreground
   useEffect(() => {
+    if (suppressMediaSession) return;
     const resync = (): void => {
       syncMediaPositionState(mediaTimerRef.current, isPlayingRef.current);
     };
@@ -486,7 +509,7 @@ export function useAudioEngine(
         document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
-  }, []);
+  }, [suppressMediaSession]);
 
   return {
     config,

@@ -128,7 +128,7 @@ export const DEFAULT_PINNED_ATMOSPHERES: readonly [
   AtmosphereKey,
   AtmosphereKey,
   AtmosphereKey,
-] = ['brown', 'rain', 'vinyl'];
+] = ['brown', 'rain', 'pink'];
 
 export interface AtmosphereMeta {
   key: AtmosphereKey;
@@ -421,7 +421,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       carrierHz: 196,
       harmonicLock: true,
       toneStyle: 'velvet',
-      volume: 0.34,
+      volume: 0.28,
     },
     neural: {
       enabled: true,
@@ -430,11 +430,11 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       spatialMotion: true,
     },
     noise: {
-      brown: 0.12,
-      pink: 0,
+      brown: 0.14,
+      pink: 0.06,
       white: 0,
       rain: 0.14,
-      vinyl: 0.18,
+      vinyl: 0,
       fire: 0,
       wind: 0,
       waves: 0,

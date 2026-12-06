@@ -23,17 +23,27 @@ interface BowlOscVoice {
   panner: StereoPannerNode;
 }
 
-type SampledAtmosphereKey = 'fire' | 'rain' | 'waves';
+type SampledAtmosphereKey = 'fire' | 'rain' | 'waves' | 'vinyl' | 'wind' | 'thunder';
 type AtmosphereSampleState = 'idle' | 'loading' | 'loaded' | 'failed';
 
 const ATMOSPHERE_SAMPLE_PATHS: Record<SampledAtmosphereKey, string> = {
   fire: '/samples/atmosphere/fire.mp3',
   rain: '/samples/atmosphere/rain.mp3',
   waves: '/samples/atmosphere/waves.mp3',
+  vinyl: '/samples/atmosphere/vinyl.mp3',
+  wind: '/samples/atmosphere/wind.mp3',
+  thunder: '/samples/atmosphere/thunder.mp3',
 };
 
 function isSampledAtmosphere(key: AtmosphereKey): key is SampledAtmosphereKey {
-  return key === 'fire' || key === 'rain' || key === 'waves';
+  return (
+    key === 'fire' ||
+    key === 'rain' ||
+    key === 'waves' ||
+    key === 'vinyl' ||
+    key === 'wind' ||
+    key === 'thunder'
+  );
 }
 
 function resolveAtmosphereUrl(path: string): string {
@@ -228,12 +238,16 @@ export class NoiseMixer {
   private pinkLfosStarted = false;
   private whiteLfosStarted = false;
   private rainLfosStarted = false;
+  private vinylLfosStarted = false;
   private windLfosStarted = false;
   private wavesLfosStarted = false;
   private readonly sampleStates: Record<SampledAtmosphereKey, AtmosphereSampleState> = {
     fire: 'idle',
     rain: 'idle',
     waves: 'idle',
+    vinyl: 'idle',
+    wind: 'idle',
+    thunder: 'idle',
   };
   private readonly sampleAbortControllers: Partial<
     Record<SampledAtmosphereKey, AbortController>
@@ -262,6 +276,9 @@ export class NoiseMixer {
   private readonly rainPanDepth: GainNode;
 
   private readonly vinylLp: BiquadFilterNode;
+  private readonly vinylToneDepth: GainNode;
+  private readonly vinylSwellGain: GainNode;
+  private readonly vinylSwellDepth: GainNode;
   private readonly fireLp: BiquadFilterNode;
 
   private readonly windFilterL: BiquadFilterNode;
@@ -484,17 +501,38 @@ export class NoiseMixer {
     );
     this.lfos.push(rainSwellLfo, rainPanLfo);
 
-    // 5. Vinyl: crisp analog needle presence shelf
+    // 5. Vinyl: warm analog needle shelf + slow asynchronous tone/swell drift so crackle never feels repetitive
     const vinylGain = ctx.createGain();
     vinylGain.gain.value = 0;
     const vinylLp = ctx.createBiquadFilter();
     vinylLp.type = 'lowpass';
-    vinylLp.frequency.value = 7800;
+    vinylLp.frequency.value = 6400;
     vinylLp.Q.value = 0.5;
+    const vinylToneLfo = ctx.createOscillator();
+    vinylToneLfo.type = 'sine';
+    vinylToneLfo.frequency.value = 0.043; // ~23.3s slow tonal warmth drift
+    const vinylToneDepth = ctx.createGain();
+    vinylToneDepth.gain.value = 950;
+    vinylToneLfo.connect(vinylToneDepth);
+    vinylToneDepth.connect(vinylLp.frequency);
+    const vinylSwellGain = ctx.createGain();
+    vinylSwellGain.gain.value = 0.90;
+    const vinylSwellLfo = ctx.createOscillator();
+    vinylSwellLfo.type = 'sine';
+    vinylSwellLfo.frequency.value = 0.029; // ~34.5s mutually prime gentle level drift
+    const vinylSwellDepth = ctx.createGain();
+    vinylSwellDepth.gain.value = 0.16;
+    vinylSwellLfo.connect(vinylSwellDepth);
+    vinylSwellDepth.connect(vinylSwellGain.gain);
     vinylGain.connect(vinylLp);
-    vinylLp.connect(this.outputNode);
+    vinylLp.connect(vinylSwellGain);
+    vinylSwellGain.connect(this.outputNode);
     this.vinylLp = vinylLp;
-    this.extraNodes.push(vinylLp);
+    this.vinylToneDepth = vinylToneDepth;
+    this.vinylSwellGain = vinylSwellGain;
+    this.vinylSwellDepth = vinylSwellDepth;
+    this.extraNodes.push(vinylLp, vinylToneDepth, vinylSwellGain, vinylSwellDepth);
+    this.lfos.push(vinylToneLfo, vinylSwellLfo);
 
     // 6. Fire: clean transparent 52 Hz HP -> sweepable gentle LP for authentic real fireplace warmth
     const fireGain = ctx.createGain();
@@ -520,11 +558,11 @@ export class NoiseMixer {
     const windFilterL = ctx.createBiquadFilter();
     windFilterL.type = 'bandpass';
     windFilterL.frequency.value = 640;
-    windFilterL.Q.value = 2.1;
+    windFilterL.Q.value = 0.75;
     const windFilterR = ctx.createBiquadFilter();
     windFilterR.type = 'bandpass';
     windFilterR.frequency.value = 720;
-    windFilterR.Q.value = 2.1;
+    windFilterR.Q.value = 0.75;
     const windLfoL = ctx.createOscillator();
     windLfoL.type = 'sine';
     windLfoL.frequency.value = 0.055;
@@ -734,7 +772,14 @@ export class NoiseMixer {
         gain: vinylGain,
         buffer: null,
         buildBuffer: () => this.buildVinylBuffer(),
-        trim: 0.64,
+        trim: 0.76,
+        onStartExtra: (now) => {
+          if (!this.vinylLfosStarted) {
+            vinylToneLfo.start(now);
+            vinylSwellLfo.start(now);
+            this.vinylLfosStarted = true;
+          }
+        },
       },
       fire: {
         key: 'fire',
@@ -750,7 +795,7 @@ export class NoiseMixer {
         gain: windGain,
         buffer: null,
         buildBuffer: () => this.buildWindBuffer(),
-        trim: 0.7,
+        trim: 1.08,
         onStartExtra: (now) => {
           if (!this.windLfosStarted) {
             windLfoL.start(now);
@@ -781,7 +826,7 @@ export class NoiseMixer {
         gain: thunderGain,
         buffer: null,
         buildBuffer: () => this.buildThunderBuffer(),
-        trim: 0.92,
+        trim: 1.14,
       },
     };
   }
@@ -893,9 +938,15 @@ export class NoiseMixer {
     smoothParam(this.rainSwellDepth.gain, rainSwell, now, tau);
     smoothParam(this.rainPanDepth.gain, rainPan, now, tau);
 
-    // 5. Vinyl: 2200 Hz -> 7800 Hz -> 13500 Hz
+    // 5. Vinyl: 2000 Hz -> 6400 Hz -> 11500 Hz + slow organic tone/swell drift
     const vinyl = this.getEffectiveSculpt('vinyl');
-    smoothParam(this.vinylLp.frequency, expLerp3(2200, 7800, 13500, vinyl.effTone), now, tau);
+    const vinylBaseHz = expLerp3(2000, 6400, 11500, vinyl.effTone);
+    const vinylSwell = motionScale(vinyl.effMotion, 0.16, 0.28);
+    const vinylToneSweep = Math.min(vinylBaseHz * 0.28, motionScale(vinyl.effMotion, 950, 1800));
+    smoothParam(this.vinylLp.frequency, vinylBaseHz, now, tau);
+    smoothParam(this.vinylToneDepth.gain, vinylToneSweep, now, tau);
+    smoothParam(this.vinylSwellGain.gain, 1 - vinylSwell * 0.55, now, tau);
+    smoothParam(this.vinylSwellDepth.gain, vinylSwell, now, tau);
 
     // 6. Fire: 1800 Hz -> 7000 Hz -> 13000 Hz
     const fire = this.getEffectiveSculpt('fire');

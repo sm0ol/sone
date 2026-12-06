@@ -503,8 +503,8 @@ export function LabModal({
   onSoundscapeBalanceChange,
   onBinauralChange,
   onNeuralChange,
-  autoRelaxOnBreak,
-  onToggleAutoRelax,
+  autoRelaxOnBreak: _autoRelaxOnBreak,
+  onToggleAutoRelax: _onToggleAutoRelax,
   pinnedAtmospheres,
   onPinnedAtmospheresChange,
   presets,
@@ -684,7 +684,7 @@ export function LabModal({
           },
           {
             id: 'neural' as const,
-            label: 'Neural',
+            label: 'Tone',
             badge: config.binaural.enabled ? `${config.binaural.beatHz}Hz` : null,
           },
         ] as const
@@ -924,7 +924,7 @@ export function LabModal({
                       Meander
                     </span>
                     <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
-                      Slowly drift active atmospheres in and out so long sessions never feel static
+                      Gently swell and fade active sounds over time
                     </span>
                   </div>
                   <InkSwitch
@@ -1608,28 +1608,28 @@ export function LabModal({
                   isPureMode ? 'opacity-55' : 'opacity-100'
                 }`}
               >
-              {/* Binaural Beats Section */}
+              {/* Binaural Beats / Speaker Pulse Section */}
               <section
-                aria-label="Binaural Beats"
+                aria-label="Focus Tone"
                 className="flex flex-col gap-3.5 p-3.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
                     <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
                       {telemetry.activeDeliveryMode === 'isochronic'
-                        ? 'Isochronic Pulse (Speaker Mode)'
-                        : 'Binaural Beats'}
+                        ? 'Speaker Pulse'
+                        : 'Binaural Tone'}
                     </span>
                     <span className="font-mono-tech text-[10.5px] text-[var(--ink-muted)]">
                       {telemetry.activeDeliveryMode === 'isochronic'
-                        ? `${Math.round(telemetry.activeCarrierHz)} Hz carrier at ${telemetry.activeBeatHz.toFixed(1)} Hz pulse`
+                        ? `${telemetry.activeBeatHz.toFixed(1)} Hz gentle pulse (${Math.round(telemetry.activeCarrierHz)} Hz)`
                         : `L ${displayLeftHz.toFixed(1)} Hz ↔ R ${displayRightHz.toFixed(1)} Hz`}
                     </span>
                   </div>
                   <InkSwitch
                     checked={config.binaural.enabled}
                     onChange={(enabled) => onBinauralChange({ enabled })}
-                    ariaLabel="Toggle Binaural Beats"
+                    ariaLabel="Toggle Focus Tone"
                   />
                 </div>
 
@@ -1638,18 +1638,57 @@ export function LabModal({
                     config.binaural.enabled ? 'opacity-100' : 'opacity-45'
                   }`}
                 >
+                  {/* Side-by-side Tone vs Music Balance (dial Tone down so Music shines!) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                        <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                          Tone Volume
+                        </span>
+                        <span className="font-bold text-[var(--ink)]">
+                          {Math.round(config.binaural.volume * 100)}%
+                        </span>
+                      </div>
+                      <InkRange
+                        value={config.binaural.volume}
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        disabled={!config.binaural.enabled}
+                        onChange={(volume) => onBinauralChange({ volume })}
+                        ariaLabel="Tone Volume"
+                      />
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                        <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                          Music Volume
+                        </span>
+                        <span className="font-bold text-[var(--ink)]">
+                          {Math.round(config.music.volume * 100)}%
+                        </span>
+                      </div>
+                      <InkRange
+                        value={config.music.volume}
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        onChange={(volume) => onMusicChange({ volume })}
+                        ariaLabel="Music Volume"
+                      />
+                    </div>
+                  </div>
+
                   {/* Beat Frequency 1 - 45 Hz */}
                   <div className="flex flex-col gap-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[11px]">
                       <div className="flex items-center gap-2">
                         <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                          Beat Frequency
+                          Focus Speed
                         </span>
                         <span className="px-1.5 py-px rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)] text-[10px] font-bold">
                           {bandInfo.label}
-                        </span>
-                        <span className="hidden sm:inline font-display italic text-[13px] text-[var(--ink-muted)]">
-                          {bandInfo.description}
                         </span>
                       </div>
                       <span className="font-bold text-[var(--ink)]">
@@ -1667,20 +1706,20 @@ export function LabModal({
                     />
                   </div>
 
-                  {/* Output Delivery Mode (Headphones Binaural vs Speaker-Safe Isochronic) */}
+                  {/* Listening On (Headphones vs Speakers) */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-col">
                       <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Output Delivery
+                        Listening On
                       </span>
                       <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
                         {(config.binaural.deliveryMode ?? 'auto') === 'auto'
                           ? telemetry.audioOutputRoute === 'speakers'
-                            ? 'Speakers detected — using isochronic pulse'
-                            : 'Headphones — true stereo binaural'
+                            ? 'Speakers — gentle pulse'
+                            : 'Headphones — stereo tone'
                           : (config.binaural.deliveryMode ?? 'auto') === 'isochronic'
-                            ? 'Speaker-safe velvety pulse (no headphones required)'
-                            : 'True discrete stereo L/R binaural'}
+                            ? 'Works without headphones'
+                            : 'Requires stereo headphones'}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -1709,11 +1748,11 @@ export function LabModal({
                     </div>
                   </div>
 
-                  {/* Tone Texture + Harmonic Lock */}
+                  {/* Tone Feel + Match Music Key */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-center">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Tone Texture
+                        Tone Feel
                       </span>
                       <div className="flex items-center gap-1.5">
                         {TONE_STYLE_OPTIONS.map((opt) => {
@@ -1743,12 +1782,12 @@ export function LabModal({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-col">
                         <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                          Harmonic Lock
+                          Match Music Key
                         </span>
                         <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
                           {config.binaural.harmonicLock
-                            ? 'Locked to musical key'
-                            : 'Manual carrier Hz'}
+                            ? 'Tuned to active chords'
+                            : 'Manual base pitch'}
                         </span>
                       </div>
                       <InkSwitch
@@ -1756,17 +1795,17 @@ export function LabModal({
                         onChange={(harmonicLock) =>
                           onBinauralChange({ harmonicLock })
                         }
-                        ariaLabel="Toggle Harmonic Carrier Lock"
+                        ariaLabel="Toggle Match Music Key"
                       />
                     </div>
                   </div>
 
-                  {/* Manual Carrier Hz Slider (when unlocked) */}
+                  {/* Manual Base Pitch Slider (when unlocked) */}
                   {!config.binaural.harmonicLock ? (
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
                         <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                          Carrier Frequency
+                          Base Pitch
                         </span>
                         <span className="font-bold text-[var(--ink)]">
                           {Math.round(config.binaural.carrierHz)} Hz
@@ -1781,52 +1820,31 @@ export function LabModal({
                         onChange={(carrierHz) =>
                           onBinauralChange({ carrierHz })
                         }
-                        ariaLabel="Binaural Carrier Frequency Hz"
+                        ariaLabel="Base Pitch Hz"
                       />
                     </div>
                   ) : null}
-
-                  {/* Binaural Level */}
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
-                      <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Binaural Level
-                      </span>
-                      <span className="font-bold text-[var(--ink)]">
-                        {Math.round(config.binaural.volume * 100)}%
-                      </span>
-                    </div>
-                    <InkRange
-                      value={config.binaural.volume}
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      disabled={!config.binaural.enabled}
-                      onChange={(volume) => onBinauralChange({ volume })}
-                      ariaLabel="Binaural Level"
-                    />
-                  </div>
                 </div>
               </section>
 
-              {/* Neural AM Pulse Section */}
+              {/* Music Pulse Section (plain-English Neural AM) */}
               <section
-                aria-label="Neural AM Pulse"
+                aria-label="Music Pulse"
                 className="flex flex-col gap-3.5 p-3.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
                     <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
-                      Neural AM Pulse
+                      Music Pulse
                     </span>
                     <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
-                      Phase-locked amplitude modulation across the soundscape
+                      Subtle rhythmic pulse woven into the music
                     </span>
                   </div>
                   <InkSwitch
                     checked={config.neural.enabled}
                     onChange={(enabled) => onNeuralChange({ enabled })}
-                    ariaLabel="Toggle Neural AM Pulse"
+                    ariaLabel="Toggle Music Pulse"
                   />
                 </div>
 
@@ -1838,7 +1856,7 @@ export function LabModal({
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
                       <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Modulation Rate
+                        Pulse Speed
                       </span>
                       <span className="font-bold text-[var(--ink)]">
                         {config.neural.modRateHz.toFixed(1)} Hz
@@ -1851,14 +1869,14 @@ export function LabModal({
                       step={0.5}
                       disabled={!config.neural.enabled}
                       onChange={(modRateHz) => onNeuralChange({ modRateHz })}
-                      ariaLabel="Neural AM Modulation Rate Hz"
+                      ariaLabel="Music Pulse Speed Hz"
                     />
                   </div>
 
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
                       <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Depth
+                        Strength
                       </span>
                       <span className="font-bold text-[var(--ink)]">
                         {Math.round(config.neural.depth * 100)}%
@@ -1871,17 +1889,17 @@ export function LabModal({
                       step={0.01}
                       disabled={!config.neural.enabled}
                       onChange={(depth) => onNeuralChange({ depth })}
-                      ariaLabel="Neural AM Depth"
+                      ariaLabel="Music Pulse Strength"
                     />
                   </div>
 
                   <div className="sm:col-span-2 flex items-center justify-between gap-3 pt-0.5">
                     <div className="flex flex-col">
                       <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Spatial Motion
+                        Stereo Sway
                       </span>
                       <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
-                        Subtle stereo phase drift across headphones
+                        Gentle left-to-right drift on headphones
                       </span>
                     </div>
                     <InkSwitch
@@ -1889,31 +1907,12 @@ export function LabModal({
                       onChange={(spatialMotion) =>
                         onNeuralChange({ spatialMotion })
                       }
-                      ariaLabel="Toggle Spatial Motion"
+                      ariaLabel="Toggle Stereo Sway"
                     />
                   </div>
                 </div>
               </section>
 
-              {/* Session Behavior: Pomodoro Auto-Calm */}
-              <section
-                aria-label="Session Behavior"
-                className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
-              >
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
-                    Pomodoro Auto-Calm
-                  </span>
-                  <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
-                    Softly shift to Drift during Pomodoro breaks
-                  </span>
-                </div>
-                <InkSwitch
-                  checked={autoRelaxOnBreak}
-                  onChange={() => onToggleAutoRelax()}
-                  ariaLabel="Toggle Pomodoro Auto-Calm on Break"
-                />
-              </section>
               </div>
             </div>
           ) : null}

@@ -362,7 +362,7 @@ export class BinauralEngine {
     smoothParam(this.rightFilter.frequency, lpCutoff, now, 0.07);
     smoothParam(this.breathLfoDepth.gain, breathDepth, now, 0.08);
 
-    // Musical gain curve with gentle ~2 dB auto-tuck during quiet or pure-ambient listening
+    // Silkier logarithmic gain curve (normVol^1.85) so low settings (5-40%) tuck delicately beneath music
     const normVol = clamp(this.config.volume, 0, 1);
     const tuckMul = this.autoTuck ? AUTO_TUCK_GAIN : 1;
     // Slight compensation so Pure <-> Velvet and Binaural <-> Isochronic feel equal in loudness
@@ -370,7 +370,7 @@ export class BinauralEngine {
     const isoNorm = isIsochronic ? 1.12 : 1.0;
     const targetGain =
       this.active && this.config.enabled
-        ? 0.25 * Math.pow(normVol, 1.4) * tuckMul * styleNorm * isoNorm
+        ? 0.20 * Math.pow(normVol, 1.85) * tuckMul * styleNorm * isoNorm
         : 0;
 
     smoothParam(this.outputGain.gain, targetGain, now, timeConstant);
