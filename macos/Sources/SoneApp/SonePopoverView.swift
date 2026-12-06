@@ -149,36 +149,19 @@ struct SonePopoverView: View {
                         .padding(.vertical, -7)
                     }
 
-                    HStack(spacing: 7) {
-                        if state.mode != .pure && state.isPlaying {
-                            Button(action: onNextVariation) {
-                                Image(systemName: "forward.end.fill")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundColor(state.inkColor.opacity(0.76))
-                                    .frame(width: 28, height: 25)
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(state.inkColor.opacity(0.24), lineWidth: 0.9)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .help("Next musical variation")
-                        }
-
-                        Button(action: onTogglePlay) {
-                            Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(state.paperColor)
-                                .offset(x: state.isPlaying ? 0 : 0.8)
-                                .frame(width: 34, height: 25)
-                                .background(
-                                    Capsule()
-                                        .fill(state.inkColor.opacity(0.90))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Play / Pause (⌥⌘Space)")
+                    Button(action: onTogglePlay) {
+                        Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(state.paperColor)
+                            .offset(x: state.isPlaying ? 0 : 0.8)
+                            .frame(width: 34, height: 25)
+                            .background(
+                                Capsule()
+                                    .fill(state.inkColor.opacity(0.90))
+                            )
                     }
+                    .buttonStyle(.plain)
+                    .help("Play / Pause (⌥⌘Space)")
                 }
 
                 taperedRule
