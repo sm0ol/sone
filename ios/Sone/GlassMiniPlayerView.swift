@@ -8,6 +8,7 @@ import UIKit
 final class GlassMiniPlayerView: UIView {
     var onTogglePlay: (() -> Void)?
     var onNextVariation: (() -> Void)?
+    var onTapOpenHome: (() -> Void)?
 
     private let statusDot = UIView()
     private let titleLabel = UILabel()
@@ -90,6 +91,10 @@ final class GlassMiniPlayerView: UIView {
         addSubview(routePicker)
         addSubview(nextButton)
         addSubview(playButton)
+
+        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleBackgroundTap(_:)))
+        tapGesture.cancelsTouchesInView = false
+        addGestureRecognizer(tapGesture)
 
         dotLeadingConstraint = statusDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
         playTrailingConstraint = playButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
@@ -241,5 +246,13 @@ final class GlassMiniPlayerView: UIView {
 
     @objc private func handleNext() {
         onNextVariation?()
+    }
+
+    @objc private func handleBackgroundTap(_ gesture: UITapGestureRecognizer) {
+        let pt = gesture.location(in: self)
+        if playButton.frame.insetBy(dx: -8, dy: -8).contains(pt) { return }
+        if nextButton.alpha > 0.2 && nextButton.frame.insetBy(dx: -6, dy: -8).contains(pt) { return }
+        if routePicker.alpha > 0.2 && routePicker.frame.insetBy(dx: -6, dy: -8).contains(pt) { return }
+        onTapOpenHome?()
     }
 }

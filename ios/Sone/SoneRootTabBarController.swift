@@ -78,6 +78,10 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
             self?.webEngine.triggerHaptic("tap")
             self?.webEngine.nextVariation()
         }
+        v.onTapOpenHome = { [weak self] in
+            self?.webEngine.triggerHaptic("tab")
+            self?.selectTabIndex(0)
+        }
         return v
     }()
 
