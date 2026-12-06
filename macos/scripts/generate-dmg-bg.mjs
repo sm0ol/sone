@@ -207,6 +207,69 @@ const html = `<!doctype html>
     ctx.lineTo(ax1 - 18, ay + 13);
     ctx.stroke();
 
+    // 6. Four Wordless Circadian Celestial Glyphs along bottom (Dawn -> Daylight -> Golden -> Moonlit)
+    function drawSunGlyph(cx, cy, style) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(38, 36, 32, 0.62)';
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      const isHorizon = style === 'dawn' || style === 'dusk';
+      const coreCy = style === 'dusk' ? cy + 2.0 : cy;
+      const coreR = 5.4;
+
+      // Core sun circle
+      ctx.beginPath();
+      ctx.arc(cx, coreCy, coreR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rays (skip bottom 3 whenever perched on horizon so horizon reads cleanly)
+      const rIn = 9.0;
+      const rOut = style === 'noon' ? 13.8 : 12.2;
+      for (let i = 0; i < 8; i++) {
+        if (isHorizon && (i === 1 || i === 2 || i === 3)) continue;
+        const a = (i * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * rIn, coreCy + Math.sin(a) * rIn);
+        ctx.lineTo(cx + Math.cos(a) * rOut, coreCy + Math.sin(a) * rOut);
+        ctx.stroke();
+      }
+
+      if (isHorizon) {
+        // Curved horizon arc cradling Dawn / Dusk sun (matching CelestialControl.tsx!)
+        const hY = style === 'dusk' ? cy + 8.6 : cy + 9.4;
+        ctx.lineWidth = 2.3;
+        ctx.beginPath();
+        ctx.moveTo(cx - 14.5, hY);
+        ctx.quadraticCurveTo(cx, hY - 4.4, cx + 14.5, hY);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawMoonGlyph(cx, cy) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.30);
+      ctx.strokeStyle = 'rgba(22, 24, 29, 0.72)';
+      ctx.lineWidth = 2.1;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const r = 10.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, true);
+      ctx.quadraticCurveTo(-r * 0.56, 0, 0, -r);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const glyphY = H - 64;
+    drawSunGlyph(Q * 0.5, glyphY, 'dawn');
+    drawSunGlyph(Q * 1.5, glyphY, 'noon');
+    drawSunGlyph(Q * 2.5, glyphY, 'dusk');
+    drawMoonGlyph(Q * 3.5, glyphY);
+
     ctx.restore();
     document.title = 'DONE';
   </script>
