@@ -47,6 +47,7 @@ interface SanctuaryViewProps {
   sleepFadeEnabled?: boolean;
   onToggleSleepFade?: (enabled: boolean) => void;
   onOpenLab: () => void;
+  onOpenAbout?: () => void;
   showLabLink?: boolean;
   hideSealsLink?: boolean;
   completedSessions: FocusSessionRecord[];
@@ -219,6 +220,7 @@ export function SanctuaryView({
   sleepFadeEnabled = false,
   onToggleSleepFade,
   onOpenLab,
+  onOpenAbout,
   showLabLink = true,
   hideSealsLink = false,
   completedSessions,
@@ -1038,6 +1040,20 @@ export function SanctuaryView({
               </svg>
               <span>Seals</span>
             </button>
+          ) : null}
+          {onOpenAbout ? (
+            <a
+              href="/about"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onOpenAbout();
+                }
+              }}
+              className="text-[var(--ink-faint)] hover:text-[var(--ink)] underline-offset-4 hover:underline transition-colors"
+            >
+              About
+            </a>
           ) : null}
           {showLabLink ? (
             <button

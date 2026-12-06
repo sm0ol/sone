@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /embed
+Disallow: /api/
+
+Sitemap: https://sone.audio/sitemap.xml

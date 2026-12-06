@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { audioEngine } from './audio/engine';
+import { AboutView } from './components/AboutView';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
 import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
+import { EmbedSlipView } from './components/EmbedSlipView';
+import { FieldNoteFooter } from './components/FieldNoteFooter';
 import { LabModal } from './components/LabModal';
 import { LedgerSheet } from './components/LedgerSheet';
 import { MiniSlipPiP } from './components/MiniSlipPiP';
@@ -40,6 +43,11 @@ import {
   registerMacBridgeActions,
   type NativeIOSTab,
 } from './native/macBridge';
+import {
+  findSeoRoute,
+  normalizePathname,
+  type SeoRouteDef,
+} from './routes/seoRoutes';
 import { encodeMixToHash } from './storage/durability';
 import {
   areSyncSnapshotsEquivalent,
@@ -151,9 +159,47 @@ type ViewTransitionDocument = Document & {
   startViewTransition?: (updateCallback: () => void) => DocumentViewTransition;
 };
 
+const SKY_PARAM_MINUTES: Record<string, number> = {
+  dawn: 390,
+  day: 720,
+  golden: 1080,
+  moonlit: 1380,
+};
+
+function parseEmbedQueryParams(): {
+  skyMinutes?: number;
+  timerMin?: number | 'infinite';
+} {
+  if (typeof window === 'undefined') return {};
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawSky = params.get('sky')?.trim().toLowerCase() ?? '';
+    const skyMinutes = SKY_PARAM_MINUTES[rawSky];
+    const rawTimer = params.get('timer')?.trim().toLowerCase() ?? '';
+    let timerMin: number | 'infinite' | undefined;
+    if (rawTimer === 'infinite' || rawTimer === 'inf') {
+      timerMin = 'infinite';
+    } else if (rawTimer === '25' || rawTimer === '50' || rawTimer === '90') {
+      timerMin = Number(rawTimer);
+    }
+    return { skyMinutes, timerMin };
+  } catch {
+    return {};
+  }
+}
+
+const DEFAULT_DOCUMENT_TITLE =
+  'Sone: Free Generative Focus Audio & Binaural Calm';
+
 export function App() {
   const persistence = usePersistence();
   const pip = useDocumentPiP();
+  const embedQueryRef = useRef<ReturnType<typeof parseEmbedQueryParams> | undefined>(
+    undefined,
+  );
+  if (embedQueryRef.current === undefined) {
+    embedQueryRef.current = parseEmbedQueryParams();
+  }
   const sharedMomentRef = useRef<
     ReturnType<typeof consumeSharedMomentParams> | undefined
   >(undefined);
@@ -161,6 +207,10 @@ export function App() {
     sharedMomentRef.current = consumeSharedMomentParams();
   }
   const sharedMomentAppliedRef = useRef<boolean>(false);
+  const appliedSeoSlugRef = useRef<string | null>(null);
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window === 'undefined' ? '/' : normalizePathname(window.location.pathname),
+  );
 
   const [vaultOpen, setVaultOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
@@ -185,12 +235,20 @@ export function App() {
   const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState<boolean>(() =>
     readAutoRelaxOnBreak(),
   );
+  const initialPinnedMinutes =
+    sharedMomentRef.current?.minutesOfDay ?? embedQueryRef.current?.skyMinutes;
   const [liveClock, setLiveClock] = useState(
-    () => typeof sharedMomentRef.current?.minutesOfDay !== 'number',
+    () => typeof initialPinnedMinutes !== 'number',
   );
   const [fontsReady, setFontsReady] = useState(false);
   const isNative = useMemo(() => isNativeApp(), []);
   const isIOSNative = useMemo(() => isIOSNativeApp(), []);
+  const isEmbedRoute = !isNative && pathname === '/embed';
+  const isAboutRoute = !isNative && pathname === '/about';
+  const activeSeoRoute: SeoRouteDef | null = useMemo(
+    () => (isNative ? null : findSeoRoute(pathname)),
+    [isNative, pathname],
+  );
   const [notifPermission, setNotifPermission] = useState<
     NotificationPermission | 'unsupported'
   >(() => (isIOSNative ? 'default' : getNotificationPermission()));
@@ -263,7 +321,7 @@ export function App() {
   standardBuildSecRef.current = standardBuildSec;
   standardChainCountRef.current = standardChainCount;
   const [minutesOfDay, setMinutesOfDay] = useState<number>(
-    () => sharedMomentRef.current?.minutesOfDay ?? getCurrentLocalMinutes(),
+    () => initialPinnedMinutes ?? getCurrentLocalMinutes(),
   );
   const toastTimerRef = useRef<number | null>(null);
   const momentCopiedTimerRef = useRef<number | null>(null);
@@ -662,22 +720,133 @@ export function App() {
     }
   }, [timerSkipPhase, timerStart]);
 
-  // Apply shared-moment (?m=, ?mode=, ?w=) or PWA shortcut (?mode=) params after persistence settles
+  // Apply shared-moment (?m=, ?mode=, ?w=), embed (?timer=), or SEO route presets after persistence settles
   const applyMode = audio.applyMode;
+  const setAudioConfig = audio.setConfig;
   useEffect(() => {
     if (!persistence.ready || sharedMomentAppliedRef.current) return;
     sharedMomentAppliedRef.current = true;
     const shared = sharedMomentRef.current;
-    if (!shared) return;
-    if (shared.mode) {
-      applyMode(shared.mode);
+    if (shared) {
+      if (shared.mode) {
+        applyMode(shared.mode);
+      }
+      if (typeof shared.minutesOfDay === 'number') {
+        setLiveClock(false);
+        setMinutesOfDay(shared.minutesOfDay);
+        showToast(`Shared moment: ${formatMinutesHHMM(shared.minutesOfDay)}`);
+      }
     }
-    if (typeof shared.minutesOfDay === 'number') {
-      setLiveClock(false);
-      setMinutesOfDay(shared.minutesOfDay);
-      showToast(`Shared moment — ${formatMinutesHHMM(shared.minutesOfDay)}`);
+    const embedTimer = embedQueryRef.current?.timerMin;
+    if (embedTimer === 'infinite') {
+      timerSetMode('infinite');
+    } else if (typeof embedTimer === 'number') {
+      timerSetMode('countdown');
+      timerSetDuration(embedTimer);
     }
-  }, [persistence.ready, applyMode, showToast]);
+  }, [persistence.ready, applyMode, showToast, timerSetMode, timerSetDuration]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isNative) return;
+    const handlePopState = () => {
+      setPathname(normalizePathname(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isNative]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || isNative) return;
+    if (isAboutRoute) {
+      document.title = 'Sone: Free, open-source focus and white noise audio';
+    } else if (isEmbedRoute) {
+      document.title = 'Sone Embed Player';
+    } else if (activeSeoRoute) {
+      document.title = activeSeoRoute.pageTitle;
+    } else {
+      document.title = DEFAULT_DOCUMENT_TITLE;
+    }
+  }, [isNative, isAboutRoute, isEmbedRoute, activeSeoRoute]);
+
+  useEffect(() => {
+    if (!persistence.ready || !activeSeoRoute) return;
+    if (appliedSeoSlugRef.current === activeSeoRoute.slug) return;
+    const isInitialLoad = appliedSeoSlugRef.current === null;
+    appliedSeoSlugRef.current = activeSeoRoute.slug;
+
+    // Respect explicit shared moment mode or #mix hash on initial load
+    if (
+      isInitialLoad &&
+      (sharedMomentRef.current?.mode ||
+        (typeof window !== 'undefined' && window.location.hash.startsWith('#mix=')))
+    ) {
+      return;
+    }
+
+    const { preset } = activeSeoRoute;
+    applyMode(preset.mode);
+    if (preset.atmospheres) {
+      const atmPatch = preset.atmospheres;
+      setAudioConfig((prev) => ({
+        ...prev,
+        noise: {
+          ...prev.noise,
+          ...atmPatch,
+        },
+      }));
+    }
+    if (preset.timerMode) {
+      setTimerHeld(false);
+      timerSetMode(preset.timerMode);
+    }
+    if (typeof preset.durationMin === 'number') {
+      timerSetDuration(preset.durationMin);
+    }
+    if (typeof preset.sleepFade === 'boolean') {
+      writeSleepFadeEnabled(preset.sleepFade);
+      setSleepFadeEnabled(preset.sleepFade);
+    }
+  }, [
+    persistence.ready,
+    activeSeoRoute,
+    applyMode,
+    setAudioConfig,
+    timerSetMode,
+    timerSetDuration,
+  ]);
+
+  const navigateToPath = useCallback((nextPath: string) => {
+    const normalized = normalizePathname(nextPath);
+    if (typeof window !== 'undefined') {
+      if (normalizePathname(window.location.pathname) !== normalized) {
+        window.history.pushState(null, '', normalized);
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+    setPathname(normalized);
+  }, []);
+
+  const handleCycleEmbedTimer = useCallback(() => {
+    setTimerHeld(false);
+    const current = timerStateRef.current;
+    if (current.mode === 'infinite') {
+      timerSetMode('countdown');
+      timerSetDuration(25);
+      if (isPlayingRef.current) {
+        timerStart();
+      }
+    } else if (current.durationMinutes <= 25) {
+      timerSetMode('countdown');
+      timerSetDuration(50);
+      if (isPlayingRef.current) {
+        timerStart();
+      }
+    } else {
+      timerSetMode('infinite');
+    }
+  }, [timerSetMode, timerSetDuration, timerStart]);
 
   // Sync PWA home-screen App Badge with today's completed session count
   useEffect(() => {
@@ -1978,6 +2147,43 @@ export function App() {
     return count;
   }, [audio.config, persistence.pinnedAtmospheres]);
 
+  if (isEmbedRoute) {
+    return (
+      <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
+        <CottonPaperCanvas celestial={celestial} />
+        <EmbedSlipView
+          config={audio.config}
+          telemetry={audio.telemetry}
+          isPlaying={audio.isPlaying}
+          onTogglePlay={handleTogglePlay}
+          onSelectMode={handleSelectMode}
+          onMasterVolumeChange={handleMasterVolumeChange}
+          onNoiseChange={handleNoiseChange}
+          timerState={timer.state}
+          onTimerToggle={handleTimerToggle}
+          onCycleTimerPreset={handleCycleEmbedTimer}
+        />
+      </div>
+    );
+  }
+
+  if (isAboutRoute) {
+    return (
+      <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
+        <CottonPaperCanvas celestial={celestial} />
+        <div className="pwa-safe-frame relative z-10 min-h-svh flex flex-col">
+          <AboutView
+            onNavigate={navigateToPath}
+            onSelectModeAndPlay={(mode) => {
+              handleSelectMode(mode);
+              navigateToPath('/');
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
       <CottonPaperCanvas celestial={celestial} />
@@ -2102,45 +2308,54 @@ export function App() {
           onManualSync={handleManualSync}
         />
       ) : activeView === 'sanctuary' ? (
-        <SanctuaryView
-          config={audio.config}
-          telemetry={audio.telemetry}
-          isPlaying={audio.isPlaying}
-          onTogglePlay={handleTogglePlay}
-          onSelectMode={handleSelectMode}
-          onNextVariation={handleNextVariation}
-          onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
-          onDepthChange={handleDepthChange}
-          onNoiseWarmthChange={handleNoiseWarmthChange}
-          onNoiseMotionChange={handleNoiseMotionChange}
-          onIntensityChange={handleIntensityChange}
-          onNoiseChange={handleNoiseChange}
-          pinnedAtmospheres={persistence.pinnedAtmospheres}
-          onMasterVolumeChange={handleMasterVolumeChange}
-          timerState={timer.state}
-          timerHeld={timerHeld}
-          onTimerModeChange={handleTimerModeChange}
-          onDurationChange={handleDurationChange}
-          onTimerToggle={handleTimerToggle}
-          onTimerReset={handleTimerReset}
-          onSkipPhase={handleSkipPhase}
-          sleepFadeEnabled={sleepFadeEnabled}
-          onToggleSleepFade={handleToggleSleepFade}
-          onOpenLab={() => {
-            if (isIOSNative) {
-              transitionToIosTab('lab');
-            } else {
-              setLabOpen(true);
-            }
-          }}
-          showLabLink={SHOW_EXTENDED_UI}
-          hideSealsLink={isIOSNative}
-          completedSessions={persistence.stats.completedSessions}
-          completedPomodoros={persistence.stats.completedPomodoros}
-          freshStampKey={freshStampKey}
-          onOpenLedger={() => setLedgerOpen(true)}
-          waveSnapshotRef={waveSnapshotRef}
-        />
+        <>
+          <SanctuaryView
+            config={audio.config}
+            telemetry={audio.telemetry}
+            isPlaying={audio.isPlaying}
+            onTogglePlay={handleTogglePlay}
+            onSelectMode={handleSelectMode}
+            onNextVariation={handleNextVariation}
+            onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
+            onDepthChange={handleDepthChange}
+            onNoiseWarmthChange={handleNoiseWarmthChange}
+            onNoiseMotionChange={handleNoiseMotionChange}
+            onIntensityChange={handleIntensityChange}
+            onNoiseChange={handleNoiseChange}
+            pinnedAtmospheres={persistence.pinnedAtmospheres}
+            onMasterVolumeChange={handleMasterVolumeChange}
+            timerState={timer.state}
+            timerHeld={timerHeld}
+            onTimerModeChange={handleTimerModeChange}
+            onDurationChange={handleDurationChange}
+            onTimerToggle={handleTimerToggle}
+            onTimerReset={handleTimerReset}
+            onSkipPhase={handleSkipPhase}
+            sleepFadeEnabled={sleepFadeEnabled}
+            onToggleSleepFade={handleToggleSleepFade}
+            onOpenLab={() => {
+              if (isIOSNative) {
+                transitionToIosTab('lab');
+              } else {
+                setLabOpen(true);
+              }
+            }}
+            showLabLink={SHOW_EXTENDED_UI}
+            hideSealsLink={isIOSNative}
+            completedSessions={persistence.stats.completedSessions}
+            completedPomodoros={persistence.stats.completedPomodoros}
+            freshStampKey={freshStampKey}
+            onOpenLedger={() => setLedgerOpen(true)}
+            onOpenAbout={!isNative ? () => navigateToPath('/about') : undefined}
+            waveSnapshotRef={waveSnapshotRef}
+          />
+          {activeSeoRoute ? (
+            <FieldNoteFooter
+              route={activeSeoRoute}
+              onNavigate={navigateToPath}
+            />
+          ) : null}
+        </>
       ) : (
         <>
           <TimerBar

@@ -1,8 +1,15 @@
 type SkyBucket = 'dawn' | 'day' | 'golden' | 'moonlit';
 type ModeId = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
+type OgModeId = 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
+
+interface CfContentOptions {
+  html?: boolean;
+}
 
 interface CfElement {
   setAttribute(name: string, value: string): CfElement;
+  setInnerContent(content: string, options?: CfContentOptions): CfElement;
+  append(content: string, options?: CfContentOptions): CfElement;
 }
 
 interface CfElementHandler {
@@ -21,13 +28,13 @@ interface PagesContext {
   next: (input?: Request | string, init?: RequestInit) => Promise<Response>;
 }
 
-const MODE_INFO: Record<ModeId, { name: string; cue: string }> = {
-  pure: { name: 'Pure', cue: 'Atmosphere & noise only' },
-  relax: { name: 'Drift', cue: 'Unhurried calm & reset' },
-  focus: { name: 'Steady', cue: 'Deep sustained work' },
-  'adhd-beta': { name: 'Pulse', cue: 'Rhythmic kinetic drive' },
-  'adhd-gamma': { name: 'Lucid', cue: 'Crisp high-clarity alertness' },
-};
+interface SeoRouteMeta {
+  slug: string;
+  pageTitle: string;
+  metaDescription: string;
+  ogSky: SkyBucket;
+  ogMode: OgModeId;
+}
 
 const SKY_LABELS: Record<SkyBucket, string> = {
   dawn: 'Dawn',
@@ -35,6 +42,118 @@ const SKY_LABELS: Record<SkyBucket, string> = {
   golden: 'Golden',
   moonlit: 'Moonlit',
 };
+
+const ABOUT_TITLE = 'Sone: Free, open-source focus and white noise audio';
+const ABOUT_DESCRIPTION =
+  'Sone is a free, open-source focus audio and white noise player with binaural beats, generative Ambient and Lo-Fi, and offline browser playback.';
+
+const ABOUT_FAQ_LD = {
+  '@context': 'https://schema.org',
+  '@type': 'FAQPage',
+  mainEntity: [
+    {
+      '@type': 'Question',
+      name: 'Is Sone really free?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Yes. Because your device synthesizes the audio locally, Sone has no streaming server bills to pass on to listeners. The app is MIT-licensed and has no paid tier.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'Do I need headphones?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Headphones are best for stereo binaural beats because each ear needs its own tone. Over laptop or phone speakers, Sone switches to soft isochronic pulses and keeps the atmospheres and music intact.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'Does Sone work offline?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Yes. Sone caches its audio engine and micro-samples in your browser as a PWA, and the macOS and iOS apps run completely offline with no network connection required.',
+      },
+    },
+    {
+      '@type': 'Question',
+      name: 'Can I embed Sone in Notion?',
+      acceptedAnswer: {
+        '@type': 'Answer',
+        text: 'Yes. Paste https://sone.audio/embed?mode=focus&sky=day into a Notion embed block. Add ?sky=moonlit for dark dashboards or ?mode=focus to choose a starting mode.',
+      },
+    },
+  ],
+};
+
+const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
+  '/brown-noise': {
+    slug: '/brown-noise',
+    pageTitle: 'Free brown noise generator without loops or ads: Sone',
+    metaDescription:
+      'Listen to free brown noise synthesized live in your browser. Continuous 6 dB per octave low-end sound with no audio loops, ads, or login.',
+    ogSky: 'day',
+    ogMode: 'relax',
+  },
+  '/40hz-gamma': {
+    slug: '/40hz-gamma',
+    pageTitle: '40 Hz gamma binaural beats for focus: Sone',
+    metaDescription:
+      'Try 40 Hz gamma binaural beats and upper-harmonic amplitude modulation in Sone Lucid mode. Free, browser-synthesized audio with speaker support.',
+    ogSky: 'day',
+    ogMode: 'adhd-gamma',
+  },
+  '/adhd-focus': {
+    slug: '/adhd-focus',
+    pageTitle: 'ADHD focus audio with beta beats and brown noise: Sone',
+    metaDescription:
+      'Free ADHD focus audio in your browser. Pulse mode pairs 18 Hz beta entrainment with rhythmic lo-fi, brown noise, and offline playback.',
+    ogSky: 'golden',
+    ogMode: 'adhd-beta',
+  },
+  '/rain': {
+    slug: '/rain',
+    pageTitle: 'Free continuous rain sound generator: Sone',
+    metaDescription:
+      'Stream-free rain sound synthesized live in your browser. Blend macro-granular rain with warm brown noise for study or rest, with no loop seams.',
+    ogSky: 'moonlit',
+    ogMode: 'relax',
+  },
+  '/binaural-beats': {
+    slug: '/binaural-beats',
+    pageTitle: 'Free binaural beats generator with harmonic lock: Sone',
+    metaDescription:
+      'Listen to free binaural beats synthesized with discrete stereo sine oscillators, Harmonic Carrier Lock, and Velvet Warm comfort shaping.',
+    ogSky: 'dawn',
+    ogMode: 'focus',
+  },
+  '/pomodoro': {
+    slug: '/pomodoro',
+    pageTitle: 'Pomodoro timer with generative focus audio: Sone',
+    metaDescription:
+      'Run a drift-free 25-minute Pomodoro timer paired with Sone Steady focus audio, automatic session arcs, and gentle break transitions.',
+    ogSky: 'day',
+    ogMode: 'focus',
+  },
+  '/sleep': {
+    slug: '/sleep',
+    pageTitle: 'Sleep soundscape with drift audio and fade timer: Sone',
+    metaDescription:
+      'Wind down with Sone Drift mode, a 45-minute sleep countdown, automatic volume fade, and dark moonlit cotton paper for nighttime listening.',
+    ogSky: 'moonlit',
+    ogMode: 'relax',
+  },
+};
+
+function normalizePathname(pathname: string): string {
+  const trimmed = pathname.trim();
+  if (!trimmed || trimmed === '/') {
+    return '/';
+  }
+  const withLeadingSlash = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const withoutTrailing = withLeadingSlash.replace(/\/+$/, '');
+  return (withoutTrailing || '/').toLowerCase();
+}
 
 function isValidMode(value: string | null): value is ModeId {
   return (
@@ -113,6 +232,34 @@ function isHtmlPagePath(pathname: string): boolean {
   return true;
 }
 
+const setContent = (value: string): CfElementHandler => ({
+  element(el: CfElement) {
+    el.setAttribute('content', value);
+  },
+});
+
+const setHref = (value: string): CfElementHandler => ({
+  element(el: CfElement) {
+    el.setAttribute('href', value);
+  },
+});
+
+const setText = (value: string): CfElementHandler => ({
+  element(el: CfElement) {
+    el.setInnerContent(value);
+  },
+});
+
+const appendHeadHtml = (html: string): CfElementHandler => ({
+  element(el: CfElement) {
+    el.append(html, { html: true });
+  },
+});
+
+function serializeJsonLd(data: unknown): string {
+  return JSON.stringify(data).replace(/</g, '\\u003c');
+}
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const { request } = context;
   if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -124,12 +271,18 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return context.next();
   }
 
+  const normalizedPath = normalizePathname(url.pathname);
+  const seoRoute = SEO_ROUTE_META[normalizedPath] ?? null;
   const parsedMinutes = parseMinutesParam(url.searchParams.get('m'));
   const rawSky = url.searchParams.get('sky');
   const explicitSky = isValidSky(rawSky) ? rawSky : null;
 
-  // Bare URLs (no shared moment params) get the static signature Four Skies card untouched
-  if (parsedMinutes === null && explicitSky === null) {
+  const isEmbedRoute = normalizedPath === '/embed';
+  const isAboutRoute = normalizedPath === '/about';
+  const hasSharedMomentParams = parsedMinutes !== null || explicitSky !== null;
+
+  // Bare root URLs (no route override and no shared moment params) keep the static Four Skies card untouched
+  if (!isEmbedRoute && !isAboutRoute && !seoRoute && !hasSharedMomentParams) {
     return context.next();
   }
 
@@ -139,29 +292,75 @@ export async function onRequest(context: PagesContext): Promise<Response> {
     return response;
   }
 
+  if (isEmbedRoute) {
+    const embedTitle = 'Sone Embed Player';
+    return new HTMLRewriter()
+      .on('title', setText(embedTitle))
+      .on('meta[property="og:title"]', setContent(embedTitle))
+      .on('meta[name="twitter:title"]', setContent(embedTitle))
+      .on(
+        'head',
+        appendHeadHtml('<meta name="robots" content="noindex, follow" />')
+      )
+      .transform(response);
+  }
+
+  if (isAboutRoute) {
+    const aboutCanonical = 'https://sone.audio/about';
+    const faqScript = `<script type="application/ld+json">${serializeJsonLd(ABOUT_FAQ_LD)}</script>`;
+    return new HTMLRewriter()
+      .on('title', setText(ABOUT_TITLE))
+      .on('meta[name="description"]', setContent(ABOUT_DESCRIPTION))
+      .on('link[rel="canonical"]', setHref(aboutCanonical))
+      .on('meta[property="og:title"]', setContent(ABOUT_TITLE))
+      .on('meta[property="og:description"]', setContent(ABOUT_DESCRIPTION))
+      .on('meta[property="og:url"]', setContent(aboutCanonical))
+      .on('meta[name="twitter:title"]', setContent(ABOUT_TITLE))
+      .on('meta[name="twitter:description"]', setContent(ABOUT_DESCRIPTION))
+      .on('head', appendHeadHtml(faqScript))
+      .transform(response);
+  }
+
+  if (seoRoute) {
+    const routeUrl = `${url.origin}${seoRoute.slug}`;
+    const ogImage = `${url.origin}/og/${seoRoute.ogSky}-${seoRoute.ogMode}.jpg`;
+    const ogImageAlt = `${seoRoute.pageTitle}, circadian cotton paper and capillary sine wave`;
+
+    return new HTMLRewriter()
+      .on('title', setText(seoRoute.pageTitle))
+      .on('meta[name="description"]', setContent(seoRoute.metaDescription))
+      .on('link[rel="canonical"]', setHref(routeUrl))
+      .on('meta[property="og:title"]', setContent(seoRoute.pageTitle))
+      .on('meta[property="og:description"]', setContent(seoRoute.metaDescription))
+      .on('meta[property="og:url"]', setContent(routeUrl))
+      .on('meta[property="og:image"]', setContent(ogImage))
+      .on('meta[property="og:image:type"]', setContent('image/jpeg'))
+      .on('meta[property="og:image:alt"]', setContent(ogImageAlt))
+      .on('meta[name="twitter:title"]', setContent(seoRoute.pageTitle))
+      .on(
+        'meta[name="twitter:description"]',
+        setContent(seoRoute.metaDescription)
+      )
+      .on('meta[name="twitter:image"]', setContent(ogImage))
+      .transform(response);
+  }
+
   const sky: SkyBucket =
     explicitSky ?? minutesToSky(parsedMinutes !== null ? parsedMinutes : 720);
   const rawMode = url.searchParams.get('mode');
   const mode: ModeId = isValidMode(rawMode) ? rawMode : 'focus';
-  const modeMeta = MODE_INFO[mode];
   const phaseLabel = SKY_LABELS[sky];
 
-  const ogAssetMode = mode === 'pure' ? 'relax' : mode;
+  const ogAssetMode: OgModeId = mode === 'pure' ? 'relax' : mode;
   const ogImage = `${url.origin}/og/${sky}-${ogAssetMode}.jpg`;
   const ogTitle =
     parsedMinutes !== null
-      ? `Sone — ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}, Free Focus Audio & Calm`
-      : `Sone — ${phaseLabel}, Free Generative Focus Audio & Calm`;
+      ? `Sone: ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}, Free Focus Audio & Calm`
+      : `Sone: ${phaseLabel}, Free Generative Focus Audio & Calm`;
   const ogDescription =
     'Binaural beats, neural modulation, and generative Ambient & Lo-Fi on living circadian cotton paper. Free, offline.';
-  const ogImageAlt = `${ogTitle} — circadian cotton paper and capillary sine wave`;
+  const ogImageAlt = `${ogTitle}, circadian cotton paper and capillary sine wave`;
   const ogUrl = url.toString();
-
-  const setContent = (value: string): CfElementHandler => ({
-    element(el: CfElement) {
-      el.setAttribute('content', value);
-    },
-  });
 
   return new HTMLRewriter()
     .on('meta[property="og:image"]', setContent(ogImage))
