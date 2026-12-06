@@ -60,8 +60,8 @@ tell application "Finder"
     set icon size of viewOptions to 108
     set text size of viewOptions to 12
     set background picture of viewOptions to file ".background:dmg-bg.tiff"
-    set position of item "Sone.app" of container window to {160, 188}
-    set position of item "Applications" of container window to {480, 188}
+    set position of item "Sone.app" of container window to {160, 212}
+    set position of item "Applications" of container window to {480, 212}
     update without registering applications
     delay 2
     close

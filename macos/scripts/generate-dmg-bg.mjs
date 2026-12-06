@@ -144,7 +144,7 @@ const html = `<!doctype html>
     ctx.fillRect(160, 190, W - 320, 1.8);
 
     // 4. Concentric woodblock icon seats centered DEAD-ON the Dawn|Daylight (320) & Dusk|Moonlit (960) boundaries
-    const seatY = 446; // 223pt @1x — aligns dead-center with Finder icon position y=188
+    const seatY = 424; // 212pt @1x — matches Finder icon center {160, 212} / {480, 212} exactly!
     const leftSeat = { x: Q, y: seatY };       // 320px@2x == 160pt
     const rightSeat = { x: Q * 3, y: seatY };  // 960px@2x == 480pt
 
