@@ -1,7 +1,9 @@
-import { isNativeApp } from '../native/macBridge';
+import { isNativeApp, postNativeNotification } from '../native/macBridge';
 import type { FocusSessionRecord, MentalMode } from '../types/audio';
 
 const NOTIFICATIONS_ENABLED_KEY = 'sone:notifications-enabled';
+const LIVE_ACTIVITIES_ENABLED_KEY = 'sone:live-activities-enabled';
+const AUTO_RELAX_ON_BREAK_KEY = 'sone:auto-relax-on-break';
 
 const VALID_LAUNCH_MODES: readonly MentalMode[] = [
   'pure',
@@ -102,15 +104,11 @@ export function getNotificationPermission():
 export function readNotificationsEnabled(): boolean {
   try {
     if (typeof localStorage === 'undefined') {
-      return true;
+      return false;
     }
-    const raw = localStorage.getItem(NOTIFICATIONS_ENABLED_KEY);
-    if (raw === null) {
-      return true;
-    }
-    return raw !== '0';
+    return localStorage.getItem(NOTIFICATIONS_ENABLED_KEY) === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -120,6 +118,54 @@ export function writeNotificationsEnabled(enabled: boolean): void {
       return;
     }
     localStorage.setItem(NOTIFICATIONS_ENABLED_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+export function readLiveActivitiesEnabled(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return false;
+    }
+    return localStorage.getItem(LIVE_ACTIVITIES_ENABLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeLiveActivitiesEnabled(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return;
+    }
+    localStorage.setItem(LIVE_ACTIVITIES_ENABLED_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+export function readAutoRelaxOnBreak(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return true;
+    }
+    const raw = localStorage.getItem(AUTO_RELAX_ON_BREAK_KEY);
+    if (raw === null) {
+      return true;
+    }
+    return raw !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function writeAutoRelaxOnBreak(enabled: boolean): void {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return;
+    }
+    localStorage.setItem(AUTO_RELAX_ON_BREAK_KEY, enabled ? '1' : '0');
   } catch {
     // Ignore storage quota or private-mode errors.
   }
@@ -145,6 +191,16 @@ export async function sendSessionNotification(opts: {
   silent?: boolean;
   tag?: string;
 }): Promise<void> {
+  if (
+    postNativeNotification({
+      title: opts.title,
+      body: opts.body,
+      silent: opts.silent,
+    })
+  ) {
+    return;
+  }
+
   if (!isNotificationSupported() || Notification.permission !== 'granted') {
     return;
   }

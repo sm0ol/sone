@@ -5,6 +5,7 @@ import {
   PictureInPicture2,
   Play,
   RotateCcw,
+  Settings,
   Share2,
   SkipForward,
   Volume2,
@@ -50,6 +51,8 @@ interface SoneHeaderProps {
   hideLabTrigger?: boolean;
   labOpen?: boolean;
   activeLabCustomCount?: number;
+  onOpenSettings?: () => void;
+  settingsOpen?: boolean;
   onShareUrl: () => void;
   shareCopied: boolean;
   showExtendedControls?: boolean;
@@ -99,6 +102,8 @@ export function SoneHeader({
   hideLabTrigger = false,
   labOpen = false,
   activeLabCustomCount = 0,
+  onOpenSettings,
+  settingsOpen = false,
   onShareUrl,
   shareCopied,
   showExtendedControls = true,
@@ -535,6 +540,28 @@ export function SoneHeader({
                 activeLabCustomCount={activeLabCustomCount}
                 onClick={onOpenLab}
               />
+            ) : null}
+
+            {onOpenSettings ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Open Settings"
+                aria-expanded={settingsOpen}
+                aria-haspopup="dialog"
+                title="Settings"
+                className={`appearance-none inline-flex items-center justify-center h-7 w-7 rounded-[2px] border bg-transparent cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 transition-colors ${
+                  settingsOpen
+                    ? 'text-[var(--accent)] border-[var(--accent)]/45 bg-[var(--accent-wash)]'
+                    : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--rule)]'
+                }`}
+              >
+                <Settings
+                  className="h-[15px] w-[15px] ink-multiply"
+                  strokeWidth={1.35}
+                  aria-hidden="true"
+                />
+              </button>
             ) : null}
 
             <CelestialControl

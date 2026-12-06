@@ -12,6 +12,7 @@ import {
   SanctuaryView,
   type IntensityLevel,
 } from './components/SanctuaryView';
+import { SettingsDialog } from './components/SettingsDialog';
 import { SoneHeader, TimerBar } from './components/TimerBar';
 import { VaultDialog } from './components/VaultDialog';
 import { useAudioEngine } from './hooks/useAudioEngine';
@@ -32,6 +33,7 @@ import {
   isNativeApp,
   postMacState,
   postNativeHaptic,
+  postNativeNotificationPermissionRequest,
   postNativeToast,
   registerMacBridgeActions,
   type NativeIOSTab,
@@ -64,11 +66,15 @@ import {
   encodeWaveParam,
   getNotificationPermission,
   isNotificationSupported,
+  readAutoRelaxOnBreak,
+  readLiveActivitiesEnabled,
   readNotificationsEnabled,
   registerSoneServiceWorker,
   requestNotificationPermission,
   sendSessionNotification,
   syncTodayAppBadge,
+  writeAutoRelaxOnBreak,
+  writeLiveActivitiesEnabled,
   writeNotificationsEnabled,
 } from './utils/pwa';
 
@@ -121,6 +127,7 @@ export function App() {
   const [vaultOpen, setVaultOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [labOpen, setLabOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [iosTab, setIosTab] = useState<NativeIOSTab>('home');
   const [freshStampKey, setFreshStampKey] = useState<number | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
@@ -128,16 +135,23 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [updateReady, setUpdateReady] = useState(false);
   const [timerHeld, setTimerHeld] = useState(false);
-  const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState(true);
+  const [autoRelaxOnBreak, setAutoRelaxOnBreak] = useState<boolean>(() =>
+    readAutoRelaxOnBreak(),
+  );
   const [liveClock, setLiveClock] = useState(
     () => typeof sharedMomentRef.current?.minutesOfDay !== 'number',
   );
   const [fontsReady, setFontsReady] = useState(false);
+  const isNative = useMemo(() => isNativeApp(), []);
+  const isIOSNative = useMemo(() => isIOSNativeApp(), []);
   const [notifPermission, setNotifPermission] = useState<
     NotificationPermission | 'unsupported'
-  >(() => getNotificationPermission());
+  >(() => (isIOSNative ? 'default' : getNotificationPermission()));
   const [notifPrefEnabled, setNotifPrefEnabled] = useState<boolean>(() =>
     readNotificationsEnabled(),
+  );
+  const [liveActivitiesEnabled, setLiveActivitiesEnabled] = useState<boolean>(
+    () => readLiveActivitiesEnabled(),
   );
   const [minutesOfDay, setMinutesOfDay] = useState<number>(
     () => sharedMomentRef.current?.minutesOfDay ?? getCurrentLocalMinutes(),
@@ -146,14 +160,13 @@ export function App() {
   const momentCopiedTimerRef = useRef<number | null>(null);
   const waveSnapshotRef = useRef<(() => number[]) | null>(null);
   const latestArtworkUrlRef = useRef<string>('');
+  const pendingNativeNotifEnableRef = useRef<boolean>(false);
 
-  const notificationsAvailable =
-    isNotificationSupported() && notifPermission !== 'denied';
+  const notificationsSupported = isIOSNative || isNotificationSupported();
+  const notificationsDenied = notifPermission === 'denied';
   const notificationsEnabled =
     notifPermission === 'granted' && notifPrefEnabled;
 
-  const isNative = useMemo(() => isNativeApp(), []);
-  const isIOSNative = useMemo(() => isIOSNativeApp(), []);
   const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
 
   useEffect(() => {
@@ -446,6 +459,28 @@ export function App() {
   }, [persistence.stats.completedSessions]);
 
   const handleToggleNotifications = useCallback(async () => {
+    if (isIOSNative) {
+      postNativeHaptic('tap');
+      if (notifPermission === 'default') {
+        pendingNativeNotifEnableRef.current = true;
+        postNativeNotificationPermissionRequest();
+        return;
+      }
+      if (notifPermission === 'denied') {
+        showToast('Notifications blocked in iOS Settings');
+        return;
+      }
+      const nextEnabled = !notifPrefEnabled;
+      writeNotificationsEnabled(nextEnabled);
+      setNotifPrefEnabled(nextEnabled);
+      showToast(
+        nextEnabled
+          ? 'Session notifications enabled'
+          : 'Session notifications off',
+      );
+      return;
+    }
+
     if (!isNotificationSupported()) return;
 
     if (notifPermission === 'default') {
@@ -468,10 +503,26 @@ export function App() {
       showToast(
         nextEnabled
           ? 'Session notifications enabled'
-          : 'Session notifications paused',
+          : 'Session notifications off',
       );
     }
-  }, [notifPermission, notifPrefEnabled, showToast]);
+  }, [isIOSNative, notifPermission, notifPrefEnabled, showToast]);
+
+  const handleToggleLiveActivities = useCallback(
+    (enabled: boolean) => {
+      postNativeHaptic('tap');
+      writeLiveActivitiesEnabled(enabled);
+      setLiveActivitiesEnabled(enabled);
+      showToast(enabled ? 'Live Activities enabled' : 'Live Activities off');
+    },
+    [showToast],
+  );
+
+  const handleSetAutoRelaxOnBreak = useCallback((enabled: boolean) => {
+    postNativeHaptic('tap');
+    writeAutoRelaxOnBreak(enabled);
+    setAutoRelaxOnBreak(enabled);
+  }, []);
 
   // Drive neuro-acoustic Brainwave Session Arc smoothly during timed work sessions
   const setSessionArcProgress = audio.setSessionArcProgress;
@@ -561,7 +612,7 @@ export function App() {
       if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
-      if (vaultOpen || ledgerOpen) return;
+      if (vaultOpen || ledgerOpen || settingsOpen) return;
 
       const target = event.target as HTMLElement | null;
       const isEditable =
@@ -597,7 +648,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePlay, vaultOpen, ledgerOpen]);
+  }, [handleTogglePlay, vaultOpen, ledgerOpen, settingsOpen]);
 
   const handleBinauralChange = useCallback(
     (patch: Partial<BinauralConfig>) => {
@@ -1020,6 +1071,7 @@ export function App() {
     togglePomodoro: () => void;
     openLab: () => void;
     setTab: (tab: NativeIOSTab) => void;
+    setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
   }>({
     togglePlay: () => {},
     play: () => {},
@@ -1030,6 +1082,7 @@ export function App() {
     togglePomodoro: () => {},
     openLab: () => {},
     setTab: () => {},
+    setNotificationPermission: () => {},
   });
 
   macActionsRef.current = {
@@ -1065,7 +1118,23 @@ export function App() {
       setLabOpen(false);
       setLedgerOpen(false);
       setVaultOpen(false);
+      setSettingsOpen(false);
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    },
+    setNotificationPermission: (permission) => {
+      setNotifPermission(permission);
+      if (pendingNativeNotifEnableRef.current) {
+        pendingNativeNotifEnableRef.current = false;
+        if (permission === 'granted') {
+          writeNotificationsEnabled(true);
+          setNotifPrefEnabled(true);
+          showToast('Session notifications enabled');
+        } else if (permission === 'denied') {
+          writeNotificationsEnabled(false);
+          setNotifPrefEnabled(false);
+          showToast('Notifications blocked in iOS Settings');
+        }
+      }
     },
   };
 
@@ -1080,6 +1149,8 @@ export function App() {
       togglePomodoro: () => macActionsRef.current.togglePomodoro(),
       openLab: () => macActionsRef.current.openLab(),
       setTab: (tab) => macActionsRef.current.setTab(tab),
+      setNotificationPermission: (permission) =>
+        macActionsRef.current.setNotificationPermission(permission),
     });
   }, []);
 
@@ -1104,6 +1175,7 @@ export function App() {
       inkHex: celestial.ink,
       accentHex: celestial.accent,
       rustHex: celestial.rust,
+      liveActivitiesEnabled,
     });
   }, [
     audio.isPlaying,
@@ -1121,6 +1193,7 @@ export function App() {
     celestial.ink,
     celestial.accent,
     celestial.rust,
+    liveActivitiesEnabled,
   ]);
 
   const activeLabCustomCount = useMemo(() => {
@@ -1180,6 +1253,11 @@ export function App() {
           hideLabTrigger={isIOSNative}
           labOpen={labOpen}
           activeLabCustomCount={activeLabCustomCount}
+          onOpenSettings={() => {
+            postNativeHaptic('tap');
+            setSettingsOpen((prev) => !prev);
+          }}
+          settingsOpen={settingsOpen}
           onShareUrl={() => {
             void handleShareUrl();
           }}
@@ -1221,7 +1299,7 @@ export function App() {
           onBinauralChange={handleBinauralChange}
           onNeuralChange={handleNeuralChange}
           autoRelaxOnBreak={autoRelaxOnBreak}
-          onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
+          onToggleAutoRelax={() => handleSetAutoRelaxOnBreak(!autoRelaxOnBreak)}
           pinnedAtmospheres={persistence.pinnedAtmospheres}
           onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
           presets={persistence.presets}
@@ -1283,11 +1361,6 @@ export function App() {
           freshStampKey={freshStampKey}
           onOpenLedger={() => setLedgerOpen(true)}
           waveSnapshotRef={waveSnapshotRef}
-          notificationsAvailable={notificationsAvailable}
-          notificationsEnabled={notificationsEnabled}
-          onToggleNotifications={() => {
-            void handleToggleNotifications();
-          }}
         />
       ) : (
         <>
@@ -1451,6 +1524,22 @@ export function App() {
             pip.container,
           )
         : null}
+
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        isIOSNative={isIOSNative}
+        notificationsSupported={notificationsSupported}
+        notificationsDenied={notificationsDenied}
+        notificationsEnabled={notificationsEnabled}
+        onToggleNotifications={() => {
+          void handleToggleNotifications();
+        }}
+        liveActivitiesEnabled={liveActivitiesEnabled}
+        onToggleLiveActivities={handleToggleLiveActivities}
+        autoRelaxOnBreak={autoRelaxOnBreak}
+        onToggleAutoRelax={handleSetAutoRelaxOnBreak}
+      />
 
       <VaultDialog
         open={SHOW_EXTENDED_UI && vaultOpen}

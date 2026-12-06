@@ -10,6 +10,12 @@ final class SoneLiveActivityManager {
     private var lastSyncedEndDate: Date?
 
     func sync(with state: SoneState) {
+        guard state.liveActivitiesEnabled else {
+            if currentActivity != nil || !Activity<SoneActivityAttributes>.activities.isEmpty {
+                endAll()
+            }
+            return
+        }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
         // Only start a Live Activity once playback begins (or keep updating an already-running one)

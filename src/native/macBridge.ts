@@ -24,6 +24,7 @@ interface NativeWebKitWindow extends Window {
     togglePomodoro: () => void;
     openLab: () => void;
     setTab: (tab: NativeIOSTab) => void;
+    setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
   };
 }
 
@@ -82,6 +83,7 @@ export interface MacBridgeStateSnapshot {
   inkHex: string;
   accentHex: string;
   rustHex: string;
+  liveActivitiesEnabled?: boolean;
 }
 
 export interface MacBridgeActions {
@@ -94,6 +96,7 @@ export interface MacBridgeActions {
   togglePomodoro: () => void;
   openLab: () => void;
   setTab?: (tab: NativeIOSTab) => void;
+  setNotificationPermission?: (permission: 'default' | 'granted' | 'denied') => void;
 }
 
 let lastPostedStateJson: string | null = null;
@@ -126,6 +129,27 @@ export function postNativeHaptic(kind: NativeHapticKind): void {
 export function postNativeToast(message: string): boolean {
   if (!isIOSNativeApp()) return false;
   postRawToSwift({ type: 'toast', message });
+  return true;
+}
+
+export function postNativeNotificationPermissionRequest(): boolean {
+  if (!isIOSNativeApp()) return false;
+  postRawToSwift({ type: 'requestNotificationPermission' });
+  return true;
+}
+
+export function postNativeNotification(opts: {
+  title: string;
+  body: string;
+  silent?: boolean;
+}): boolean {
+  if (!isIOSNativeApp()) return false;
+  postRawToSwift({
+    type: 'notify',
+    title: opts.title,
+    body: opts.body,
+    silent: Boolean(opts.silent),
+  });
   return true;
 }
 
@@ -178,6 +202,15 @@ export function registerMacBridgeActions(
     setTab: (tab: NativeIOSTab) => {
       if ((VALID_IOS_TABS as readonly string[]).includes(tab)) {
         actions.setTab?.(tab);
+      }
+    },
+    setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => {
+      if (
+        permission === 'default' ||
+        permission === 'granted' ||
+        permission === 'denied'
+      ) {
+        actions.setNotificationPermission?.(permission);
       }
     },
   };

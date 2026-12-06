@@ -18,6 +18,7 @@ struct SoneStatePayload: Codable, Sendable {
     var timerTotalSec: Double?
     var timerRemainingSec: Double?
     var isDarkSky: Bool?
+    var liveActivitiesEnabled: Bool?
 }
 
 @MainActor
@@ -39,6 +40,7 @@ final class SoneState {
     var timerTotalSec: Double = 0
     var timerRemainingSec: Double = 0
     var isDarkSky: Bool = false
+    var liveActivitiesEnabled: Bool = false
 
     var isLiveStream: Bool {
         if mode == "pure" || timerMode == "infinite" {
@@ -75,6 +77,7 @@ final class SoneState {
         timerTotalSec = max(0, payload.timerTotalSec ?? 0)
         timerRemainingSec = max(0, payload.timerRemainingSec ?? 0)
         isDarkSky = payload.isDarkSky ?? false
+        liveActivitiesEnabled = payload.liveActivitiesEnabled ?? false
     }
 }
 

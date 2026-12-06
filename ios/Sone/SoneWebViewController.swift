@@ -1,5 +1,6 @@
 import MediaPlayer
 import UIKit
+import UserNotifications
 import WebKit
 
 /// Persistent single WKWebView engine + native iOS bridge (AudioSession + Haptics + State/Toast events).
@@ -84,6 +85,48 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     func triggerHaptic(_ kind: String) {
         haptics.trigger(kind)
+    }
+
+    func syncNotificationPermissionStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            let status: String
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                status = "granted"
+            case .denied:
+                status = "denied"
+            default:
+                status = "default"
+            }
+            Task { @MainActor [weak self] in
+                self?.callBridge("setNotificationPermission('\(status)')")
+            }
+        }
+    }
+
+    private func requestNativeNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
+            let status = granted ? "granted" : "denied"
+            Task { @MainActor [weak self] in
+                self?.callBridge("setNotificationPermission('\(status)')")
+            }
+        }
+    }
+
+    private func scheduleNativeNotification(title: String, body: String, silent: Bool) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if !silent {
+            content.sound = .default
+        }
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.1, repeats: false)
+        let request = UNNotificationRequest(
+            identifier: "sone-session-\(UUID().uuidString)",
+            content: content,
+            trigger: trigger
+        )
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
     private func configureBridges() {
@@ -233,6 +276,16 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         case "toast":
             if let text = dict["message"] as? String, !text.isEmpty {
                 onToastRequested?(text, state.inkHex, state.rustHex)
+            }
+
+        case "requestNotificationPermission":
+            requestNativeNotificationPermission()
+
+        case "notify":
+            if let title = dict["title"] as? String,
+               let body = dict["body"] as? String {
+                let silent = (dict["silent"] as? Bool) ?? false
+                scheduleNativeNotification(title: title, body: body, silent: silent)
             }
 
         case "ready":

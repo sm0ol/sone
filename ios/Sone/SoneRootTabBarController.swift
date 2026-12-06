@@ -124,6 +124,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         webEngine.onBridgeReady = { [weak self] in
             guard let self else { return }
             self.syncSelectedTabToWeb()
+            self.webEngine.syncNotificationPermissionStatus()
             SoneActionBus.shared.register { [weak self] action in
                 self?.performPendingAction(action)
             }
@@ -205,7 +206,11 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
 
     private func applyLiveState(_ state: SoneState) {
         miniPlayerView.update(state: state)
-        liveActivity.sync(with: state)
+        if state.liveActivitiesEnabled {
+            liveActivity.sync(with: state)
+        } else {
+            liveActivity.endAll()
+        }
 
         // Daylight/Dawn/Golden: crisp forest pine; Moonlit slate: warm vermilion-rust ember!
         let activeTabTint = state.isDarkSky
