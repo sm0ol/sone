@@ -994,6 +994,25 @@ export class LofiSynth {
         clamp(openHatVel * (0.85 + Math.random() * 0.2) * dynBreath, 0.06, 1)
       );
     }
+
+    // Subtle round-robin studio shaker texture on off-beat 16ths in hypnotic/neo-soul pockets
+    if (
+      (groove.id === 'minimal-pulse' || groove.id === 'broken-neosoul') &&
+      stepInBar % 2 === 1 &&
+      Math.random() < (groove.id === 'minimal-pulse' ? 0.55 : 0.38)
+    ) {
+      const micro = (Math.random() - 0.4) * 0.009;
+      const sVel = clamp((0.2 + Math.random() * 0.16) * dynBreath, 0.06, 0.45);
+      this.sampleLoader?.playDrum(
+        'shaker',
+        Math.max(this.ctx.currentTime, stepTime + micro),
+        0.13 * sVel,
+        this.drumBus,
+        0.95 + Math.random() * 0.1,
+        5400,
+        sVel
+      );
+    }
   }
 
   private triggerLeadVoice(
@@ -1423,7 +1442,8 @@ export class LofiSynth {
           (softnessHz < 190 ? 0.45 : 0.48) * velocity,
           this.drumBus,
           rate,
-          lpHz
+          lpHz,
+          velocity
         )
       ) {
         return;
@@ -1470,7 +1490,8 @@ export class LofiSynth {
         0.31 * velocity,
         this.drumBus,
         rate,
-        snareLpHz
+        snareLpHz,
+        velocity
       )
     ) {
       return;
@@ -1542,7 +1563,8 @@ export class LofiSynth {
         0.21 * velocity,
         this.drumBus,
         rate,
-        rimLpHz
+        rimLpHz,
+        velocity
       )
     ) {
       return;
@@ -1579,7 +1601,8 @@ export class LofiSynth {
         0.14 * velocity,
         this.drumBus,
         rate,
-        hatLpHz
+        hatLpHz,
+        velocity
       )
     ) {
       return;
@@ -1631,7 +1654,8 @@ export class LofiSynth {
         0.12 * velocity,
         this.drumBus,
         rate,
-        hatLpHz
+        hatLpHz,
+        velocity
       )
     ) {
       return;

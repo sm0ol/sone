@@ -647,19 +647,31 @@ export class NoiseMixer {
     );
     this.lfos.push(rainSwellLfo, rainSwellLfo2, rainPanLfo);
 
-    // 5. Vinyl: warm analog needle shelf + slow asynchronous tone/swell drift
+    // 5. Vinyl: warm analog needle shelf + gentle transient soft-clipper + slow organic drift
     const vinylGain = ctx.createGain();
     vinylGain.gain.value = 0;
     const vinylLayers = makeLayerPair(vinylGain);
+    const vinylSoftClip = ctx.createWaveShaper();
+    // Gentle tanh curve rounds off harsh -0.1 dBFS crackle spikes in vinyl.mp3 into warm wax dust
+    {
+      const curve = new Float32Array(1024);
+      const drive = 1.65;
+      const norm = Math.tanh(drive);
+      for (let i = 0; i < 1024; i++) {
+        const x = (i * 2) / 1023 - 1;
+        curve[i] = (Math.tanh(x * drive) / norm) * 0.72;
+      }
+      vinylSoftClip.curve = curve;
+    }
     const vinylLp = ctx.createBiquadFilter();
     vinylLp.type = 'lowpass';
-    vinylLp.frequency.value = 4600;
+    vinylLp.frequency.value = 3400;
     vinylLp.Q.value = 0.5;
     const vinylToneLfo = ctx.createOscillator();
     vinylToneLfo.type = 'sine';
     vinylToneLfo.frequency.value = 0.043;
     const vinylToneDepth = ctx.createGain();
-    vinylToneDepth.gain.value = 780;
+    vinylToneDepth.gain.value = 520;
     vinylToneLfo.connect(vinylToneDepth);
     vinylToneDepth.connect(vinylLp.frequency);
     const vinylSwellGain = ctx.createGain();
@@ -671,14 +683,15 @@ export class NoiseMixer {
     vinylSwellDepth.gain.value = 0.14;
     vinylSwellLfo.connect(vinylSwellDepth);
     vinylSwellDepth.connect(vinylSwellGain.gain);
-    vinylGain.connect(vinylLp);
+    vinylGain.connect(vinylSoftClip);
+    vinylSoftClip.connect(vinylLp);
     vinylLp.connect(vinylSwellGain);
     vinylSwellGain.connect(this.outputNode);
     this.vinylLp = vinylLp;
     this.vinylToneDepth = vinylToneDepth;
     this.vinylSwellGain = vinylSwellGain;
     this.vinylSwellDepth = vinylSwellDepth;
-    this.extraNodes.push(vinylLp, vinylToneDepth, vinylSwellGain, vinylSwellDepth);
+    this.extraNodes.push(vinylSoftClip, vinylLp, vinylToneDepth, vinylSwellGain, vinylSwellDepth);
     this.lfos.push(vinylToneLfo, vinylSwellLfo);
 
     // 6. Fire: warm 56 Hz HP -> gentle 4 kHz ember comfort cushion -> sweepable LP
@@ -1000,7 +1013,7 @@ export class NoiseMixer {
         buildBuffers: () => [this.buildVinylBuffer(11.1), this.buildVinylBuffer(16.9)],
         rateB: SAMPLED_DUAL_SPECS.vinyl.rateB,
         rateJitter: 0.014,
-        trim: 0.78,
+        trim: 0.22,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -1213,11 +1226,11 @@ export class NoiseMixer {
     smoothParam(this.rainSwellDepth2.gain, rainSwell * 0.38, now, tau);
     smoothParam(this.rainPanDepth.gain, rainPan, now, tau);
 
-    // 5. Vinyl: 2200 Hz -> 6400 Hz -> 12000 Hz
+    // 5. Vinyl: 1500 Hz -> 3400 Hz -> 7200 Hz (silky warm dust, never harsh crackle spikes)
     const vinyl = this.getEffectiveSculpt('vinyl');
-    const vinylBaseHz = expLerp3(2200, 6400, 12000, vinyl.effTone);
-    const vinylSwell = motionScale(vinyl.effMotion, 0.14, 0.24);
-    const vinylToneSweep = Math.min(vinylBaseHz * 0.24, motionScale(vinyl.effMotion, 900, 1650));
+    const vinylBaseHz = expLerp3(1500, 3400, 7200, vinyl.effTone);
+    const vinylSwell = motionScale(vinyl.effMotion, 0.12, 0.22);
+    const vinylToneSweep = Math.min(vinylBaseHz * 0.22, motionScale(vinyl.effMotion, 520, 1050));
     smoothParam(this.vinylLp.frequency, vinylBaseHz, now, tau);
     smoothParam(this.vinylToneDepth.gain, vinylToneSweep, now, tau);
     smoothParam(this.vinylSwellGain.gain, 1 - vinylSwell * 0.5, now, tau);
@@ -1681,8 +1694,8 @@ export class NoiseMixer {
     bp.Q.setValueAtTime(1.6, startTime);
 
     const env = this.ctx.createGain();
-    const dur = 0.003 + Math.random() * 0.004;
-    const peak = level * (0.025 + Math.random() * 0.035);
+    const dur = 0.0028 + Math.random() * 0.0032;
+    const peak = level * (0.007 + Math.random() * 0.011);
     env.gain.setValueAtTime(0.0001, startTime);
     env.gain.linearRampToValueAtTime(peak, startTime + 0.0008);
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);

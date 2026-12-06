@@ -1,50 +1,555 @@
 {
-  "version": 1,
+  "version": 2,
   "instruments": {
-    "rhodes": [
-      { "midi": 36, "note": "C2", "url": "/samples/rhodes/C2.mp3" },
-      { "midi": 40, "note": "E2", "url": "/samples/rhodes/E2.mp3" },
-      { "midi": 44, "note": "Ab2", "url": "/samples/rhodes/Ab2.mp3" },
-      { "midi": 48, "note": "C3", "url": "/samples/rhodes/C3.mp3" },
-      { "midi": 52, "note": "E3", "url": "/samples/rhodes/E3.mp3" },
-      { "midi": 56, "note": "Ab3", "url": "/samples/rhodes/Ab3.mp3" },
-      { "midi": 60, "note": "C4", "url": "/samples/rhodes/C4.mp3" },
-      { "midi": 64, "note": "E4", "url": "/samples/rhodes/E4.mp3" },
-      { "midi": 68, "note": "Ab4", "url": "/samples/rhodes/Ab4.mp3" },
-      { "midi": 72, "note": "C5", "url": "/samples/rhodes/C5.mp3" }
-    ],
     "piano": [
-      { "midi": 36, "note": "C2", "url": "/samples/piano/C2.mp3" },
-      { "midi": 40, "note": "E2", "url": "/samples/piano/E2.mp3" },
-      { "midi": 44, "note": "Ab2", "url": "/samples/piano/Ab2.mp3" },
-      { "midi": 48, "note": "C3", "url": "/samples/piano/C3.mp3" },
-      { "midi": 52, "note": "E3", "url": "/samples/piano/E3.mp3" },
-      { "midi": 56, "note": "Ab3", "url": "/samples/piano/Ab3.mp3" },
-      { "midi": 60, "note": "C4", "url": "/samples/piano/C4.mp3" },
-      { "midi": 64, "note": "E4", "url": "/samples/piano/E4.mp3" },
-      { "midi": 68, "note": "Ab4", "url": "/samples/piano/Ab4.mp3" },
-      { "midi": 72, "note": "C5", "url": "/samples/piano/C5.mp3" }
+      {
+        "midi": 36,
+        "note": "C2",
+        "vel": "soft",
+        "url": "/samples/piano/C2_soft.mp3"
+      },
+      {
+        "midi": 36,
+        "note": "C2",
+        "vel": "med",
+        "url": "/samples/piano/C2_med.mp3"
+      },
+      {
+        "midi": 39,
+        "note": "Eb2",
+        "vel": "soft",
+        "url": "/samples/piano/Eb2_soft.mp3"
+      },
+      {
+        "midi": 39,
+        "note": "Eb2",
+        "vel": "med",
+        "url": "/samples/piano/Eb2_med.mp3"
+      },
+      {
+        "midi": 42,
+        "note": "Gb2",
+        "vel": "soft",
+        "url": "/samples/piano/Gb2_soft.mp3"
+      },
+      {
+        "midi": 42,
+        "note": "Gb2",
+        "vel": "med",
+        "url": "/samples/piano/Gb2_med.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "soft",
+        "url": "/samples/piano/A2_soft.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "med",
+        "url": "/samples/piano/A2_med.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "soft",
+        "url": "/samples/piano/C3_soft.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "med",
+        "url": "/samples/piano/C3_med.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "soft",
+        "url": "/samples/piano/Eb3_soft.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "med",
+        "url": "/samples/piano/Eb3_med.mp3"
+      },
+      {
+        "midi": 54,
+        "note": "Gb3",
+        "vel": "soft",
+        "url": "/samples/piano/Gb3_soft.mp3"
+      },
+      {
+        "midi": 54,
+        "note": "Gb3",
+        "vel": "med",
+        "url": "/samples/piano/Gb3_med.mp3"
+      },
+      {
+        "midi": 57,
+        "note": "A3",
+        "vel": "soft",
+        "url": "/samples/piano/A3_soft.mp3"
+      },
+      {
+        "midi": 57,
+        "note": "A3",
+        "vel": "med",
+        "url": "/samples/piano/A3_med.mp3"
+      },
+      {
+        "midi": 60,
+        "note": "C4",
+        "vel": "soft",
+        "url": "/samples/piano/C4_soft.mp3"
+      },
+      {
+        "midi": 60,
+        "note": "C4",
+        "vel": "med",
+        "url": "/samples/piano/C4_med.mp3"
+      },
+      {
+        "midi": 63,
+        "note": "Eb4",
+        "vel": "soft",
+        "url": "/samples/piano/Eb4_soft.mp3"
+      },
+      {
+        "midi": 63,
+        "note": "Eb4",
+        "vel": "med",
+        "url": "/samples/piano/Eb4_med.mp3"
+      },
+      {
+        "midi": 66,
+        "note": "Gb4",
+        "vel": "soft",
+        "url": "/samples/piano/Gb4_soft.mp3"
+      },
+      {
+        "midi": 66,
+        "note": "Gb4",
+        "vel": "med",
+        "url": "/samples/piano/Gb4_med.mp3"
+      },
+      {
+        "midi": 69,
+        "note": "A4",
+        "vel": "soft",
+        "url": "/samples/piano/A4_soft.mp3"
+      },
+      {
+        "midi": 69,
+        "note": "A4",
+        "vel": "med",
+        "url": "/samples/piano/A4_med.mp3"
+      },
+      {
+        "midi": 72,
+        "note": "C5",
+        "vel": "soft",
+        "url": "/samples/piano/C5_soft.mp3"
+      },
+      {
+        "midi": 72,
+        "note": "C5",
+        "vel": "med",
+        "url": "/samples/piano/C5_med.mp3"
+      }
+    ],
+    "rhodes": [
+      {
+        "midi": 33,
+        "note": "A1",
+        "vel": "soft",
+        "tuneCents": -5,
+        "url": "/samples/rhodes/A1_soft.mp3"
+      },
+      {
+        "midi": 44,
+        "note": "Ab2",
+        "vel": "soft",
+        "tuneCents": -8,
+        "url": "/samples/rhodes/Ab2_soft.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "soft",
+        "tuneCents": -10,
+        "url": "/samples/rhodes/Eb3_soft.mp3"
+      },
+      {
+        "midi": 56,
+        "note": "Ab3",
+        "vel": "soft",
+        "tuneCents": -12,
+        "url": "/samples/rhodes/Ab3_soft.mp3"
+      },
+      {
+        "midi": 61,
+        "note": "Db4",
+        "vel": "soft",
+        "tuneCents": -2,
+        "url": "/samples/rhodes/Db4_soft.mp3"
+      },
+      {
+        "midi": 67,
+        "note": "G4",
+        "vel": "soft",
+        "tuneCents": -2,
+        "url": "/samples/rhodes/G4_soft.mp3"
+      },
+      {
+        "midi": 73,
+        "note": "Db5",
+        "vel": "soft",
+        "tuneCents": -5,
+        "url": "/samples/rhodes/Db5_soft.mp3"
+      },
+      {
+        "midi": 33,
+        "note": "A1",
+        "vel": "med",
+        "tuneCents": -5,
+        "url": "/samples/rhodes/A1_med.mp3"
+      },
+      {
+        "midi": 40,
+        "note": "E2",
+        "vel": "med",
+        "tuneCents": -4,
+        "url": "/samples/rhodes/E2_med.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "med",
+        "tuneCents": -2,
+        "url": "/samples/rhodes/A2_med.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "med",
+        "tuneCents": -9,
+        "url": "/samples/rhodes/Eb3_med.mp3"
+      },
+      {
+        "midi": 56,
+        "note": "Ab3",
+        "vel": "med",
+        "tuneCents": -8,
+        "url": "/samples/rhodes/Ab3_med.mp3"
+      },
+      {
+        "midi": 61,
+        "note": "Db4",
+        "vel": "med",
+        "tuneCents": 4,
+        "url": "/samples/rhodes/Db4_med.mp3"
+      },
+      {
+        "midi": 66,
+        "note": "Gb4",
+        "vel": "med",
+        "tuneCents": 7,
+        "url": "/samples/rhodes/Gb4_med.mp3"
+      },
+      {
+        "midi": 71,
+        "note": "B4",
+        "vel": "med",
+        "tuneCents": -5,
+        "url": "/samples/rhodes/B4_med.mp3"
+      },
+      {
+        "midi": 73,
+        "note": "Db5",
+        "vel": "med",
+        "tuneCents": 3,
+        "url": "/samples/rhodes/Db5_med.mp3"
+      }
     ],
     "bass": [
-      { "midi": 28, "note": "E1", "url": "/samples/bass/E1.mp3" },
-      { "midi": 33, "note": "A1", "url": "/samples/bass/A1.mp3" },
-      { "midi": 38, "note": "D2", "url": "/samples/bass/D2.mp3" },
-      { "midi": 43, "note": "G2", "url": "/samples/bass/G2.mp3" },
-      { "midi": 48, "note": "C3", "url": "/samples/bass/C3.mp3" }
+      {
+        "midi": 27,
+        "note": "Eb1",
+        "vel": "soft",
+        "url": "/samples/bass/Eb1_soft.mp3"
+      },
+      {
+        "midi": 27,
+        "note": "Eb1",
+        "vel": "med",
+        "url": "/samples/bass/Eb1_med.mp3"
+      },
+      {
+        "midi": 31,
+        "note": "G1",
+        "vel": "soft",
+        "url": "/samples/bass/G1_soft.mp3"
+      },
+      {
+        "midi": 31,
+        "note": "G1",
+        "vel": "med",
+        "url": "/samples/bass/G1_med.mp3"
+      },
+      {
+        "midi": 34,
+        "note": "Bb1",
+        "vel": "soft",
+        "url": "/samples/bass/Bb1_soft.mp3"
+      },
+      {
+        "midi": 34,
+        "note": "Bb1",
+        "vel": "med",
+        "url": "/samples/bass/Bb1_med.mp3"
+      },
+      {
+        "midi": 38,
+        "note": "D2",
+        "vel": "soft",
+        "url": "/samples/bass/D2_soft.mp3"
+      },
+      {
+        "midi": 38,
+        "note": "D2",
+        "vel": "med",
+        "url": "/samples/bass/D2_med.mp3"
+      },
+      {
+        "midi": 41,
+        "note": "F2",
+        "vel": "soft",
+        "url": "/samples/bass/F2_soft.mp3"
+      },
+      {
+        "midi": 41,
+        "note": "F2",
+        "vel": "med",
+        "url": "/samples/bass/F2_med.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "soft",
+        "url": "/samples/bass/A2_soft.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "med",
+        "url": "/samples/bass/A2_med.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "soft",
+        "url": "/samples/bass/C3_soft.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "med",
+        "url": "/samples/bass/C3_med.mp3"
+      }
     ],
     "shimmer": [
-      { "midi": 60, "note": "C4", "url": "/samples/shimmer/C4.mp3" },
-      { "midi": 65, "note": "F4", "url": "/samples/shimmer/F4.mp3" },
-      { "midi": 70, "note": "Bb4", "url": "/samples/shimmer/Bb4.mp3" },
-      { "midi": 75, "note": "Eb5", "url": "/samples/shimmer/Eb5.mp3" },
-      { "midi": 80, "note": "Ab5", "url": "/samples/shimmer/Ab5.mp3" }
+      {
+        "midi": 60,
+        "note": "C3",
+        "vel": "soft",
+        "url": "/samples/shimmer/C3_soft.mp3"
+      },
+      {
+        "midi": 60,
+        "note": "C3",
+        "vel": "med",
+        "url": "/samples/shimmer/C3_med.mp3"
+      },
+      {
+        "midi": 64,
+        "note": "E3",
+        "vel": "soft",
+        "url": "/samples/shimmer/E3_soft.mp3"
+      },
+      {
+        "midi": 64,
+        "note": "E3",
+        "vel": "med",
+        "url": "/samples/shimmer/E3_med.mp3"
+      },
+      {
+        "midi": 67,
+        "note": "G3",
+        "vel": "soft",
+        "url": "/samples/shimmer/G3_soft.mp3"
+      },
+      {
+        "midi": 67,
+        "note": "G3",
+        "vel": "med",
+        "url": "/samples/shimmer/G3_med.mp3"
+      },
+      {
+        "midi": 71,
+        "note": "B3",
+        "vel": "soft",
+        "url": "/samples/shimmer/B3_soft.mp3"
+      },
+      {
+        "midi": 71,
+        "note": "B3",
+        "vel": "med",
+        "url": "/samples/shimmer/B3_med.mp3"
+      },
+      {
+        "midi": 74,
+        "note": "D4",
+        "vel": "soft",
+        "url": "/samples/shimmer/D4_soft.mp3"
+      },
+      {
+        "midi": 74,
+        "note": "D4",
+        "vel": "med",
+        "url": "/samples/shimmer/D4_med.mp3"
+      },
+      {
+        "midi": 77,
+        "note": "F4",
+        "vel": "soft",
+        "url": "/samples/shimmer/F4_soft.mp3"
+      },
+      {
+        "midi": 77,
+        "note": "F4",
+        "vel": "med",
+        "url": "/samples/shimmer/F4_med.mp3"
+      },
+      {
+        "midi": 81,
+        "note": "A4",
+        "vel": "soft",
+        "url": "/samples/shimmer/A4_soft.mp3"
+      },
+      {
+        "midi": 81,
+        "note": "A4",
+        "vel": "med",
+        "url": "/samples/shimmer/A4_med.mp3"
+      },
+      {
+        "midi": 84,
+        "note": "C5",
+        "vel": "soft",
+        "url": "/samples/shimmer/C5_soft.mp3"
+      },
+      {
+        "midi": 84,
+        "note": "C5",
+        "vel": "med",
+        "url": "/samples/shimmer/C5_med.mp3"
+      },
+      {
+        "midi": 88,
+        "note": "E5",
+        "vel": "soft",
+        "url": "/samples/shimmer/E5_soft.mp3"
+      },
+      {
+        "midi": 88,
+        "note": "E5",
+        "vel": "med",
+        "url": "/samples/shimmer/E5_med.mp3"
+      }
     ]
   },
   "drums": {
-    "kick": "/samples/drums/kick.mp3",
-    "snare": "/samples/drums/snare.mp3",
-    "rim": "/samples/drums/rim.mp3",
-    "hatClosed": "/samples/drums/hat_closed.mp3",
-    "hatOpen": "/samples/drums/hat_open.mp3"
+    "kick": [
+      {
+        "url": "/samples/drums/kick_1.mp3",
+        "vel": "med"
+      },
+      {
+        "url": "/samples/drums/kick_2.mp3",
+        "vel": "med"
+      },
+      {
+        "url": "/samples/drums/kick_3.mp3",
+        "vel": "soft"
+      }
+    ],
+    "snare": [
+      {
+        "url": "/samples/drums/snare_soft_1.mp3",
+        "vel": "soft"
+      },
+      {
+        "url": "/samples/drums/snare_soft_2.mp3",
+        "vel": "soft"
+      },
+      {
+        "url": "/samples/drums/snare_med_1.mp3",
+        "vel": "med"
+      },
+      {
+        "url": "/samples/drums/snare_med_2.mp3",
+        "vel": "med"
+      }
+    ],
+    "rim": [
+      {
+        "url": "/samples/drums/rim_1.mp3",
+        "vel": "med"
+      },
+      {
+        "url": "/samples/drums/rim_2.mp3",
+        "vel": "med"
+      }
+    ],
+    "hatClosed": [
+      {
+        "url": "/samples/drums/hat_closed_soft_1.mp3",
+        "vel": "soft"
+      },
+      {
+        "url": "/samples/drums/hat_closed_soft_2.mp3",
+        "vel": "soft"
+      },
+      {
+        "url": "/samples/drums/hat_closed_med_1.mp3",
+        "vel": "med"
+      },
+      {
+        "url": "/samples/drums/hat_closed_med_2.mp3",
+        "vel": "med"
+      }
+    ],
+    "hatOpen": [
+      {
+        "url": "/samples/drums/hat_open_1.mp3",
+        "vel": "med"
+      },
+      {
+        "url": "/samples/drums/hat_open_2.mp3",
+        "vel": "med"
+      }
+    ],
+    "shaker": [
+      {
+        "url": "/samples/drums/shaker_1.mp3",
+        "vel": "med"
+      },
+      {
+        "url": "/samples/drums/shaker_2.mp3",
+        "vel": "med"
+      }
+    ]
   }
 }

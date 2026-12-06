@@ -1,25 +1,51 @@
 export type SampleInstrument = 'rhodes' | 'piano' | 'bass' | 'shimmer';
-export type SampleDrum = 'kick' | 'snare' | 'rim' | 'hatClosed' | 'hatOpen';
+export type SampleDrum = 'kick' | 'snare' | 'rim' | 'hatClosed' | 'hatOpen' | 'shaker';
+export type SampleVelocityTier = 'soft' | 'med';
 
 interface ManifestInstrumentEntry {
   midi: number;
   note: string;
   url: string;
+  vel?: SampleVelocityTier;
+  tuneCents?: number;
+}
+
+interface ManifestDrumEntry {
+  url: string;
+  vel?: SampleVelocityTier;
 }
 
 interface SampleManifest {
   version: number;
   instruments?: Partial<Record<SampleInstrument, ManifestInstrumentEntry[]>>;
-  drums?: Partial<Record<SampleDrum, string>>;
+  drums?: Partial<Record<SampleDrum, string | ManifestDrumEntry[]>>;
 }
 
 interface DecodedInstrumentSample {
   midi: number;
   note: string;
+  vel: SampleVelocityTier;
+  tuneCents: number;
+  buffer: AudioBuffer;
+}
+
+interface DecodedDrumSample {
+  vel: SampleVelocityTier;
   buffer: AudioBuffer;
 }
 
 const MANIFEST_URL = '/samples/manifest.json';
+
+/**
+ * Calibrates studio-normalized (-5.5 to -9.5 dBFS peak) v2 heirloom samples to match
+ * Sone's mix bus gain staging (previously calibrated for -21 dBFS FluidR3 GM MP3s).
+ */
+const V2_INSTRUMENT_GAIN_TRIM: Record<SampleInstrument, number> = {
+  piano: 0.82,
+  rhodes: 0.56,
+  bass: 0.78,
+  shimmer: 0.54,
+};
 
 function resolveAssetUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
@@ -31,11 +57,12 @@ function resolveAssetUrl(path: string): string {
 }
 
 /**
- * Lazy in-memory micro-sample kit loader and polyphonic pitch-shifted playback engine.
+ * Lazy in-memory studio heirloom sample loader and polyphonic pitch-shifted playback engine (v2).
  *
- * Fetches `/samples/manifest.json` on demand, decodes AudioBuffers into RAM, and falls back
- * gracefully (returning `false` from playNote / playDrum) whenever samples are still loading
- * or unavailable so synths never produce silence or errors.
+ * Supports:
+ * - Multi-velocity melodic sample pools (`soft` pp vs `med` mp/mf) with SFZ concert-pitch `tuneCents`
+ * - Non-repeating round-robin + velocity-tiered studio drum pools (eliminating machine-gun fatigue)
+ * - 100% backward compatibility with manifest v1 and graceful synth fallback while decoding
  */
 export class SampleLoader {
   private readonly ctx: AudioContext;
@@ -45,8 +72,17 @@ export class SampleLoader {
     bass: [],
     shimmer: [],
   };
-  private readonly drums: Partial<Record<SampleDrum, AudioBuffer>> = {};
+  private readonly drums: Record<SampleDrum, DecodedDrumSample[]> = {
+    kick: [],
+    snare: [],
+    rim: [],
+    hatClosed: [],
+    hatOpen: [],
+    shaker: [],
+  };
+  private readonly lastDrumIndex: Partial<Record<string, number>> = {};
 
+  private manifestVersion = 1;
   private loadPromise: Promise<boolean> | null = null;
   private abortController: AbortController | null = null;
   private loaded = false;
@@ -65,7 +101,7 @@ export class SampleLoader {
   }
 
   hasDrum(kind: SampleDrum): boolean {
-    return this.drums[kind] !== undefined;
+    return this.drums[kind].length > 0;
   }
 
   load(onLoaded?: () => void): Promise<boolean> {
@@ -101,6 +137,7 @@ export class SampleLoader {
 
       const manifest = (await res.json()) as SampleManifest;
       if (!manifest || typeof manifest !== 'object') return false;
+      this.manifestVersion = typeof manifest.version === 'number' ? manifest.version : 1;
 
       const tasks: Promise<void>[] = [];
 
@@ -121,12 +158,19 @@ export class SampleLoader {
           ) {
             continue;
           }
+          const vel: SampleVelocityTier = entry.vel === 'soft' ? 'soft' : 'med';
+          const tuneCents =
+            typeof entry.tuneCents === 'number' && Number.isFinite(entry.tuneCents)
+              ? entry.tuneCents
+              : 0;
           tasks.push(
             this.decodeUrl(entry.url, controller.signal).then((buffer) => {
               if (!buffer || this.disposed) return;
               this.instruments[inst].push({
                 midi: entry.midi,
                 note: entry.note,
+                vel,
+                tuneCents,
                 buffer,
               });
             })
@@ -140,16 +184,28 @@ export class SampleLoader {
         'rim',
         'hatClosed',
         'hatOpen',
+        'shaker',
       ];
       for (const drum of drumNames) {
-        const url = manifest.drums?.[drum];
-        if (typeof url !== 'string' || !url) continue;
-        tasks.push(
-          this.decodeUrl(url, controller.signal).then((buffer) => {
-            if (!buffer || this.disposed) return;
-            this.drums[drum] = buffer;
-          })
-        );
+        const raw = manifest.drums?.[drum];
+        if (!raw) continue;
+        const list: ManifestDrumEntry[] =
+          typeof raw === 'string'
+            ? [{ url: raw, vel: 'med' }]
+            : Array.isArray(raw)
+              ? raw
+              : [];
+
+        for (const item of list) {
+          if (!item || typeof item.url !== 'string' || !item.url) continue;
+          const vel: SampleVelocityTier = item.vel === 'soft' ? 'soft' : 'med';
+          tasks.push(
+            this.decodeUrl(item.url, controller.signal).then((buffer) => {
+              if (!buffer || this.disposed) return;
+              this.drums[drum].push({ vel, buffer });
+            })
+          );
+        }
       }
 
       await Promise.allSettled(tasks);
@@ -165,7 +221,7 @@ export class SampleLoader {
         this.instruments.piano.length +
         this.instruments.bass.length +
         this.instruments.shimmer.length +
-        Object.keys(this.drums).length;
+        drumNames.reduce((acc, d) => acc + this.drums[d].length, 0);
 
       this.loaded = decodedCount > 0;
       if (this.loaded) {
@@ -200,10 +256,34 @@ export class SampleLoader {
     }
   }
 
+  private pickInstrumentSample(
+    instrument: SampleInstrument,
+    midi: number,
+    velNorm: number
+  ): DecodedInstrumentSample | null {
+    const all = this.instruments[instrument];
+    if (all.length === 0) return null;
+
+    // Select preferred velocity tier when multi-velocity layers are present
+    const wantSoft = velNorm < 0.54;
+    const tierPool = all.filter((s) => (wantSoft ? s.vel === 'soft' : s.vel === 'med'));
+    const pool = tierPool.length > 0 ? tierPool : all;
+
+    let nearest = pool[0];
+    let minDiff = Math.abs(midi - nearest.midi);
+    for (let i = 1; i < pool.length; i++) {
+      const diff = Math.abs(midi - pool[i].midi);
+      if (diff < minDiff) {
+        minDiff = diff;
+        nearest = pool[i];
+      }
+    }
+    return nearest;
+  }
+
   /**
-   * Plays a pitch-shifted melodic sample from the nearest stored MIDI sample.
-   * Uses velocity-sensitive attack softening & optional warm low-pass rolloff on soft hits
-   * so single-layer samples feel dynamically expressive rather than brittle.
+   * Plays a pitch-shifted melodic sample from the nearest stored MIDI sample and velocity layer.
+   * Applies SFZ concert-pitch `tuneCents` + calibrated studio headroom + soft-touch bloom.
    * Returns `true` if scheduled from decoded sample, or `false` to trigger synth fallback.
    */
   playNote(
@@ -217,51 +297,43 @@ export class SampleLoader {
     velocityNorm = 0.72
   ): boolean {
     if (this.disposed) return false;
-    const pool = this.instruments[instrument];
-    if (pool.length === 0) return false;
-
-    let nearest = pool[0];
-    let minDiff = Math.abs(midi - nearest.midi);
-    for (let i = 1; i < pool.length; i++) {
-      const diff = Math.abs(midi - pool[i].midi);
-      if (diff < minDiff) {
-        minDiff = diff;
-        nearest = pool[i];
-      }
-    }
+    const vel = Math.min(1, Math.max(0.1, Number.isFinite(velocityNorm) ? velocityNorm : 0.72));
+    const nearest = this.pickInstrumentSample(instrument, midi, vel);
+    if (!nearest) return false;
 
     const startTime = Math.max(this.ctx.currentTime, time);
     const playbackRate = Math.pow(2, (midi - nearest.midi) / 12);
-    const safeGain = Math.max(0.0001, gain);
+    const v2Trim = this.manifestVersion >= 2 ? V2_INSTRUMENT_GAIN_TRIM[instrument] : 1.0;
+    const safeGain = Math.max(0.0001, gain * v2Trim);
     const safeDuration = Math.max(0.08, duration);
-    const vel = Math.min(1, Math.max(0.1, Number.isFinite(velocityNorm) ? velocityNorm : 0.72));
 
     const src = this.ctx.createBufferSource();
     src.buffer = nearest.buffer;
     src.playbackRate.setValueAtTime(playbackRate, startTime);
-    if (detuneCents !== 0 && Number.isFinite(detuneCents)) {
-      src.detune.setValueAtTime(detuneCents, startTime);
+    const totalDetune =
+      (Number.isFinite(detuneCents) ? detuneCents : 0) + nearest.tuneCents;
+    if (totalDetune !== 0) {
+      src.detune.setValueAtTime(totalDetune, startTime);
     }
 
     const env = this.ctx.createGain();
     const baseAttack =
       instrument === 'shimmer'
-        ? 0.025
+        ? 0.016
         : instrument === 'piano'
-          ? 0.011
+          ? 0.009
           : instrument === 'bass'
-            ? 0.01
-            : 0.01;
-    // Soft hits bloom slightly more gently without blurring note clarity
-    const attack = baseAttack * (1.3 - 0.45 * vel);
+            ? 0.009
+            : 0.009;
+    const attack = baseAttack * (1.25 - 0.35 * vel);
     const release =
       instrument === 'shimmer'
-        ? 0.8
+        ? 0.95
         : instrument === 'bass'
-          ? 0.16
+          ? 0.2
           : instrument === 'piano'
-            ? 0.48
-            : 0.38;
+            ? 0.62
+            : 0.48;
     const effectiveBufferSec = nearest.buffer.duration / Math.max(0.25, playbackRate);
     const noteEnd = Math.min(startTime + safeDuration + release, startTime + effectiveBufferSec);
     const releaseStart = Math.max(startTime + attack + 0.02, noteEnd - release);
@@ -271,15 +343,18 @@ export class SampleLoader {
     env.gain.setValueAtTime(safeGain, releaseStart);
     env.gain.exponentialRampToValueAtTime(0.0001, Math.max(releaseStart + 0.03, noteEnd));
 
-    // Gentle velocity-to-timbre softening only on genuinely soft (pp) touches, preserving open clarity
-    const needsSoftLp = instrument !== 'bass' && vel < 0.58;
+    // With real multi-velocity studio samples (v2), only apply a whisper-subtle LP on ultra-soft pp notes
+    const needsSoftLp =
+      instrument !== 'bass' &&
+      (this.manifestVersion >= 2 ? vel < 0.34 : vel < 0.58);
     let softLp: BiquadFilterNode | null = null;
     if (needsSoftLp) {
       softLp = this.ctx.createBiquadFilter();
       softLp.type = 'lowpass';
-      const minCut = instrument === 'shimmer' ? 3000 : 2500;
-      const maxCut = instrument === 'shimmer' ? 7600 : 6800;
-      const cut = minCut * Math.pow(maxCut / minCut, vel / 0.58);
+      const minCut = instrument === 'shimmer' ? 3600 : 3000;
+      const maxCut = instrument === 'shimmer' ? 8400 : 7200;
+      const frac = this.manifestVersion >= 2 ? vel / 0.34 : vel / 0.58;
+      const cut = minCut * Math.pow(maxCut / minCut, frac);
       softLp.frequency.setValueAtTime(cut, startTime);
       softLp.Q.setValueAtTime(0.55, startTime);
       src.connect(softLp);
@@ -302,8 +377,7 @@ export class SampleLoader {
   }
 
   /**
-   * Plays a decoded acoustic drum one-shot sample with optional transient/tone softening
-   * to prevent machine-gun ear fatigue across long sessions.
+   * Plays a decoded studio drum hit using true non-repeating round-robin + velocity tier selection.
    */
   playDrum(
     kind: SampleDrum,
@@ -311,24 +385,40 @@ export class SampleLoader {
     gain: number,
     dest: AudioNode,
     playbackRate = 1,
-    toneLpHz?: number
+    toneLpHz?: number,
+    velocityNorm = 0.72
   ): boolean {
     if (this.disposed) return false;
-    const buffer = this.drums[kind];
-    if (!buffer) return false;
+    const all = this.drums[kind];
+    if (all.length === 0) return false;
+
+    const wantSoft = velocityNorm < 0.45;
+    const tierPool = all.filter((d) => (wantSoft ? d.vel === 'soft' : d.vel === 'med'));
+    const pool = tierPool.length > 0 ? tierPool : all;
+
+    // Non-repeating round-robin index selection
+    const rrKey = `${kind}:${wantSoft ? 'soft' : 'med'}`;
+    const prevIdx = this.lastDrumIndex[rrKey] ?? -1;
+    let nextIdx = 0;
+    if (pool.length === 2) {
+      nextIdx = prevIdx === 0 ? 1 : 0;
+    } else if (pool.length > 2) {
+      nextIdx = (prevIdx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+    }
+    this.lastDrumIndex[rrKey] = nextIdx;
+    const chosen = pool[nextIdx];
 
     const startTime = Math.max(this.ctx.currentTime, time);
     const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = chosen.buffer;
     if (playbackRate !== 1 && Number.isFinite(playbackRate) && playbackRate > 0.25) {
       src.playbackRate.setValueAtTime(playbackRate, startTime);
     }
 
     const env = this.ctx.createGain();
     const safeGain = Math.max(0.0001, gain);
-    // Tiny 2.5ms anti-click micro-attack cushions brittle sample transients without losing pocket
     env.gain.setValueAtTime(0.0001, startTime);
-    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.0025);
+    env.gain.linearRampToValueAtTime(safeGain, startTime + 0.002);
 
     let lp: BiquadFilterNode | null = null;
     if (toneLpHz !== undefined && Number.isFinite(toneLpHz) && toneLpHz > 80) {
@@ -368,10 +458,11 @@ export class SampleLoader {
     this.instruments.piano.length = 0;
     this.instruments.bass.length = 0;
     this.instruments.shimmer.length = 0;
-    delete this.drums.kick;
-    delete this.drums.snare;
-    delete this.drums.rim;
-    delete this.drums.hatClosed;
-    delete this.drums.hatOpen;
+    this.drums.kick.length = 0;
+    this.drums.snare.length = 0;
+    this.drums.rim.length = 0;
+    this.drums.hatClosed.length = 0;
+    this.drums.hatOpen.length = 0;
+    this.drums.shaker.length = 0;
   }
 }

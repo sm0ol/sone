@@ -84,8 +84,14 @@ function collectSampleMap(needs) {
     for (const entries of Object.values(manifest.instruments ?? {})) {
       for (const e of entries) addFile(e.url);
     }
-    for (const url of Object.values(manifest.drums ?? {})) {
-      addFile(url);
+    for (const val of Object.values(manifest.drums ?? {})) {
+      if (typeof val === 'string') {
+        addFile(val);
+      } else if (Array.isArray(val)) {
+        for (const item of val) {
+          if (item && typeof item.url === 'string') addFile(item.url);
+        }
+      }
     }
     if (needs.includes('rain')) addFile('/samples/atmosphere/rain.mp3');
     if (needs.includes('vinyl')) addFile('/samples/atmosphere/vinyl.mp3');
