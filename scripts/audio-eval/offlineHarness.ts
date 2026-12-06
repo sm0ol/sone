@@ -236,6 +236,9 @@ async function run(): Promise<void> {
     const binaural = new BinauralEngine(audioCtx);
     binaural.output.connect(mixMasterGain);
     binaural.start(config.binaural, 196, false);
+    if (typeof spec.simulatedElapsedHours === 'number' && spec.simulatedElapsedHours > 0) {
+      binaural.stepEvolution(spec.simulatedElapsedHours * 3600);
+    }
   } else {
     const noiseMixer = new NoiseMixer(audioCtx);
     noiseMixer.output.connect(noiseBusGain);
@@ -310,6 +313,11 @@ async function run(): Promise<void> {
       });
       neuralDsp.start(config.neural);
       binaural.start(config.binaural, keyCtx.rootHz, source === 'ambient' || volume < 0.28);
+      const baseElapsedSec = (spec.simulatedElapsedHours ?? 0) * 3600;
+      if (baseElapsedSec > 0) {
+        binaural.stepEvolution(baseElapsedSec);
+        neuralDsp.stepEvolution(baseElapsedSec);
+      }
 
       scheduleSteps(0.05, (snapT) => {
         ambientSynth?.tick(ambientGain > 0.01, lofiAudible);
@@ -319,7 +327,9 @@ async function run(): Promise<void> {
           maybeTick.call(noiseMixer);
         }
         if (Math.round(snapT * 20) % 10 === 0) {
-          noiseMixer.stepMeander(snapT);
+          noiseMixer.stepMeander(baseElapsedSec + snapT);
+          binaural.stepEvolution(baseElapsedSec + snapT);
+          neuralDsp.stepEvolution(baseElapsedSec + snapT);
         }
       });
     } else {

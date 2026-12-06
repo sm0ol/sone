@@ -756,6 +756,8 @@ export class OpenBrainAudioEngine {
     this.ambientSynth?.setMacroState(openness, density, padRichness);
     this.lofiSynth?.setMacroState(openness, density);
     this.noiseMixer?.stepMeander(this.macroElapsedSec);
+    this.binaural?.stepEvolution(this.sessionPlayAgeSec);
+    this.neuralDsp?.stepEvolution(this.sessionPlayAgeSec);
 
     if (current.label !== this.macroPhaseLabel) {
       this.macroPhaseLabel = current.label;
@@ -1210,6 +1212,14 @@ export class OpenBrainAudioEngine {
         harmony.rootHz,
         shouldAutoTuckBinaural(this.config)
       );
+      // Couple 3-band Neural AM gently to the Brainwave Session Arc (clamped inside 4-24 Hz sweet spot)
+      if (next.active) {
+        const ratio = next.targetBeatHz > 0 ? next.currentBeatHz / next.targetBeatHz : 1;
+        const arcNeuralHz = clamp(this.config.neural.modRateHz * ratio, 4, 24);
+        this.neuralDsp?.setSessionArcRate(arcNeuralHz);
+      } else {
+        this.neuralDsp?.setSessionArcRate(null);
+      }
     }
 
     if (phaseChanged || beatChanged || progressChanged) {

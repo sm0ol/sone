@@ -58,13 +58,18 @@ export class NeuralDspRack {
   private readonly musicRightCosDepth: GainNode;
   private readonly musicRightSinDepth: GainNode;
 
-  // Slow 0.12 Hz spatial pan drift on Presence Band only
-  private readonly panLfo: OscillatorNode;
-  private readonly panLfoDepth: GainNode;
+  // Dual-irrational slow spatial pan drift on Presence Band only (zero 8.33s periodic ping-pong)
+  private readonly panLfoA: OscillatorNode;
+  private readonly panLfoADepth: GainNode;
+  private readonly panLfoB: OscillatorNode;
+  private readonly panLfoBDepth: GainNode;
 
   private started = false;
   private disposed = false;
   private bypassed = false;
+  private evolutionDepthScale = 1.0;
+  private evolutionRateOffsetHz = 0;
+  private arcRateOverrideHz: number | null = null;
 
   private config: NeuralDspConfig = {
     enabled: true,
@@ -185,13 +190,20 @@ export class NeuralDspRack {
     this.musicRightSinDepth = ctx.createGain();
     this.musicRightSinDepth.gain.value = 0;
 
-    // Slow 0.12 Hz spatial pan drift
-    this.panLfo = ctx.createOscillator();
-    this.panLfo.type = 'sine';
-    this.panLfo.frequency.value = 0.12;
+    // Dual-irrational spatial pan drift (0.083 Hz + 0.137 Hz)
+    this.panLfoA = ctx.createOscillator();
+    this.panLfoA.type = 'sine';
+    this.panLfoA.frequency.value = 0.083;
 
-    this.panLfoDepth = ctx.createGain();
-    this.panLfoDepth.gain.value = 0;
+    this.panLfoADepth = ctx.createGain();
+    this.panLfoADepth.gain.value = 0;
+
+    this.panLfoB = ctx.createOscillator();
+    this.panLfoB.type = 'sine';
+    this.panLfoB.frequency.value = 0.137;
+
+    this.panLfoBDepth = ctx.createGain();
+    this.panLfoBDepth.gain.value = 0;
 
     // Wire Dry Bypass path
     this.inputNode.connect(this.dryBypassGain);
@@ -235,9 +247,11 @@ export class NeuralDspRack {
     this.lfoSin.connect(this.musicRightSinDepth);
     this.musicRightSinDepth.connect(this.midRightVca.gain);
 
-    // Wire slow stereo drift LFO to Presence Band StereoPanner
-    this.panLfo.connect(this.panLfoDepth);
-    this.panLfoDepth.connect(this.midPanner.pan);
+    // Wire dual-irrational slow stereo drift LFOs to Presence Band StereoPanner
+    this.panLfoA.connect(this.panLfoADepth);
+    this.panLfoADepth.connect(this.midPanner.pan);
+    this.panLfoB.connect(this.panLfoBDepth);
+    this.panLfoBDepth.connect(this.midPanner.pan);
   }
 
   get input(): AudioNode {
@@ -260,7 +274,8 @@ export class NeuralDspRack {
       // Start both quadrature LFOs at the exact same timestamp to lock phase permanently
       this.lfoCos.start(now);
       this.lfoSin.start(now);
-      this.panLfo.start(now);
+      this.panLfoA.start(now);
+      this.panLfoB.start(now);
       this.started = true;
     }
 
@@ -307,15 +322,58 @@ export class NeuralDspRack {
     smoothParam(this.dryBypassGain.gain, this.bypassed ? 1 : 0, now, tau);
   }
 
-  private applyParameters(): void {
-    const now = this.ctx.currentTime;
-    const tau = 0.055;
+  /**
+   * Non-mutating Brainwave Session Arc rate lock (pass null to restore user config modRateHz).
+   */
+  setSessionArcRate(rateHz: number | null): void {
+    if (this.disposed) return;
+    const next = rateHz !== null && Number.isFinite(rateHz) ? clamp(rateHz, 2.5, 36) : null;
+    if (next === this.arcRateOverrideHz) return;
+    this.arcRateOverrideHz = next;
+    if (this.started) {
+      this.applyParameters(0.35);
+    }
+  }
 
-    const rate = clamp(this.config.modRateHz, 1, 40);
+  /**
+   * Called slowly (~2 Hz) by the Macro-Director across multi-hour sessions.
+   * Adds subtle organic AM depth breathing (0.84x..1.08x) and tiny in-band micro-rate drift
+   * (+/- 0.22 Hz) to prevent cortical habituation and break rigid mechanical tempo-grid locks.
+   */
+  stepEvolution(elapsedSec: number): void {
+    if (this.disposed || !this.started || !this.config.enabled) return;
+    const t = Math.max(0, Number.isFinite(elapsedSec) ? elapsedSec : 0);
+    const depthWave = 0.6 * Math.sin(t * 0.037) + 0.4 * Math.cos(t * 0.021);
+    const nextScale = 0.96 + depthWave * 0.12; // 0.84 .. 1.08
+    const rateWave = Math.sin(t * 0.053);
+    const maxDrift = Math.min(0.24, this.config.modRateHz * 0.02);
+    const nextOffset = rateWave * maxDrift;
+
+    if (
+      Math.abs(nextScale - this.evolutionDepthScale) < 0.008 &&
+      Math.abs(nextOffset - this.evolutionRateOffsetHz) < 0.015
+    ) {
+      return;
+    }
+
+    this.evolutionDepthScale = nextScale;
+    this.evolutionRateOffsetHz = nextOffset;
+    this.applyParameters(0.6);
+  }
+
+  private applyParameters(tau = 0.055): void {
+    const now = this.ctx.currentTime;
+
+    const baseRate = this.arcRateOverrideHz ?? this.config.modRateHz;
+    const rate = clamp(baseRate + this.evolutionRateOffsetHz, 1, 40);
     const depth = this.config.enabled ? clamp(this.config.depth, 0, 1) : 0;
 
-    // Smooth perceptual curve: 40% NEL ~7.6% shimmer, 75% NEL ~16.7%, 100% NEL = 24% max
-    const m = Math.pow(depth, 1.25) * MAX_MUSIC_MOD_INDEX;
+    // Smooth perceptual curve with organic multi-minute breathing, strictly capped <= 24% max
+    const m = clamp(
+      Math.pow(depth, 1.25) * MAX_MUSIC_MOD_INDEX * this.evolutionDepthScale,
+      0,
+      MAX_MUSIC_MOD_INDEX
+    );
     // Exact RMS loudness normalization for pure sine/cosine AM: RMS(base*(1 + m*cos(wt))) = 1.0
     const baseGain = 1 / Math.sqrt(1 + 0.5 * m * m);
     const modAmp = baseGain * m;
@@ -333,9 +391,9 @@ export class NeuralDspRack {
     smoothParam(this.musicRightCosDepth.gain, modAmp * Math.cos(phaseOffset), now, tau);
     smoothParam(this.musicRightSinDepth.gain, modAmp * Math.sin(phaseOffset), now, tau);
 
-    // Subtle 0.12 Hz stereo pan drift on Presence Band only
-    const panSwing = useSpatial ? 0.18 : 0;
-    smoothParam(this.panLfoDepth.gain, panSwing, now, 0.08);
+    // Dual-irrational stereo pan drift on Presence Band only (combined swing <= +/- 0.18)
+    smoothParam(this.panLfoADepth.gain, useSpatial ? 0.11 : 0, now, 0.08);
+    smoothParam(this.panLfoBDepth.gain, useSpatial ? 0.07 : 0, now, 0.08);
   }
 
   dispose(): void {
@@ -346,7 +404,8 @@ export class NeuralDspRack {
       try {
         this.lfoCos.stop();
         this.lfoSin.stop();
-        this.panLfo.stop();
+        this.panLfoA.stop();
+        this.panLfoB.stop();
       } catch {
         // Already stopped
       }
@@ -375,8 +434,10 @@ export class NeuralDspRack {
     this.musicLeftCosDepth.disconnect();
     this.musicRightCosDepth.disconnect();
     this.musicRightSinDepth.disconnect();
-    this.panLfo.disconnect();
-    this.panLfoDepth.disconnect();
+    this.panLfoA.disconnect();
+    this.panLfoADepth.disconnect();
+    this.panLfoB.disconnect();
+    this.panLfoBDepth.disconnect();
     this.outputNode.disconnect();
   }
 }
