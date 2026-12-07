@@ -1,0 +1,55 @@
+# Sone
+
+> Sone is a free, open-source focus and white noise player for the web, macOS, and iOS. It generates binaural beats, ten ambient sound layers, and ambient and lo-fi music on your own device. It needs no account, shows no ads, collects no tracking data, and works offline.
+
+## Core facts
+
+- Free and MIT-licensed. There is no paid tier and no subscription.
+- No account, no ads, and no tracking.
+- Plays offline. The web app installs as a PWA and caches its audio engine and samples. The macOS and iOS apps need no connection.
+- No AI audio. Sound comes from procedural WebAudio synthesis, music-theory voice leading, and open-licensed (CC0 or CC-BY) instrument and field recordings.
+- Binaural beats use two stereo sine oscillators and need headphones. Over speakers, Sone switches to soft isochronic pulses.
+- Noise layers avoid loop seams. Brown, pink, and white noise mix two uncorrelated streams. Recorded layers crossfade to a new random point every 8 to 16 seconds.
+- Sone is a focus and relaxation tool. It is not a medical device and makes no treatment claims.
+
+## Listening modes
+
+- Pure (0 Hz): atmosphere and noise only, with no music or beats.
+- Drift (8 Hz): calm ambient pads with an alpha-range beat, for rest and reset.
+- Steady (14 Hz): sustained focus soundscape for deep work.
+- Pulse (18 Hz): beta entrainment with rhythmic lo-fi, for starting hard tasks.
+- Lucid (40 Hz): gamma beat with upper-harmonic amplitude modulation, for alert work.
+
+## Instant sound generators
+
+Each page opens the player with a preset already loaded.
+
+- [Brown noise](https://sone.audio/brown-noise): continuous brown noise with a 6 dB per octave roll-off, with no loops or ads.
+- [40 Hz gamma](https://sone.audio/40hz-gamma): 40 Hz gamma binaural beats with upper-harmonic amplitude modulation and an isochronic speaker fallback.
+- [ADHD focus](https://sone.audio/adhd-focus): 18 Hz beta entrainment under lo-fi and brown noise, with no account.
+- [Rain](https://sone.audio/rain): continuous rain over a soft brown noise bed, with no loop seams.
+- [Binaural beats](https://sone.audio/binaural-beats): binaural beats from 1 Hz delta to 45 Hz gamma with Harmonic Carrier Lock.
+- [Pomodoro](https://sone.audio/pomodoro): a 25 minute focus block and 5 minute break with session-arc audio and a drift-free timer.
+- [Sleep](https://sone.audio/sleep): a 45 minute countdown with Drift mode audio and an automatic volume fade.
+- [White noise](https://sone.audio/white-noise): flat-spectrum white noise with equal energy per Hz, for masking office and traffic sound.
+- [Pink noise](https://sone.audio/pink-noise): pink noise with a 3 dB per octave roll-off, softer than white and brighter than brown.
+- [Ocean waves](https://sone.audio/ocean-waves): continuous ocean surf with a light breeze and no loop seams.
+- [Fireplace](https://sone.audio/fireplace): crackling hearth ambience with random ember ticks.
+- [Thunderstorm](https://sone.audio/thunderstorm): distant low-frequency thunder over continuous rain.
+- [Wind](https://sone.audio/wind): slow stereo wind gusts, low-fatigue and continuous.
+- [Vinyl crackle](https://sone.audio/vinyl-crackle): warm record surface texture with soft-clipped pops.
+- [Singing bowl](https://sone.audio/singing-bowl): a synthesized bronze bowl with inharmonic overtones over a 136.1 Hz fundamental.
+
+## Platforms and channels
+
+- Web PWA: [sone.audio](https://sone.audio/) runs in any modern browser and works offline.
+- macOS: native Swift desktop app with menu-bar controls and call auto-pause. Download from [GitHub releases](https://github.com/sm0ol/sone/releases).
+- iOS: native app with Lock Screen Live Activities and Home Screen widgets (App Store release pending).
+- Notion: a compact embed player at [sone.audio/embed](https://sone.audio/embed?mode=focus&sky=day). Add `?sky=moonlit` for dark dashboards.
+- YouTube: multi-hour sessions without mid-roll ads at [@hearsone](https://www.youtube.com/@hearsone).
+- Source: [github.com/sm0ol/sone](https://github.com/sm0ol/sone).
+- Contact: hello@sone.audio
+
+## Optional
+
+- [About Sone](https://sone.audio/about): modes, platforms, and common questions.

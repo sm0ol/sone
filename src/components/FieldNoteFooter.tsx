@@ -48,9 +48,42 @@ export function FieldNoteFooter({ route, onNavigate }: FieldNoteFooterProps) {
           </p>
         ))}
 
+        {route.faq.length > 0 ? (
+          <div className="mt-6">
+            {route.faq.map((entry) => (
+              <details
+                key={entry.question}
+                className="group border-b border-[var(--rule)]/50 py-3"
+              >
+                <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer flex items-baseline justify-between gap-4 select-none">
+                  <span className="font-display text-[1.1rem] leading-snug text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
+                    {entry.question}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="font-mono-tech text-xs text-[var(--ink-faint)] shrink-0 group-open:hidden"
+                  >
+                    +
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="font-mono-tech text-xs text-[var(--ink-faint)] shrink-0 hidden group-open:inline"
+                  >
+                    {'\u2212'}
+                  </span>
+                </summary>
+
+                <p className="font-display text-[1.03rem] leading-[1.6] text-[var(--ink-muted)] mt-2 mb-0">
+                  {entry.answer}
+                </p>
+              </details>
+            ))}
+          </div>
+        ) : null}
+
         <nav
           aria-label="Presets and about"
-          className="flex flex-wrap gap-x-4 gap-y-2 mt-5 font-mono-tech text-xs"
+          className="flex flex-wrap gap-x-5 gap-y-2.5 mt-8 font-mono-tech text-xs"
         >
           {SEO_ROUTES.map((item) => {
             const isActive = item.slug === route.slug;
