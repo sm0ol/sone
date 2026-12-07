@@ -1889,6 +1889,7 @@ export function App() {
     setMasterVolume: (volume: number) => void;
     togglePomodoro: () => void;
     startPomodoro: (minutes?: number) => void;
+    startTimer: (timerMode: TimerMode, minutes?: number) => void;
     openLab: () => void;
     setTab: (tab: NativeIOSTab) => void;
     scrollToTop: () => void;
@@ -1905,6 +1906,7 @@ export function App() {
     setMasterVolume: () => {},
     togglePomodoro: () => {},
     startPomodoro: () => {},
+    startTimer: () => {},
     openLab: () => {},
     setTab: () => {},
     scrollToTop: () => {},
@@ -2000,6 +2002,16 @@ export function App() {
       timerSetDuration(minutes);
       timerStart();
     },
+    startTimer: (timerMode: TimerMode, minutes?: number) => {
+      setTimerHeld(false);
+      timerSetMode(timerMode);
+      if (timerMode !== 'infinite' && typeof minutes === 'number' && minutes >= 1) {
+        timerSetDuration(minutes);
+      }
+      if (timerMode !== 'infinite') {
+        timerStart();
+      }
+    },
     openLab: () => {
       if (isIOSNative) {
         transitionToIosTab('lab');
@@ -2049,6 +2061,8 @@ export function App() {
       setMasterVolume: (volume) => macActionsRef.current.setMasterVolume(volume),
       togglePomodoro: () => macActionsRef.current.togglePomodoro(),
       startPomodoro: (minutes) => macActionsRef.current.startPomodoro(minutes),
+      startTimer: (timerMode, minutes) =>
+        macActionsRef.current.startTimer(timerMode, minutes),
       openLab: () => macActionsRef.current.openLab(),
       setTab: (tab) => macActionsRef.current.setTab(tab),
       scrollToTop: () => macActionsRef.current.scrollToTop(),

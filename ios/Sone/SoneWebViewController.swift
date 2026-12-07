@@ -68,19 +68,31 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         callBridge("nextVariation()")
     }
 
-    func startMode(_ mode: String, enablePomodoro: Bool) {
+    func startMode(_ mode: String, enablePomodoro: Bool, timerMode: String? = nil, timerMinutes: Int? = nil) {
         let allowed = Set(["pure", "relax", "focus", "adhd-beta", "adhd-gamma"])
         let safeMode = allowed.contains(mode) ? mode : "focus"
-        let pomoJs = (enablePomodoro && safeMode != "pure")
-            ? "if (window.__soneBridge.startPomodoro) { window.__soneBridge.startPomodoro(25); }"
-            : ""
+        let timerJs: String
+        if safeMode == "pure" {
+            timerJs = ""
+        } else if let explicitTimer = timerMode, ["infinite", "countdown", "pomodoro"].contains(explicitTimer) {
+            if let mins = timerMinutes, mins >= 1 {
+                timerJs = "if (window.__soneBridge.startTimer) { window.__soneBridge.startTimer('\(explicitTimer)', \(mins)); }"
+            } else {
+                timerJs = "if (window.__soneBridge.startTimer) { window.__soneBridge.startTimer('\(explicitTimer)'); }"
+            }
+        } else if enablePomodoro {
+            let mins = max(1, timerMinutes ?? 25)
+            timerJs = "if (window.__soneBridge.startPomodoro) { window.__soneBridge.startPomodoro(\(mins)); }"
+        } else {
+            timerJs = ""
+        }
         audioSession.ensureActiveForPlayback { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let js = """
                 if (window.__soneBridge) {
                   window.__soneBridge.setMode('\(safeMode)');
-                  \(pomoJs)
+                  \(timerJs)
                   setTimeout(function() { window.__soneBridge && window.__soneBridge.play(); }, 180);
                 }
                 """

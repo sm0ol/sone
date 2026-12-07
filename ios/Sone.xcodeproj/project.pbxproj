@@ -23,7 +23,9 @@
 		F100000E2B0000010000010E /* SoneIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200000F2B0000020000020F /* SoneIntents.swift */; };
 		F100000F2B0000010000010F /* SoneLiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000102B00000200000210 /* SoneLiveActivityManager.swift */; };
 		F10000102B00000100000110 /* SoneActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000112B00000200000211 /* SoneActivityAttributes.swift */; };
+		F10000112B00000100000111 /* SoneWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000122B00000200000212 /* SoneWidgetStore.swift */; };
 		F10000202B00000100000120 /* SoneActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000112B00000200000211 /* SoneActivityAttributes.swift */; };
+		F10000292B00000100000129 /* SoneWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000122B00000200000212 /* SoneWidgetStore.swift */; };
 		F10000212B00000100000121 /* SoneBrandViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000212B00000200000221 /* SoneBrandViews.swift */; };
 		F10000222B00000100000122 /* SoneLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000222B00000200000222 /* SoneLiveActivityWidget.swift */; };
 		F10000232B00000100000123 /* SoneLockScreenWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000232B00000200000223 /* SoneLockScreenWidget.swift */; };
@@ -78,6 +80,7 @@
 		F200000F2B0000020000020F /* SoneIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneIntents.swift; sourceTree = "<group>"; };
 		F20000102B00000200000210 /* SoneLiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneLiveActivityManager.swift; sourceTree = "<group>"; };
 		F20000112B00000200000211 /* SoneActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneActivityAttributes.swift; sourceTree = "<group>"; };
+		F20000122B00000200000212 /* SoneWidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWidgetStore.swift; sourceTree = "<group>"; };
 		F20000202B00000200000220 /* SoneWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SoneWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F20000212B00000200000221 /* SoneBrandViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneBrandViews.swift; sourceTree = "<group>"; };
 		F20000222B00000200000222 /* SoneLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneLiveActivityWidget.swift; sourceTree = "<group>"; };
@@ -154,6 +157,7 @@
 			isa = PBXGroup;
 			children = (
 				F20000112B00000200000211 /* SoneActivityAttributes.swift */,
+				F20000122B00000200000212 /* SoneWidgetStore.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -291,6 +295,7 @@
 				F100000E2B0000010000010E /* SoneIntents.swift in Sources */,
 				F100000F2B0000010000010F /* SoneLiveActivityManager.swift in Sources */,
 				F10000102B00000100000110 /* SoneActivityAttributes.swift in Sources */,
+				F10000112B00000100000111 /* SoneWidgetStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -299,6 +304,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F10000202B00000100000120 /* SoneActivityAttributes.swift in Sources */,
+				F10000292B00000100000129 /* SoneWidgetStore.swift in Sources */,
 				F10000212B00000100000121 /* SoneBrandViews.swift in Sources */,
 				F10000222B00000100000122 /* SoneLiveActivityWidget.swift in Sources */,
 				F10000232B00000100000123 /* SoneLockScreenWidget.swift in Sources */,
@@ -414,6 +420,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SoneWidgets/SoneWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = W465G7VFMX;
@@ -441,6 +448,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = SoneWidgets/SoneWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = W465G7VFMX;

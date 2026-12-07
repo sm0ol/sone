@@ -1,5 +1,6 @@
 import UIKit
 import WebKit
+import WidgetKit
 
 /// Hand-crafted Acoustic Print vector template icons (`25x25pt`, `.alwaysTemplate`)
 /// so iOS 26/27 Liquid Glass renders Sone's own emblems in exact pine/rust/carbon ink.
@@ -330,6 +331,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     }()
 
     private let liveActivity = SoneLiveActivityManager()
+    private var lastSyncedWidgetSnapshot: SoneWidgetSnapshot?
     private var toastBanner: GlassToastBanner?
     private var currentPaperHex: String = "#F1EDE4"
 
@@ -385,6 +387,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         }
         webEngine.onTerminate = { [weak self] in
             self?.liveActivity.endAll()
+            self?.markWidgetPausedOnTerminate()
         }
     }
 
@@ -402,10 +405,10 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         case .nextVariation:
             webEngine.triggerHaptic("tap")
             webEngine.nextVariation()
-        case let .startMode(mode, enablePomodoro):
+        case let .startMode(mode, enablePomodoro, timerMode, timerMinutes):
             selectTabIndex(0)
             webEngine.triggerHaptic("seal")
-            webEngine.startMode(mode, enablePomodoro: enablePomodoro)
+            webEngine.startMode(mode, enablePomodoro: enablePomodoro, timerMode: timerMode, timerMinutes: timerMinutes)
         case let .openTab(slug):
             switch slug {
             case "lab": selectTabIndex(1)
@@ -475,8 +478,69 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         }
     }
 
+    private func syncWidgetSnapshot(with state: SoneState) {
+        let now = Date()
+        let mins: Int
+        if state.timerTotalSec >= 60 {
+            mins = max(1, Int((state.timerTotalSec / 60.0).rounded()))
+        } else {
+            mins = max(1, lastSyncedWidgetSnapshot?.timerMinutes ?? 25)
+        }
+
+        let isActivelyCounting =
+            state.isPlaying &&
+            state.timerRunning &&
+            state.mode != "pure" &&
+            state.timerMode != "infinite" &&
+            state.timerRemainingSec > 1.0
+
+        let endDate: Date?
+        if isActivelyCounting {
+            let computed = now.addingTimeInterval(state.timerRemainingSec)
+            if let prev = lastSyncedWidgetSnapshot?.timerEndDate,
+               abs(prev.timeIntervalSince(computed)) <= 3.0 {
+                endDate = prev
+            } else {
+                endDate = computed
+            }
+        } else {
+            endDate = nil
+        }
+
+        let next = SoneWidgetSnapshot(
+            mode: state.mode,
+            modeName: state.modeName,
+            isPlaying: state.isPlaying,
+            timerMode: state.timerMode,
+            timerMinutes: mins,
+            timerRunning: state.timerRunning,
+            timerEndDate: endDate,
+            updatedAt: now
+        )
+
+        if let prev = lastSyncedWidgetSnapshot, !next.isMeaningfullyDifferent(from: prev) {
+            return
+        }
+        lastSyncedWidgetSnapshot = next
+        SoneWidgetStore.save(next)
+        WidgetCenter.shared.reloadTimelines(ofKind: SoneWidgetStore.widgetKind)
+    }
+
+    private func markWidgetPausedOnTerminate() {
+        var snap = lastSyncedWidgetSnapshot ?? SoneWidgetStore.load()
+        guard snap.isPlaying || snap.timerRunning || snap.timerEndDate != nil else { return }
+        snap.isPlaying = false
+        snap.timerRunning = false
+        snap.timerEndDate = nil
+        snap.updatedAt = Date()
+        lastSyncedWidgetSnapshot = snap
+        SoneWidgetStore.save(snap)
+        WidgetCenter.shared.reloadTimelines(ofKind: SoneWidgetStore.widgetKind)
+    }
+
     private func applyLiveState(_ state: SoneState) {
         miniPlayerView.update(state: state)
+        syncWidgetSnapshot(with: state)
         if state.liveActivitiesEnabled {
             liveActivity.sync(with: state)
         } else {

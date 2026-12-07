@@ -7,7 +7,7 @@ enum SonePendingAction: Sendable {
     case play
     case pause
     case nextVariation
-    case startMode(mode: String, enablePomodoro: Bool)
+    case startMode(mode: String, enablePomodoro: Bool, timerMode: String? = nil, timerMinutes: Int? = nil)
     case openTab(String)
 
     static func parse(url: URL) -> SonePendingAction? {
@@ -25,7 +25,15 @@ enum SonePendingAction: Sendable {
             return .togglePlay
         case "play":
             if let mode = query["mode"] {
-                return .startMode(mode: mode, enablePomodoro: query["pomodoro"] == "1")
+                let explicitTimer = query["timer"]
+                let explicitMinutes = query["minutes"].flatMap { Int($0) }
+                let enablePomodoro = query["pomodoro"] == "1" || explicitTimer == "pomodoro"
+                return .startMode(
+                    mode: mode,
+                    enablePomodoro: enablePomodoro,
+                    timerMode: explicitTimer,
+                    timerMinutes: explicitMinutes
+                )
             }
             return .play
         case "pause":

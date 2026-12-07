@@ -24,6 +24,8 @@ SHOW_STATUS=0
 
 for arg in "$@"; do
   case "$arg" in
+    --)
+      ;;
     --install)
       INSTALL_MAC=1
       ;;

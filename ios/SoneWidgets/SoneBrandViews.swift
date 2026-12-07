@@ -285,18 +285,19 @@ struct SoneCottonPaperBackground: View {
 /// Edge-feathered dual-strand capillary wave matching Sanctuary & Mini-Slip aesthetics.
 struct SoneFeatheredCapillaryWaveView: View {
     var cycles: Double = 2.2
+    var isPlaying: Bool = false
     var primaryColor: Color
     var secondaryColor: Color
 
     var body: some View {
         ZStack {
-            // Soft capillary paper-soak halo
+            // Soft capillary paper-soak halo (wider & gentler when paused, refined when playing)
             SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.24)
                 .stroke(
-                    primaryColor.opacity(0.22),
-                    style: StrokeStyle(lineWidth: 4.8, lineCap: .round, lineJoin: .round)
+                    primaryColor.opacity(isPlaying ? 0.16 : 0.26),
+                    style: StrokeStyle(lineWidth: isPlaying ? 3.8 : 5.4, lineCap: .round, lineJoin: .round)
                 )
-                .blur(radius: 2.1)
+                .blur(radius: isPlaying ? 1.5 : 2.4)
 
             // Secondary intertwined harmonic ghost strand
             SoneCapillaryWave(
@@ -305,7 +306,7 @@ struct SoneFeatheredCapillaryWaveView: View {
                 harmonic2: 0.18
             )
             .stroke(
-                secondaryColor.opacity(0.22),
+                secondaryColor.opacity(isPlaying ? 0.26 : 0.19),
                 style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
             )
             .scaleEffect(y: 0.56)
@@ -313,8 +314,8 @@ struct SoneFeatheredCapillaryWaveView: View {
             // Crisp fountain-pen primary strand
             SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.24)
                 .stroke(
-                    primaryColor.opacity(0.92),
-                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                    primaryColor.opacity(isPlaying ? 0.94 : 0.72),
+                    style: StrokeStyle(lineWidth: isPlaying ? 1.45 : 1.25, lineCap: .round, lineJoin: .round)
                 )
         }
         .mask(
