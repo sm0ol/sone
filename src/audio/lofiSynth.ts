@@ -1,9 +1,7 @@
 import type { LofiGrooveSetting, LofiTimbreSetting } from '../types/audio';
 import type { HarmonyInfo } from './ambientSynth';
-import {
-  GenerativeHarmonyEngine,
-  type GenerativeChord,
-} from './generativeHarmony';
+import { GenerativeHarmonyEngine } from './generativeHarmony';
+import { SongMelodicComposer, type ComposedPhrase } from './melodicGrammar';
 import type { SampleLoader } from './sampleLoader';
 import {
   clamp,
@@ -49,28 +47,6 @@ interface GrooveSpec {
   openHat: readonly number[];
   kickSoftnessHz: number;
   shimmerAccentProb: number;
-}
-
-interface GeneratedLeadEvent {
-  /** 16th-note step inside a 2-bar (32-step) phrase (0..31) */
-  step: number;
-  /** Target MIDI note in lyrical right-hand piano register (~60..76) */
-  midi: number;
-  /** Optional grace note MIDI 1 scale step below */
-  graceMidi?: number;
-  /** Hold length in 16th notes */
-  durSteps: number;
-  /** Relative phrasing velocity (0..1) */
-  vel: number;
-}
-
-interface GeneratedLeadPhrase {
-  events: GeneratedLeadEvent[];
-  /** Stored rhythmic skeleton so a consequent answer shares recognizable musical DNA */
-  steps: number[];
-  durs: number[];
-  vels: number[];
-  isConsequent: boolean;
 }
 
 const TIMBRE_ORDER: readonly KeyTimbreMode[] = [
@@ -167,7 +143,7 @@ const GROOVE_SPECS: Record<GrooveArchetype, GrooveSpec> = {
   },
 };
 
-function nearestPitchInSet(
+function snapPitchToPitchClasses(
   targetMidi: number,
   pitchClasses: readonly number[],
   minMidi: number,
@@ -187,27 +163,19 @@ function nearestPitchInSet(
   return best;
 }
 
-function stepBelowInScale(midi: number, scalePcs: readonly number[], minMidi: number): number {
-  const pcSet = new Set(scalePcs.map((pc) => ((pc % 12) + 12) % 12));
-  for (let m = midi - 1; m >= minMidi; m--) {
-    if (pcSet.has(m % 12)) return m;
-  }
-  return Math.max(minMidi, midi - 2);
-}
-
 /**
- * Living Lo-Fi Studio Trio Synthesizer (Phase 3).
+ * Living Lo-Fi Studio Trio Synthesizer (Phase 6).
  *
  * - Connected to the shared 12-Key Functional Markov Harmony Engine (voice-led rootless jazz
- *   voicings, asymmetric 4/6/8-bar phrases, borrowed chords, slow pivot-chord modulations,
- *   and beat 4-and harmonic anticipation pushes).
- * - Chord-Tone-Aware Antecedent / Consequent Melodist: invents fresh 2-bar lyrical piano/Wurlitzer
- *   motifs targeting live chord 3rds/7ths/9ths on strong beats + passing tones & grace notes,
- *   answers with a resolving consequent once, then rests 2-5 bars of open studio air.
- * - Living Human Pocket Drummer: multi-bar arrangement arcs (`intro-sparse -> warm-pocket ->
- *   full-groove -> rim-float -> beatless-breath`), probabilistic ghost snares, bar-end turnaround
- *   fills & J Dilla pocket dropouts, and organic per-bar micro-timing sway.
- * - Syncopated / Approach-Note Upright Bassist leading chromatically/diatonically into the next chord.
+ *   voicings, slash-chord & pedal-point Home Themes, variable harmonic rhythm with beat-3 splits,
+ *   A / A' / B / A song movements, and slow pivot-chord modulations).
+ * - Song-Level Leitmotif Composer (`SongMelodicComposer`): invents ONE signature Leitmotif per
+ *   5-minute movement from 16 human phrasing idioms, weaving Statement -> Consequent Answer ->
+ *   Reharmonized Returns -> Conversational Vibraphone Tail Echoes with natural breath rests.
+ * - Conversational Trio Interplay: left-hand comping ducks gracefully when the melody sings;
+ *   upright bass walks melodically across phrase-ending silences; breakdown reverb blooms softly.
+ * - Living Human Pocket Drummer: multi-bar arrangement arcs, probabilistic ghost snares,
+ *   turnaround fills & J Dilla pocket dropouts, and organic per-bar micro-timing sway.
  */
 export class LofiSynth {
   private readonly ctx: AudioContext;
@@ -289,9 +257,10 @@ export class LofiSynth {
   private barKickDropBeat3 = false;
   private barHatAccentParity = 0;
 
-  // Chord-tone-aware Antecedent / Consequent melodist state
-  private activePhrase: GeneratedLeadPhrase | null = null;
-  private lastAntecedent: GeneratedLeadPhrase | null = null;
+  // Song-level Leitmotif & conversational phrasing state (Phase 6)
+  private readonly melodist = new SongMelodicComposer();
+  private activePhrase: ComposedPhrase | null = null;
+  private pendingTailEcho: number[] | null = null;
   private phraseBarCursor = 0; // 0 or 1 inside active 2-bar phrase
   private phraseRestBarsRemaining = 0;
 
@@ -491,6 +460,19 @@ export class LofiSynth {
     smoothParam(this.bassBus.gain, 0.72 * (this.drumsEnabled ? 1.0 : 1.14), now, tau);
   }
 
+  /**
+   * Organic Breakdown Reverb Bloom: gently blooms studio plate reverb during drumless breaths
+   * (`beatless-breath` / `beatless-drift`) and tucks it back cleanly when drums re-enter.
+   */
+  private applyArrangementReverb(now: number, tau: number): void {
+    const isOpenBreath =
+      !this.drumsEnabled ||
+      this.getCurrentArrangement() === 'beatless-breath' ||
+      this.getCurrentGroove().id === 'beatless-drift';
+    const targetWet = isOpenBreath ? 0.48 : 0.36;
+    smoothParam(this.rhodesReverbBus.wetGain.gain, targetWet, now, tau);
+  }
+
   start(
     keyIndex: number,
     bpm: number,
@@ -549,6 +531,7 @@ export class LofiSynth {
 
     this.applyBrightness(now, 0.05);
     this.applyDrumlessPresence(now, 0.06);
+    this.applyArrangementReverb(now, 0.25);
 
     this.stepInBar = 0;
     this.totalBarsPlayed = 0;
@@ -556,8 +539,9 @@ export class LofiSynth {
     // Settle into a cohesive 4-to-6 minute track (~72-108 bars at 74 BPM) before evolving
     this.sectionTargetBars = 72 + Math.floor(Math.random() * 37);
     this.sectionMutationPhase = 0;
+    this.melodist.startNewSong();
     this.activePhrase = null;
-    this.lastAntecedent = null;
+    this.pendingTailEcho = null;
     this.phraseBarCursor = 0;
     this.phraseRestBarsRemaining = Math.random() < 0.45 ? 0 : 1;
     this.prevBarAnticipated = false;
@@ -614,13 +598,15 @@ export class LofiSynth {
       if (this.ownsHarmony) {
         this.harmony.lockToLegacyKeyIndex(nextKey);
       }
+      this.melodist.startNewSong();
       this.activePhrase = null;
-      this.lastAntecedent = null;
+      this.pendingTailEcho = null;
       this.notifyHarmony();
     }
 
     this.applyBrightness(now, 0.06);
     this.applyDrumlessPresence(now, 0.08);
+    this.applyArrangementReverb(now, 0.35);
     if (this.active) {
       smoothParam(this.outputNode.gain, clamp(mixGain, 0, 1), now, 0.07);
     }
@@ -637,7 +623,7 @@ export class LofiSynth {
 
   /**
    * Jumps immediately to a genuinely fresh harmonic world, Keyboard Timbre, Groove Archetype,
-   * Articulation Style, and freshly invented lyrical melody.
+   * Articulation Style, and freshly invented Song Leitmotif.
    */
   nextVariation(): void {
     if (this.disposed) return;
@@ -653,11 +639,13 @@ export class LofiSynth {
     this.arrangementIndex = 1; // warm-pocket immediate landing
     this.barsInArrangement = 0;
     this.arrangementTargetBars = 14 + Math.floor(Math.random() * 7);
+    this.melodist.startNewSong();
     this.activePhrase = null;
-    this.lastAntecedent = null;
+    this.pendingTailEcho = null;
     this.phraseRestBarsRemaining = 0;
     const groove = this.getCurrentGroove();
     this.sectionTargetBars = groove.id === 'beatless-drift' ? 16 : 72 + Math.floor(Math.random() * 37);
+    this.applyArrangementReverb(this.ctx.currentTime, 0.35);
     this.notifyHarmony();
   }
 
@@ -694,6 +682,7 @@ export class LofiSynth {
         this.grooveIndex = rhythmicGrooves[Math.floor(Math.random() * rhythmicGrooves.length)];
         this.sectionTargetBars = 72 + Math.floor(Math.random() * 37); // ~4.0-6.0 min settled song
       }
+      this.applyArrangementReverb(this.ctx.currentTime, 0.9);
     }
 
     this.barsInSection = 0;
@@ -715,11 +704,15 @@ export class LofiSynth {
     } else {
       this.arrangementTargetBars = 14 + Math.floor(Math.random() * 9); // 14-22 bars (~45-72s) settled pocket
     }
+    this.applyArrangementReverb(this.ctx.currentTime, 0.9);
   }
 
   private prepareBarDynamics(barNumber: number): void {
     const phraseState = this.harmony.getPhraseState();
     const isPhraseEnd = phraseState.stepInPhrase === phraseState.phraseLength - 1;
+    const currentChord = this.harmony.getCurrentChord();
+    const upcomingChord = this.harmony.peekNextChord();
+    const hasSplitBoundary = Boolean(currentChord.beat3Chord || upcomingChord.beat3Chord);
 
     // Organic per-bar J Dilla pocket sway (+6ms .. +15ms lazy snare/rim feel)
     this.barPocketLagSec = 0.006 + Math.random() * 0.009;
@@ -727,10 +720,12 @@ export class LofiSynth {
     this.barHatAccentParity = (barNumber + (Math.random() < 0.25 ? 1 : 0)) % 2;
 
     // Beat 4-and chord anticipation push (~14% of bars when melody is enabled; cleanly skips beat-1 re-strike!)
+    // Suppressed on beat-3 split bars so split turnarounds & anticipations never collide.
     this.prevBarAnticipated = this.barAnticipatedNextChord;
     const articulation = this.getCurrentArticulation();
     this.barAnticipatedNextChord =
       this.melodyEnabled &&
+      !hasSplitBoundary &&
       (articulation === 'rolled-strum' || articulation === 'syncopated-comp') &&
       !this.prevBarAnticipated &&
       Math.random() < 0.14;
@@ -745,131 +740,6 @@ export class LofiSynth {
     } else {
       this.barTurnaroundMode = 'none';
     }
-  }
-
-  /**
-   * Chord-Tone-Aware Antecedent / Consequent Melodist.
-   * Targets live chord 3rds/7ths/9ths on strong beats across bar 0 (`chord0`) and bar 1 (`chord1`),
-   * weaves stepwise diatonic passing tones & ~32ms grace notes on off-beats, and remembers the
-   * antecedent once so it can play a resolving musical answer after a calm breath.
-   */
-  private generateLeadPhrase(
-    chord0: GenerativeChord,
-    chord1: GenerativeChord,
-    answerFrom: GeneratedLeadPhrase | null
-  ): GeneratedLeadPhrase {
-    const minMidi = 60; // C4
-    const maxMidi = 76; // E5
-
-    let steps: number[];
-    let durs: number[];
-    let vels: number[];
-    const isConsequent = Boolean(answerFrom);
-
-    if (answerFrom) {
-      // Reuse recognizable rhythmic DNA with subtle variation on the resolving tail
-      steps = answerFrom.steps.slice();
-      durs = answerFrom.durs.slice();
-      vels = answerFrom.vels.map((v, idx) =>
-        idx === answerFrom.vels.length - 1 ? clamp(v * 0.88, 0.28, 0.44) : v * (0.94 + Math.random() * 0.1)
-      );
-      if (steps.length >= 3 && Math.random() < 0.5) {
-        steps[steps.length - 1] = clamp(steps[steps.length - 1] + (Math.random() < 0.5 ? 2 : -2), 20, 26);
-      }
-    } else {
-      // Invent a fresh, human, open-air 3-to-5 note rhythmic phrasing across 32 sixteenth steps
-      const noteCount = Math.random() < 0.3 ? 3 : Math.random() < 0.78 ? 4 : 5;
-      steps = [];
-      durs = [];
-      vels = [];
-      let cursor = [2, 4, 6, 8][Math.floor(Math.random() * 4)];
-      for (let i = 0; i < noteCount; i++) {
-        steps.push(cursor);
-        const remaining = 30 - cursor;
-        const gap =
-          i === noteCount - 1
-            ? Math.min(9, Math.max(5, remaining))
-            : [2, 3, 4, 6][Math.floor(Math.random() * 4)];
-        const dur = i === noteCount - 1 ? clamp(gap, 6, 10) : clamp(gap + (Math.random() < 0.4 ? 1 : 0), 2, 7);
-        durs.push(dur);
-        const arch = noteCount > 1 ? Math.sin((i / (noteCount - 1)) * Math.PI) : 0.5;
-        vels.push(clamp(0.35 + arch * 0.12 + (Math.random() - 0.5) * 0.04, 0.31, 0.49));
-        cursor += gap + (i === Math.floor(noteCount / 2) - 1 ? 2 + Math.floor(Math.random() * 3) : 0);
-        if (cursor > 26) break;
-      }
-    }
-
-    const events: GeneratedLeadEvent[] = [];
-    // Anchor starting pitch comfortably in upper-mid piano register
-    let prevMidi = nearestPitchInSet(
-      65 + Math.floor(Math.random() * 7),
-      chord0.guideTonesPc.slice(0, 3),
-      minMidi,
-      maxMidi
-    );
-    const overallDir = isConsequent ? -1 : Math.random() < 0.5 ? 1 : -1;
-
-    for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      const barChord = step < 16 ? chord0 : chord1;
-      const isStrong = step % 4 === 0 || step % 4 === 2 || i === steps.length - 1;
-      const isLast = i === steps.length - 1;
-
-      let targetMidi: number;
-      if (i === 0) {
-        targetMidi = prevMidi;
-      } else if (isLast && isConsequent) {
-        // Consequent resolves warmly onto the tonic/3rd/5th of bar 1's chord
-        const resolvePcs = [barChord.rootPc, barChord.guideTonesPc[0] ?? barChord.rootPc];
-        targetMidi = nearestPitchInSet(prevMidi - 2, resolvePcs, minMidi, maxMidi);
-      } else if (isStrong) {
-        // Strong beats target live chord guide tones (3rd, 7th, 9th, 5th) with smooth contour
-        const drift = overallDir * (Math.random() < 0.65 ? 2 : 4);
-        targetMidi = nearestPitchInSet(
-          clamp(prevMidi + drift, minMidi + 2, maxMidi - 2),
-          barChord.guideTonesPc,
-          minMidi,
-          maxMidi
-        );
-      } else {
-        // Off-beats weave smooth stepwise diatonic passing tones
-        const stepShift = overallDir * (Math.random() < 0.72 ? 2 : -2);
-        targetMidi = nearestPitchInSet(
-          clamp(prevMidi + stepShift, minMidi, maxMidi),
-          barChord.chordScalePc,
-          minMidi,
-          maxMidi
-        );
-      }
-
-      // Avoid stale repeated notes unless rhythmic sigh
-      if (i > 0 && targetMidi === prevMidi && Math.random() < 0.75) {
-        targetMidi = nearestPitchInSet(
-          clamp(prevMidi + overallDir * 3, minMidi, maxMidi),
-          barChord.guideTonesPc,
-          minMidi,
-          maxMidi
-        );
-      }
-
-      const addGrace = !isLast && i > 0 && Math.random() < 0.34;
-      events.push({
-        step,
-        midi: targetMidi,
-        graceMidi: addGrace ? stepBelowInScale(targetMidi, barChord.chordScalePc, minMidi - 2) : undefined,
-        durSteps: durs[i] ?? 4,
-        vel: vels[i] ?? 0.4,
-      });
-      prevMidi = targetMidi;
-    }
-
-    return {
-      events,
-      steps,
-      durs,
-      vels,
-      isConsequent,
-    };
   }
 
   /**
@@ -892,7 +762,11 @@ export class LofiSynth {
         if (this.totalBarsPlayed > 0) {
           this.barsInSection++;
           this.advanceArrangementIfDue();
-          this.harmony.advanceStep(240 / this.bpm);
+          const adv = this.harmony.advanceStep(240 / this.bpm);
+          if (adv.modulated) {
+            this.melodist.startNewSong();
+            this.pendingTailEcho = null;
+          }
 
           if (this.barsInSection >= this.sectionTargetBars) {
             this.advanceSection();
@@ -902,19 +776,23 @@ export class LofiSynth {
           this.notifyHarmony();
         }
 
-        // Manage Antecedent / Consequent 2-bar lyrical melody phrases with generous breath rests
+        // Manage Song-Level Leitmotif 2-bar phrases + conversational Vibraphone tail echo rests
         if (this.activePhrase) {
           this.phraseBarCursor++;
           if (this.phraseBarCursor >= 2) {
-            if (!this.activePhrase.isConsequent) {
-              this.lastAntecedent = this.activePhrase;
-              // Brief 1-2 bar breath before consequent answer
-              this.phraseRestBarsRemaining = Math.random() < 0.65 ? 1 : 2;
-            } else {
-              this.lastAntecedent = null;
-              // Longer 2-5 bar calm studio air after completing Q&A
-              this.phraseRestBarsRemaining = 2 + Math.floor(Math.random() * 4);
+            if (
+              this.activePhrase.tailPitches.length > 0 &&
+              !this.activePhrase.preferShimmerVoice &&
+              Math.random() < 0.48
+            ) {
+              this.pendingTailEcho = this.activePhrase.tailPitches.slice(0, 2);
             }
+            // Brief 1-2 bar breath after a Leitmotif statement; 2-4 bars open studio air after episodes
+            this.phraseRestBarsRemaining = this.activePhrase.isLeitmotif
+              ? Math.random() < 0.65
+                ? 1
+                : 2
+              : 2 + Math.floor(Math.random() * 3);
             this.activePhrase = null;
             this.phraseBarCursor = 0;
           }
@@ -927,26 +805,18 @@ export class LofiSynth {
             const articulation = this.getCurrentArticulation();
             const baseProb =
               articulation === 'sparse-sustain'
-                ? 0.78
+                ? 0.8
                 : articulation === 'arpeggiated-pulse'
-                  ? 0.42
-                  : 0.66;
-            const phraseProb = clamp(baseProb + (this.macroDensity - 0.5) * 0.22, 0.28, 0.86);
-            if (this.lastAntecedent && Math.random() < 0.68) {
-              this.activePhrase = this.generateLeadPhrase(
+                  ? 0.46
+                  : 0.72;
+            const phraseProb = clamp(baseProb + (this.macroDensity - 0.5) * 0.22, 0.3, 0.88);
+            if (Math.random() < phraseProb) {
+              this.activePhrase = this.melodist.composeNextPhrase(
                 this.harmony.getCurrentChord(),
-                this.harmony.peekNextChord(),
-                this.lastAntecedent
+                this.harmony.peekNextChord()
               );
               this.phraseBarCursor = 0;
-            } else if (Math.random() < phraseProb) {
-              this.lastAntecedent = null;
-              this.activePhrase = this.generateLeadPhrase(
-                this.harmony.getCurrentChord(),
-                this.harmony.peekNextChord(),
-                null
-              );
-              this.phraseBarCursor = 0;
+              this.pendingTailEcho = null;
             }
           }
         }
@@ -974,11 +844,15 @@ export class LofiSynth {
     const chord = this.harmony.getCurrentChord();
     const nextChord = this.harmony.peekNextChord();
     const voicing = this.getVoicingForSection(chord.lofiVoicing);
+    const beat3Voicing = chord.beat3Chord
+      ? this.getVoicingForSection(chord.beat3Chord.lofiVoicing)
+      : null;
     const nextVoicing = this.getVoicingForSection(nextChord.lofiVoicing);
     const groove = this.getCurrentGroove();
     const arrangement = this.getCurrentArrangement();
     const articulation = this.getCurrentArticulation();
     const timbre = this.getCurrentTimbre();
+    const melodyIsSinging = this.melodyEnabled && this.activePhrase !== null;
 
     const sixteenthSec = 60 / this.bpm / 4;
     // Non-periodic irrational dynamic velocity tide (no rigid 8-bar sine loop!)
@@ -986,21 +860,27 @@ export class LofiSynth {
     const dynBreath =
       1 + 0.075 * Math.sin(barPos * 0.41) + 0.045 * Math.cos(barPos * 0.67);
 
-    // 1. Warm Felt Piano / Dusty Wurlitzer / Layered Keys Chord Articulation
+    // 1. Warm Felt Piano / Dusty Wurlitzer / Layered Keys Chord Articulation (with beat-3 splits & melody ducking)
     this.scheduleChordArticulation(
       articulation,
       timbre,
       voicing,
+      beat3Voicing,
       nextVoicing,
       stepInBar,
       stepTime,
       sixteenthSec,
-      dynBreath
+      dynBreath,
+      melodyIsSinging
     );
 
-    // 2. Chord-Tone-Aware Antecedent / Consequent Right-Hand Melody
+    // 2. Song-Level Leitmotif Right-Hand Melody & Conversational Vibraphone Tail Echo
     if (this.melodyEnabled && this.activePhrase) {
       const stepInPhrase = this.phraseBarCursor * 16 + stepInBar;
+      const useShimmer =
+        this.activePhrase.preferShimmerVoice &&
+        Boolean(this.sampleLoader?.hasInstrument('shimmer'));
+
       for (const ev of this.activePhrase.events) {
         if (ev.step !== stepInPhrase) continue;
 
@@ -1008,34 +888,120 @@ export class LofiSynth {
         const t = Math.max(this.ctx.currentTime, stepTime + micro);
         const pan = 0.06 + Math.random() * 0.16;
         const vel = clamp(ev.vel * (0.9 + Math.random() * 0.14) * dynBreath, 0.12, 0.82);
-        // Lift lead note cleanly before the barline so it never clashes into the next chord
-        const maxLeadDur = Math.max(0.16, (15.0 - stepInBar) * sixteenthSec - 0.16);
+        // Lift lead note cleanly before beat-3 split or barline so it never clashes into the next chord
+        const chordBoundaryStep = stepInBar < 8 && chord.beat3Chord ? 7.2 : 14.8;
+        const maxLeadDur = Math.max(0.16, (chordBoundaryStep - stepInBar) * sixteenthSec - 0.15);
         const durSec = Math.min(sixteenthSec * ev.durSteps * 0.92, maxLeadDur);
 
-        if (ev.graceMidi !== undefined) {
-          const graceTime = Math.max(this.ctx.currentTime, t - 0.022);
-          this.triggerLeadVoice(
-            timbre,
-            groove,
-            ev.graceMidi,
-            graceTime,
-            0.09,
-            vel * 0.45,
-            pan - 0.03
+        if (useShimmer) {
+          const shimmerMidi = clamp(ev.midi + 12, 60, 86);
+          this.triggerShimmerSparkle(
+            shimmerMidi,
+            t,
+            Math.min(durSec * 1.08, maxLeadDur),
+            vel * 0.82,
+            clamp(pan + 0.12, -0.35, 0.35)
           );
-        }
+        } else {
+          if (ev.graceMidi !== undefined) {
+            const graceTime = Math.max(this.ctx.currentTime, t - 0.022);
+            this.triggerLeadVoice(
+              timbre,
+              groove,
+              ev.graceMidi,
+              graceTime,
+              0.09,
+              vel * 0.45,
+              pan - 0.03
+            );
+          }
 
-        this.triggerLeadVoice(timbre, groove, ev.midi, t, durSec, vel, pan);
+          this.triggerLeadVoice(timbre, groove, ev.midi, t, durSec, vel, pan);
+        }
+      }
+    } else if (
+      this.melodyEnabled &&
+      !this.activePhrase &&
+      this.pendingTailEcho &&
+      this.sampleLoader?.hasInstrument('shimmer') &&
+      (stepInBar === 4 || stepInBar === 8)
+    ) {
+      // Soft octave-up Vibraphone tail echo answering the pianist in the resting bar
+      const echoIdx = stepInBar === 4 ? 0 : 1;
+      if (echoIdx < this.pendingTailEcho.length) {
+        const activeStepChord = stepInBar >= 8 && chord.beat3Chord ? chord.beat3Chord : chord;
+        const rawMidi = clamp(this.pendingTailEcho[echoIdx] + 12, 62, 86);
+        const safeMidi = snapPitchToPitchClasses(
+          rawMidi,
+          activeStepChord.guideTonesPc,
+          62,
+          86
+        );
+        const echoBoundary = stepInBar < 8 && chord.beat3Chord ? 7.4 : 14.6;
+        const echoDur = clamp((echoBoundary - stepInBar) * sixteenthSec - 0.15, 0.24, 1.3);
+        const echoVel = clamp((echoIdx === 0 ? 0.3 : 0.25) * dynBreath, 0.16, 0.36);
+        this.triggerShimmerSparkle(
+          safeMidi,
+          Math.max(this.ctx.currentTime, stepTime + 0.008),
+          echoDur,
+          echoVel,
+          0.26 + echoIdx * 0.06
+        );
+      }
+      if (stepInBar === 8 || this.pendingTailEcho.length <= 1) {
+        this.pendingTailEcho = null;
       }
     }
 
-    // 3. Syncopated / Approach-Note Rubner Upright Double Bassist
+    // 3. Syncopated / Walking / Approach-Note Rubner Upright Double Bassist
     const isDrumlessFlow =
       !this.drumsEnabled ||
       groove.id === 'beatless-drift' ||
       arrangement === 'beatless-breath';
+    const phraseState = this.harmony.getPhraseState();
+    const isPhraseEnd = phraseState.stepInPhrase === phraseState.phraseLength - 1;
 
-    if (stepInBar === 0) {
+    if (chord.beat3Chord) {
+      // 2-chords-in-1-bar turnaround: clean root bass on beat 1 -> split chord bass on beat 3 -> approach
+      if (stepInBar === 0) {
+        this.triggerBass(chord.bassMidi, stepTime, sixteenthSec * 6.4, 0.82 * dynBreath);
+      } else if (stepInBar === 8) {
+        this.triggerBass(chord.beat3Chord.bassMidi, stepTime, sixteenthSec * 5.4, 0.76 * dynBreath);
+      } else if (stepInBar === 14 && (!isDrumlessFlow || Math.random() < 0.55)) {
+        const approachMidi = this.harmony.computeBassApproachMidi(
+          chord.beat3Chord.bassMidi,
+          nextChord.bassMidi
+        );
+        this.triggerBass(approachMidi, stepTime, sixteenthSec * 1.5, 0.47 * dynBreath);
+      }
+    } else if (!melodyIsSinging && isPhraseEnd && !isDrumlessFlow) {
+      // Conversational walking upright bass fill across the phrase-ending silence
+      if (stepInBar === 0) {
+        this.triggerBass(chord.bassMidi, stepTime, sixteenthSec * 6.8, 0.82 * dynBreath);
+      } else if (stepInBar === 8) {
+        const midTarget = Math.round((chord.bassMidi + nextChord.bassMidi) / 2);
+        let walkStep = snapPitchToPitchClasses(midTarget, chord.chordScalePc, 33, 48);
+        if (walkStep === chord.bassMidi) {
+          walkStep = chord.bassMidi + 7 <= 48 ? chord.bassMidi + 7 : clamp(chord.bassMidi - 5, 31, 48);
+        }
+        this.triggerBass(walkStep, stepTime, sixteenthSec * 3.2, 0.58 * dynBreath);
+      } else if (stepInBar === 12) {
+        const dir = chord.bassMidi <= nextChord.bassMidi ? -2 : 2;
+        const passNote = snapPitchToPitchClasses(
+          nextChord.bassMidi + dir,
+          chord.chordScalePc,
+          31,
+          48
+        );
+        this.triggerBass(passNote, stepTime, sixteenthSec * 1.8, 0.52 * dynBreath);
+      } else if (stepInBar === 14) {
+        const approachMidi = this.harmony.computeBassApproachMidi(
+          chord.bassMidi,
+          nextChord.bassMidi
+        );
+        this.triggerBass(approachMidi, stepTime, sixteenthSec * 1.5, 0.48 * dynBreath);
+      }
+    } else if (stepInBar === 0) {
       const bassDur = isDrumlessFlow ? sixteenthSec * 11.5 : sixteenthSec * 8.5;
       this.triggerBass(chord.bassMidi, stepTime, bassDur, 0.82 * dynBreath);
     } else if (
@@ -1222,44 +1188,79 @@ export class LofiSynth {
     style: ArticulationStyle,
     timbre: KeyTimbreMode,
     voicing: readonly [number, number, number, number],
+    beat3Voicing: readonly [number, number, number, number] | null,
     nextVoicing: readonly [number, number, number, number],
     stepInBar: number,
     stepTime: number,
     sixteenthSec: number,
-    dynBreath: number
+    dynBreath: number,
+    melodyIsSinging: boolean
   ): void {
-    // Account for piano/rhodes natural release tail (~0.48–0.62s) so sustain pedal lifts cleanly BEFORE the next bar's chord
-    const pedalCutoffStep = this.barAnticipatedNextChord ? 12.6 : 14.4;
+    // Conversational interplay: gently duck left-hand comping when the right-hand Leitmotif sings
+    const compDuck = melodyIsSinging ? 0.78 : 1.0;
+
+    // Account for piano/rhodes natural release tail (~0.48–0.62s) so sustain pedal lifts cleanly
+    // BEFORE either a beat-3 split chord or the next bar's chord
+    const pedalCutoffStep =
+      beat3Voicing && stepInBar < 8
+        ? 6.8
+        : this.barAnticipatedNextChord
+          ? 12.6
+          : 14.4;
     const cleanDur = (fromStep: number, desiredSteps: number): number => {
       const maxSteps = Math.max(1.2, pedalCutoffStep - fromStep);
       return Math.max(0.16, Math.min(desiredSteps, maxSteps) * sixteenthSec - 0.14);
     };
 
-    // When Melody is disabled, strictly hold calm sustained chord comping on beat 1 only
+    // When Melody is disabled, hold calm sustained chord comping on beat 1 (+ clean beat-3 split if present)
     if (!this.melodyEnabled) {
       if (stepInBar === 0) {
         this.triggerKeyChord(
           timbre,
           voicing,
           stepTime,
-          cleanDur(0, 14.0),
+          cleanDur(0, beat3Voicing ? 6.6 : 14.0),
           0.66 * dynBreath,
           0.013,
+          false
+        );
+      } else if (beat3Voicing && stepInBar === 8) {
+        this.triggerKeyChord(
+          timbre,
+          beat3Voicing,
+          stepTime,
+          cleanDur(8, 6.2),
+          0.62 * dynBreath,
+          0.012,
           false
         );
       }
       return;
     }
 
+    // Beat-3 split turnaround chord (2 chords in 1 bar!) for all non-arpeggiated styles
+    if (beat3Voicing && style !== 'arpeggiated-pulse' && stepInBar === 8) {
+      this.triggerKeyChord(
+        timbre,
+        beat3Voicing,
+        stepTime,
+        cleanDur(8, 6.2),
+        0.64 * compDuck * dynBreath,
+        0.012,
+        false
+      );
+      return;
+    }
+
     // Beat 4-and Harmonic Anticipation Push: strike next chord cleanly on step 14 after old pedal lifted,
     // then hold across beat 1 of the next bar WITHOUT awkward double-hitting!
-    if (this.barAnticipatedNextChord && stepInBar === 14) {
+    if (this.barAnticipatedNextChord && !beat3Voicing && stepInBar === 14) {
       this.triggerKeyChord(
         timbre,
         nextVoicing,
         stepTime,
         Math.max(0.45, sixteenthSec * 11.5),
-        0.64 * dynBreath,
+        0.64 * compDuck * dynBreath,
         0.011,
         false
       );
@@ -1274,12 +1275,18 @@ export class LofiSynth {
             timbre,
             voicing,
             stepTime,
-            cleanDur(0, 13.5),
-            0.7 * dynBreath,
+            cleanDur(0, beat3Voicing ? 6.6 : 13.5),
+            0.7 * compDuck * dynBreath,
             0.014,
             false
           );
-        } else if (stepInBar === 10 && !this.barAnticipatedNextChord && Math.random() < 0.38) {
+        } else if (
+          stepInBar === 10 &&
+          !beat3Voicing &&
+          !melodyIsSinging &&
+          !this.barAnticipatedNextChord &&
+          Math.random() < 0.38
+        ) {
           const dur = cleanDur(10, 3.8);
           this.triggerKeyNote(timbre, voicing[2], stepTime, dur, 0.31 * dynBreath, 0.09);
           this.triggerKeyNote(
@@ -1302,11 +1309,11 @@ export class LofiSynth {
             voicing,
             stepTime,
             cleanDur(0, 5.5),
-            0.7 * dynBreath,
+            0.7 * compDuck * dynBreath,
             0.01,
             false
           );
-        } else if (stepInBar === 6 && Math.random() < 0.56) {
+        } else if (stepInBar === 6 && !beat3Voicing && !melodyIsSinging && Math.random() < 0.56) {
           this.triggerKeyChord(
             timbre,
             voicing,
@@ -1316,7 +1323,13 @@ export class LofiSynth {
             0.01,
             false
           );
-        } else if (stepInBar === 10 && !this.barAnticipatedNextChord && Math.random() < 0.64) {
+        } else if (
+          stepInBar === 10 &&
+          !beat3Voicing &&
+          !melodyIsSinging &&
+          !this.barAnticipatedNextChord &&
+          Math.random() < 0.64
+        ) {
           this.triggerKeyChord(
             timbre,
             voicing,
@@ -1334,14 +1347,23 @@ export class LofiSynth {
         const arpSteps: readonly number[] = [0, 3, 6, 8, 11, 14];
         const idx = arpSteps.indexOf(stepInBar);
         if (idx >= 0) {
-          if (stepInBar === 0) {
-            this.triggerKeyNote(timbre, voicing[0], stepTime, cleanDur(0, 9.5), 0.54 * dynBreath, -0.16);
+          const activeVoicing = beat3Voicing && stepInBar >= 8 ? beat3Voicing : voicing;
+          if (stepInBar === 0 || (beat3Voicing && stepInBar === 8)) {
+            const holdSteps = beat3Voicing ? 5.8 : 9.5;
             this.triggerKeyNote(
               timbre,
-              voicing[1],
+              activeVoicing[0],
+              stepTime,
+              cleanDur(stepInBar, holdSteps),
+              0.54 * compDuck * dynBreath,
+              -0.16
+            );
+            this.triggerKeyNote(
+              timbre,
+              activeVoicing[1],
               stepTime + 0.012,
-              cleanDur(0, 9.0),
-              0.46 * dynBreath,
+              cleanDur(stepInBar, holdSteps - 0.5),
+              0.46 * compDuck * dynBreath,
               -0.05
             );
           } else {
@@ -1351,15 +1373,16 @@ export class LofiSynth {
               [0, 3, 2, 1, 2, 3],
             ];
             const order = voiceOrders[this.totalBarsPlayed % voiceOrders.length];
-            const midi = voicing[order[idx]];
+            const midi = activeVoicing[order[idx]];
             const pan = -0.16 + (idx / 5) * 0.34;
-            const vel = (idx === 3 ? 0.48 : 0.35) * dynBreath;
+            const vel = (idx === 3 ? 0.48 : 0.35) * compDuck * dynBreath;
             const micro = (Math.random() - 0.5) * 0.005;
             const t = Math.max(this.ctx.currentTime, stepTime + micro);
             const dur = cleanDur(stepInBar, 4.5);
 
             if (
               idx >= 3 &&
+              !melodyIsSinging &&
               this.sampleLoader?.hasInstrument('shimmer') &&
               Math.random() < 0.34
             ) {
@@ -1378,8 +1401,8 @@ export class LofiSynth {
             timbre,
             voicing,
             stepTime,
-            cleanDur(0, 13.8),
-            0.64 * dynBreath,
+            cleanDur(0, beat3Voicing ? 6.6 : 13.8),
+            0.64 * compDuck * dynBreath,
             0.015,
             false
           );

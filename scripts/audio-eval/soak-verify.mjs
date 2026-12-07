@@ -297,6 +297,14 @@ async function runEightHourSoak(mod, modeName, isHybrid) {
     for (let i = 0; i < 3; i++) {
       if (chord.lofiVoicing[i + 1] - chord.lofiVoicing[i] === 1) voicingClashes++;
       if (chord.ambientVoicing[i + 1] - chord.ambientVoicing[i] === 1) voicingClashes++;
+      if (chord.beat3Chord) {
+        if (chord.beat3Chord.lofiVoicing[i + 1] - chord.beat3Chord.lofiVoicing[i] === 1) {
+          voicingClashes++;
+        }
+      }
+    }
+    if (chord.beat3Chord) {
+      chordsVisited.add(chord.beat3Chord.name);
     }
     binaural.setMusicalRootHz(info.rootHz, 0.35);
   };

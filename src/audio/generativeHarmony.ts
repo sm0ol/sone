@@ -19,13 +19,13 @@ export type ChordRole =
   | 'borrowed';
 
 export interface GenerativeChord {
-  /** Human-readable jazz/ambient chord symbol, e.g. "Ebmaj9", "F#m11" */
+  /** Human-readable jazz/ambient chord symbol, e.g. "Cm9/Bb", "Ebmaj9", "F#m11" */
   name: string;
   /** Chord root pitch class (0..11) */
   rootPc: number;
   /** Chord root MIDI in octave 3 (44..55) for Ambient bass/pad reference */
   rootMidi: number;
-  /** Bass root MIDI in octave 1-2 (33..44), centered in Rubner upright bass sweet spot */
+  /** Played upright bass MIDI in octave 1-2 (33..44) — may be a slash-chord inversion or pedal! */
   bassMidi: number;
   /** 4-note smooth voice-led close/rootless jazz voicing (Lo-Fi keys) */
   lofiVoicing: readonly [number, number, number, number];
@@ -37,6 +37,16 @@ export interface GenerativeChord {
   chordScalePc: readonly number[];
   /** Functional role inside the modal family */
   role: ChordRole;
+  /** Optional beat-3 split chord for variable harmonic rhythm (2 chords in 1 turnaround bar!) */
+  beat3Chord?: GenerativeChord;
+}
+
+interface PhraseStepPlan {
+  templateId: string;
+  /** Optional slash-chord / pedal bass semitone offset relative to tonicPc */
+  bassOffset?: number;
+  /** Optional beat-3 turnaround chord template ID for 2-chords-in-1-bar harmonic motion */
+  beat3TemplateId?: string;
 }
 
 export interface KeyContextSnapshot {
@@ -758,8 +768,8 @@ export class GenerativeHarmonyEngine {
   private mode: MentalMode = 'focus';
   private sessionSeed = 0;
 
-  private currentTemplateId = 'i9';
-  private nextTemplateId = 'bVImaj7';
+  private currentStepPlan: PhraseStepPlan = { templateId: 'i9' };
+  private nextStepPlan: PhraseStepPlan = { templateId: 'bVImaj7' };
   private currentChord: GenerativeChord;
   private nextChord: GenerativeChord;
 
@@ -772,9 +782,9 @@ export class GenerativeHarmonyEngine {
   private modulationTargetSec = 330; // 4.5 - 7.0 minutes per settled movement
   private totalSteps = 0;
 
-  // Cohesive A / A' / B / A song identity so each 5-minute movement feels settled & musical
-  private homeTheme: string[] = [];
-  private activePhrasePlan: string[] = [];
+  // Cohesive A / A' / B / A song identity with slash-chord & pedal-point progressions
+  private homeTheme: PhraseStepPlan[] = [];
+  private activePhrasePlan: PhraseStepPlan[] = [];
   private phrasesInMovement = 0;
   private consecutiveBridgePhrases = 0;
 
@@ -782,12 +792,15 @@ export class GenerativeHarmonyEngine {
     this.sessionSeed = seed ?? createSessionEntropySeed();
     this.rng = new SeededRng(this.sessionSeed);
     this.homeTheme = this.composeHomeTheme();
-    this.activePhrasePlan = this.homeTheme.slice();
+    this.activePhrasePlan = this.homeTheme.map((s) => ({ ...s }));
     this.phraseLength = this.activePhrasePlan.length;
-    this.currentTemplateId = this.activePhrasePlan[0];
-    this.currentChord = this.buildChord(this.findTemplate(this.currentTemplateId), false);
-    this.nextTemplateId = this.activePhrasePlan[1] ?? this.pickNextTemplateId(this.currentTemplateId, 1, this.phraseLength);
-    this.nextChord = this.buildChord(this.findTemplate(this.nextTemplateId), true);
+    this.currentStepPlan = this.activePhrasePlan[0];
+    this.currentChord = this.buildChordFromPlan(this.currentStepPlan, false);
+    this.nextStepPlan =
+      this.activePhrasePlan[1] ?? {
+        templateId: this.pickNextTemplateId(this.currentStepPlan.templateId, 1, this.phraseLength),
+      };
+    this.nextChord = this.buildChordFromPlan(this.nextStepPlan, true);
   }
 
   getSeed(): number {
@@ -929,8 +942,8 @@ export class GenerativeHarmonyEngine {
     this.elapsedSinceModulationSec += clamp(stepDurationSec, 1, 40);
 
     // Advance into the previously previewed chord so bass pickups always landed cleanly!
-    this.currentTemplateId = this.nextTemplateId;
-    this.currentChord = this.buildChord(this.findTemplate(this.currentTemplateId), false);
+    this.currentStepPlan = this.nextStepPlan;
+    this.currentChord = this.buildChordFromPlan(this.currentStepPlan, false);
 
     // At phrase boundary: either modulate cleanly after 4.5-7.0 min, or choose next A / A' / B phrase
     if (this.stepInPhrase >= this.phraseLength) {
@@ -951,14 +964,19 @@ export class GenerativeHarmonyEngine {
     // Preview next chord for bass approach notes & melodic anticipation
     const nextIdx = this.stepInPhrase + 1;
     if (nextIdx < this.activePhrasePlan.length) {
-      this.nextTemplateId = this.activePhrasePlan[nextIdx];
+      this.nextStepPlan = this.activePhrasePlan[nextIdx];
     } else {
       // Peek cleanly into the opening of the upcoming phrase (usually returning home to theme[0])
-      this.nextTemplateId =
-        this.homeTheme[0] ??
-        this.pickNextTemplateId(this.currentTemplateId, nextIdx, this.phraseLength);
+      this.nextStepPlan =
+        this.homeTheme[0] ?? {
+          templateId: this.pickNextTemplateId(
+            this.currentStepPlan.templateId,
+            nextIdx,
+            this.phraseLength
+          ),
+        };
     }
-    this.nextChord = this.buildChord(this.findTemplate(this.nextTemplateId), true);
+    this.nextChord = this.buildChordFromPlan(this.nextStepPlan, true);
 
     return {
       chord: this.currentChord,
@@ -1018,13 +1036,14 @@ export class GenerativeHarmonyEngine {
       weights['dorian-warmth'] *= 1.4;
       weights['velvet-minor'] *= 0.85;
     } else if (phase === 'golden') {
-      weights['dorian-warmth'] *= 1.3;
-      weights['velvet-minor'] *= 1.25;
-      weights['quartal-drift'] *= 1.15;
+      weights['dorian-warmth'] *= 1.35;
+      weights['velvet-minor'] *= 1.3;
+      weights['lydian-major'] *= 1.05;
+      weights['quartal-drift'] *= 0.85;
     } else {
       // moonlit
       weights['velvet-minor'] *= 1.5;
-      weights['quartal-drift'] *= 1.45;
+      weights['quartal-drift'] *= 1.3;
       weights['lydian-major'] *= 0.55;
     }
 
@@ -1032,11 +1051,12 @@ export class GenerativeHarmonyEngine {
     if (mode === 'relax') {
       weights['quartal-drift'] *= 1.45;
       weights['velvet-minor'] *= 1.15;
-      weights['lydian-major'] *= 1.1;
+      weights['lydian-major'] *= 1.15;
     } else if (mode === 'focus') {
-      weights['dorian-warmth'] *= 1.35;
-      weights['velvet-minor'] *= 1.15;
-      weights['quartal-drift'] *= 1.2;
+      weights['dorian-warmth'] *= 1.4;
+      weights['velvet-minor'] *= 1.25;
+      weights['lydian-major'] *= 1.1;
+      weights['quartal-drift'] *= 0.85;
     } else if (mode === 'adhd-beta') {
       weights['velvet-minor'] *= 1.45;
       weights['dorian-warmth'] *= 1.4;
@@ -1065,22 +1085,30 @@ export class GenerativeHarmonyEngine {
     this.consecutiveBridgePhrases = 0;
 
     this.homeTheme = this.composeHomeTheme();
-    this.activePhrasePlan = this.homeTheme.slice();
+    this.activePhrasePlan = this.homeTheme.map((s) => ({ ...s }));
     this.phraseLength = this.activePhrasePlan.length;
 
-    this.currentTemplateId = this.activePhrasePlan[0];
-    this.currentChord = this.buildChord(this.findTemplate(this.currentTemplateId), false);
-    this.nextTemplateId =
-      this.activePhrasePlan[1] ??
-      this.pickNextTemplateId(this.currentTemplateId, 1, this.phraseLength);
-    this.nextChord = this.buildChord(this.findTemplate(this.nextTemplateId), true);
+    this.currentStepPlan = this.activePhrasePlan[0];
+    this.currentChord = this.buildChordFromPlan(this.currentStepPlan, false);
+    this.nextStepPlan =
+      this.activePhrasePlan[1] ?? {
+        templateId: this.pickNextTemplateId(this.currentStepPlan.templateId, 1, this.phraseLength),
+      };
+    this.nextChord = this.buildChordFromPlan(this.nextStepPlan, true);
   }
 
   /**
-   * Composes a signature 4-bar or 6-bar Home Theme (Section A) for the current movement
-   * so each ~5-minute song settles warmly into focus instead of wandering aimlessly.
+   * Composes a signature 4-bar or 6-bar Home Theme (Section A) for the current movement.
+   * ~44% of movements choose an iconic stepwise slash-chord or pedal-point progression
+   * (e.g. Cm9 -> Cm9/Bb -> Abmaj9 -> G9sus4, or Fmaj9 -> C9sus4/E -> Dm9 -> Bbmaj9)
+   * across all 12 keys; the rest compose fresh voice-led Markov themes with breathing harmonic rhythm.
    */
-  private composeHomeTheme(): string[] {
+  private composeHomeTheme(): PhraseStepPlan[] {
+    if (this.rng.next() < 0.52) {
+      const signature = this.pickSignatureSlashTheme();
+      if (signature) return signature;
+    }
+
     const spec = this.getSpec();
     const len = this.rng.next() < 0.64 ? 4 : 6;
     const startCandidates = spec.chords.filter(
@@ -1091,31 +1119,165 @@ export class GenerativeHarmonyEngine {
         ? spec.chords[0]
         : this.rng.pick(startCandidates.length > 0 ? startCandidates : spec.chords);
 
-    const theme: string[] = [start.id];
+    const theme: PhraseStepPlan[] = [{ templateId: start.id }];
+    const usedIds = new Set<string>([start.id]);
     let cur = start.id;
+
+    // ~24% of 4-bar themes let the opening tonic breathe for 2 lush bars (variable harmonic rhythm!)
+    const holdOpeningTonic = len === 4 && start.role === 'tonic' && this.rng.next() < 0.24;
+
     for (let i = 1; i < len; i++) {
+      if (holdOpeningTonic && i === 1) {
+        theme.push({ templateId: start.id });
+        continue;
+      }
       let next = this.pickNextTemplateId(cur, i, len);
-      // Keep the Home Theme harmonically flowing without back-to-back stagnant chords
-      if (next === cur) {
+      const isPingPong = i >= 2 && next === theme[i - 2].templateId;
+      const needsFreshColor =
+        (i <= 2 && usedIds.size < 3 && usedIds.has(next)) ||
+        (i === len - 1 && usedIds.size < (len === 4 ? 3 : 4) && usedIds.has(next));
+
+      if (next === cur || isPingPong || needsFreshColor) {
         const from = this.findTemplate(cur);
-        const nonSame = from.transitions.filter(([id]) => id !== cur);
-        if (nonSame.length > 0) {
-          next = this.rng.weightedPick(nonSame);
+        const freshCandidates = from.transitions.filter(
+          ([id]) => id !== cur && !usedIds.has(id)
+        );
+        if (freshCandidates.length > 0) {
+          next = this.rng.weightedPick(freshCandidates);
+        } else {
+          const nonPingPong = from.transitions.filter(
+            ([id]) => id !== cur && (i < 2 || id !== theme[i - 2].templateId)
+          );
+          if (nonPingPong.length > 0) {
+            next = this.rng.weightedPick(nonPingPong);
+          } else {
+            const nonSame = from.transitions.filter(([id]) => id !== cur);
+            if (nonSame.length > 0) {
+              next = this.rng.weightedPick(nonSame);
+            }
+          }
         }
       }
-      theme.push(next);
+      theme.push({ templateId: next });
+      usedIds.add(next);
       cur = next;
     }
+
+    // Optional 2-chords-in-1-bar turnaround on the final bar (~28%)
+    this.maybeAttachTurnaroundSplit(theme);
     return theme;
   }
 
+  private pickSignatureSlashTheme(): PhraseStepPlan[] | null {
+    if (this.modalFamily === 'velvet-minor') {
+      const patterns: PhraseStepPlan[][] = [
+        // Classic melancholic descending slash-bass line cliché (Cm9 -> Cm9/Bb -> Abmaj9 -> G9sus4)
+        [
+          { templateId: 'i9' },
+          { templateId: 'i9', bassOffset: 10 },
+          { templateId: 'bVImaj7' },
+          { templateId: 'V9' },
+        ],
+        // Pedal-point warmth (Cm9 -> Fm9/C -> Abmaj9 -> Bb6/9)
+        [
+          { templateId: 'i9' },
+          { templateId: 'iv9', bassOffset: 0 },
+          { templateId: 'bVImaj7' },
+          { templateId: 'bVII6', beat3TemplateId: 'V9' },
+        ],
+        // 6-bar nostalgic Lo-Fi descent
+        [
+          { templateId: 'i9' },
+          { templateId: 'i9', bassOffset: 10 },
+          { templateId: 'bVImaj7' },
+          { templateId: 'bIIImaj9' },
+          { templateId: 'iv9' },
+          { templateId: 'V9' },
+        ],
+      ];
+      return this.rng.pick(patterns).map((s) => ({ ...s }));
+    }
+
+    if (this.modalFamily === 'lydian-major') {
+      const patterns: PhraseStepPlan[][] = [
+        // Sunlit descending bass walk (Imaj9 -> V9sus4/7 -> vi9 -> IVmaj9)
+        [
+          { templateId: 'Imaj9' },
+          { templateId: 'V9sus4', bassOffset: 11 },
+          { templateId: 'vi9' },
+          { templateId: 'IVmaj9', beat3TemplateId: 'V9sus4' },
+        ],
+        // Nils Frahm tonic pedal halo (Imaj9 -> IVmaj9/1 -> vi9 -> V9sus4)
+        [
+          { templateId: 'Imaj9' },
+          { templateId: 'IVmaj9', bassOffset: 0 },
+          { templateId: 'vi9' },
+          { templateId: 'V9sus4' },
+        ],
+        // Bittersweet borrowed-minor walk (Imaj9 -> iii7 -> IVmaj9 -> iv9)
+        [
+          { templateId: 'Imaj9' },
+          { templateId: 'iii7' },
+          { templateId: 'IVmaj9' },
+          { templateId: 'iv9' },
+        ],
+      ];
+      return this.rng.pick(patterns).map((s) => ({ ...s }));
+    }
+
+    if (this.modalFamily === 'dorian-warmth') {
+      const patterns: PhraseStepPlan[][] = [
+        // Warm Dorian pedal (i9 -> IV9/1 -> bVIImaj9 -> i9)
+        [
+          { templateId: 'i9' },
+          { templateId: 'IV13', bassOffset: 0 },
+          { templateId: 'bVIImaj9' },
+          { templateId: 'ii9', beat3TemplateId: 'v9' },
+        ],
+        // Smooth stepwise Dorian drift (i9 -> bVIImaj9 -> IV9/3 -> v9)
+        [
+          { templateId: 'i9' },
+          { templateId: 'bVIImaj9' },
+          { templateId: 'IV13', bassOffset: 9 },
+          { templateId: 'v9' },
+        ],
+      ];
+      return this.rng.pick(patterns).map((s) => ({ ...s }));
+    }
+
+    // quartal-drift
+    const patterns: PhraseStepPlan[][] = [
+      [
+        { templateId: 'i11' },
+        { templateId: 'i11', bassOffset: 10 },
+        { templateId: 'bVImaj9' },
+        { templateId: 'bVII6/9' },
+      ],
+    ];
+    return this.rng.pick(patterns).map((s) => ({ ...s }));
+  }
+
+  private maybeAttachTurnaroundSplit(plan: PhraseStepPlan[]): void {
+    if (plan.length < 4 || this.rng.next() > 0.28) return;
+    const last = plan[plan.length - 1];
+    if (last.beat3TemplateId) return;
+    const domCandidate =
+      this.modalFamily === 'lydian-major'
+        ? 'V9sus4'
+        : this.modalFamily === 'velvet-minor'
+          ? 'V9'
+          : this.modalFamily === 'dorian-warmth'
+            ? 'v9'
+            : 'bVII6/9';
+    if (last.templateId !== domCandidate) {
+      last.beat3TemplateId = domCandidate;
+    }
+  }
+
   /**
-   * Plans the next phrase inside a settled 5-minute movement using A / A' / B / A song form:
-   * - Phrase 1 plays A' (same opening 2-3 chords + fresh turnaround)
-   * - Subsequent phrases weave organically between Home Theme (A), Variation (A'), and Bridge (B)
-   *   so the song feels deeply settled while staying endlessly fresh.
+   * Plans the next phrase inside a settled 5-minute movement using A / A' / B / A song form.
    */
-  private planNextPhrase(): string[] {
+  private planNextPhrase(): PhraseStepPlan[] {
     const theme = this.homeTheme.length >= 4 ? this.homeTheme : this.composeHomeTheme();
 
     let form: 'A' | 'A-var' | 'B';
@@ -1132,18 +1294,23 @@ export class GenerativeHarmonyEngine {
 
     if (form === 'A') {
       this.consecutiveBridgePhrases = 0;
-      return theme.slice();
+      return theme.map((s) => ({ ...s }));
     }
 
     if (form === 'A-var') {
       this.consecutiveBridgePhrases = 0;
-      // Preserve opening 2-3 signature chords of the song, vary the final 1-2 chord turnaround
-      const out = theme.slice();
+      // Preserve opening 2-3 signature chords (including slash bass!), vary final 1-2 chord turnaround
+      const out = theme.map((s) => ({ ...s }));
       const pivotIdx = Math.max(1, out.length - 2);
-      out[pivotIdx] = this.pickNextTemplateId(out[pivotIdx - 1], pivotIdx, out.length);
+      out[pivotIdx] = {
+        templateId: this.pickNextTemplateId(out[pivotIdx - 1].templateId, pivotIdx, out.length),
+      };
       if (pivotIdx + 1 < out.length) {
-        out[pivotIdx + 1] = this.pickNextTemplateId(out[pivotIdx], pivotIdx + 1, out.length);
+        out[pivotIdx + 1] = {
+          templateId: this.pickNextTemplateId(out[pivotIdx].templateId, pivotIdx + 1, out.length),
+        };
       }
+      this.maybeAttachTurnaroundSplit(out);
       return out;
     }
 
@@ -1152,16 +1319,31 @@ export class GenerativeHarmonyEngine {
     const bridgeLen = this.rng.next() < 0.55 ? 4 : 6;
     const spec = this.getSpec();
     const bridgeStarts = spec.chords.filter(
-      (c) => c.id !== theme[0] && (c.role === 'subdominant' || c.role === 'mediant' || c.role === 'predominant')
+      (c) =>
+        c.id !== theme[0].templateId &&
+        (c.role === 'subdominant' || c.role === 'mediant' || c.role === 'predominant')
     );
     const startId =
-      bridgeStarts.length > 0 ? this.rng.pick(bridgeStarts).id : this.pickNextTemplateId(theme[theme.length - 1], 0, bridgeLen);
-    const bridge: string[] = [startId];
+      bridgeStarts.length > 0
+        ? this.rng.pick(bridgeStarts).id
+        : this.pickNextTemplateId(theme[theme.length - 1].templateId, 0, bridgeLen);
+    const bridge: PhraseStepPlan[] = [{ templateId: startId }];
     let cur = startId;
     for (let i = 1; i < bridgeLen; i++) {
-      cur = this.pickNextTemplateId(cur, i, bridgeLen);
-      bridge.push(cur);
+      let next = this.pickNextTemplateId(cur, i, bridgeLen);
+      if (next === cur || (i >= 2 && next === bridge[i - 2].templateId)) {
+        const from = this.findTemplate(cur);
+        const alt = from.transitions.filter(
+          ([id]) => id !== cur && (i < 2 || id !== bridge[i - 2].templateId)
+        );
+        if (alt.length > 0) {
+          next = this.rng.weightedPick(alt);
+        }
+      }
+      cur = next;
+      bridge.push({ templateId: cur });
     }
+    this.maybeAttachTurnaroundSplit(bridge);
     return bridge;
   }
 
@@ -1253,17 +1435,41 @@ export class GenerativeHarmonyEngine {
 
     // Compose a fresh Home Theme anchored smoothly in the new key
     this.homeTheme = this.composeHomeTheme();
-    this.activePhrasePlan = this.homeTheme.slice();
+    this.activePhrasePlan = this.homeTheme.map((s) => ({ ...s }));
     this.phraseLength = this.activePhrasePlan.length;
-    this.currentTemplateId = this.activePhrasePlan[0];
+    this.currentStepPlan = this.activePhrasePlan[0];
     return true;
   }
 
-  private buildChord(template: ChordTemplate, isPreview: boolean): GenerativeChord {
+  private buildChordFromPlan(plan: PhraseStepPlan, isPreview: boolean): GenerativeChord {
+    const primary = this.buildChord(
+      this.findTemplate(plan.templateId),
+      isPreview,
+      plan.bassOffset
+    );
+    if (plan.beat3TemplateId) {
+      primary.beat3Chord = this.buildChord(
+        this.findTemplate(plan.beat3TemplateId),
+        true
+      );
+    }
+    return primary;
+  }
+
+  private buildChord(
+    template: ChordTemplate,
+    isPreview: boolean,
+    bassOffsetOverride?: number
+  ): GenerativeChord {
     const spec = this.getSpec();
     const rootPc = (this.tonicPc + template.rootOffset) % 12;
+    const bassPc =
+      bassOffsetOverride !== undefined
+        ? (this.tonicPc + bassOffsetOverride) % 12
+        : rootPc;
     const useSharps = this.shouldUseSharps();
-    const name = `${pcToName(rootPc, useSharps)}${template.suffix}`;
+    const baseName = `${pcToName(rootPc, useSharps)}${template.suffix}`;
+    const name = bassPc !== rootPc ? `${baseName}/${pcToName(bassPc, useSharps)}` : baseName;
 
     const lofiVoicing = voiceLeadChord(
       rootPc,
@@ -1297,7 +1503,7 @@ export class GenerativeHarmonyEngine {
       name,
       rootPc,
       rootMidi: tonicRootMidi(rootPc),
-      bassMidi: bassMidiForPc(rootPc),
+      bassMidi: bassMidiForPc(bassPc),
       lofiVoicing,
       ambientVoicing,
       guideTonesPc,
