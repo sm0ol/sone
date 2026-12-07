@@ -309,6 +309,10 @@ export function App() {
   const phraseSyncInFlightRef = useRef<boolean>(false);
   const phraseSyncQueuedRef = useRef<boolean>(false);
   const lastPassiveSyncAtRef = useRef<number>(0);
+  const phraseDirtyRef = useRef<boolean>(false);
+  const lastPhrasePushAtRef = useRef<number>(0);
+  const lastICloudPassivePushAtRef = useRef<number>(0);
+  const prevSyncPlayingRef = useRef<boolean>(false);
   const pendingCloudJsonRef = useRef<string | null>(null);
   const syncPhraseRef = useRef<string | null>(syncPhrase);
   const iCloudAvailableRef = useRef<boolean>(iCloudAvailable);
@@ -1072,9 +1076,21 @@ export function App() {
   const runPhraseSync = useCallback(
     async (
       phrase: string,
-      options: { silent?: boolean; forcePush?: boolean; queueIfBusy?: boolean } = {},
+      options: {
+        silent?: boolean;
+        forcePush?: boolean;
+        queueIfBusy?: boolean;
+        pullOnly?: boolean;
+        keepalive?: boolean;
+      } = {},
     ): Promise<boolean> => {
-      const { silent = true, forcePush = false, queueIfBusy = false } = options;
+      const {
+        silent = true,
+        forcePush = false,
+        queueIfBusy = false,
+        pullOnly = false,
+        keepalive = false,
+      } = options;
       if (phraseSyncInFlightRef.current) {
         if (forcePush || !silent || queueIfBusy) {
           phraseSyncQueuedRef.current = true;
@@ -1101,18 +1117,24 @@ export function App() {
           toPush = buildLocalSyncSnapshot();
         }
 
+        const differsFromRemote =
+          !pulled.snapshot || !areSyncSnapshotsEquivalent(pulled.snapshot, toPush);
         const remoteNeedsUpdate =
-          forcePush ||
-          !pulled.snapshot ||
-          !areSyncSnapshotsEquivalent(pulled.snapshot, toPush);
+          forcePush || !pulled.snapshot || (!pullOnly && differsFromRemote);
 
         if (remoteNeedsUpdate) {
-          const pushed = await pushEncryptedSyncSnapshot(toPush, phrase);
+          const pushed = await pushEncryptedSyncSnapshot(toPush, phrase, {
+            keepalive,
+          });
           if (!pushed.ok) {
             setSyncError(pushed.error ?? 'Sync upload failed');
             if (!silent) showToast(pushed.error ?? 'Sync upload failed');
             return false;
           }
+          lastPhrasePushAtRef.current = Date.now();
+          phraseDirtyRef.current = false;
+        } else if (!differsFromRemote) {
+          phraseDirtyRef.current = false;
         }
         const now = Date.now();
         lastPassiveSyncAtRef.current = now;
@@ -1155,6 +1177,8 @@ export function App() {
       setSyncPhrase(fresh);
       const now = Date.now();
       lastPassiveSyncAtRef.current = now;
+      lastPhrasePushAtRef.current = now;
+      phraseDirtyRef.current = false;
       setLastSyncedAt(now);
       showToast('Encrypted sync phrase created');
     } finally {
@@ -1207,12 +1231,12 @@ export function App() {
     }
   }, [buildLocalSyncSnapshot, runPhraseSync, showToast]);
 
-  // Passive event-driven pull (10s cooldown prevents duplicate fires across focus/visibility/surface open)
+  // Passive event-driven pull-only refresh (60s cooldown prevents Alt-Tab KV read/write churn)
   const triggerPassiveSync = useCallback(
     (bypassCooldown = false) => {
       if (!persistence.ready) return;
       const now = Date.now();
-      if (!bypassCooldown && now - lastPassiveSyncAtRef.current < 10_000) {
+      if (!bypassCooldown && now - lastPassiveSyncAtRef.current < 60_000) {
         return;
       }
       lastPassiveSyncAtRef.current = now;
@@ -1222,7 +1246,7 @@ export function App() {
       if (syncPhraseRef.current) {
         void runPhraseSync(syncPhraseRef.current, {
           silent: true,
-          queueIfBusy: true,
+          pullOnly: true,
         });
       }
     },
@@ -1244,11 +1268,26 @@ export function App() {
     }
   }, [persistence.ready, handleReceiveNativeCloudSnapshot, triggerPassiveSync]);
 
-  // Event-driven freshness (zero polling): foreground, window focus (macOS/desktop), and reconnect
+  // Event-driven freshness + low-cost dirty flush on background/tab close (zero aggressive polling)
   useEffect(() => {
+    const flushDirtyOnHide = () => {
+      if (!persistence.ready || isApplyingRemoteSyncRef.current) return;
+      if (!phraseDirtyRef.current) return;
+      if (iCloudAvailableRef.current) {
+        postNativeCloudPush(JSON.stringify(buildLocalSyncSnapshot()));
+      }
+      const phrase = syncPhraseRef.current;
+      const now = Date.now();
+      // Keep >= 2 min between passive background KV writes so rapid window switching never spams KV
+      if (phrase && now - lastPhrasePushAtRef.current >= 120_000) {
+        void runPhraseSync(phrase, { silent: true, keepalive: true });
+      }
+    };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         triggerPassiveSync(false);
+      } else {
+        flushDirtyOnHide();
       }
     };
     const onFocus = () => {
@@ -1257,15 +1296,20 @@ export function App() {
     const onOnline = () => {
       triggerPassiveSync(true);
     };
+    const onPageHide = () => {
+      flushDirtyOnHide();
+    };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('focus', onFocus);
     window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', onPageHide);
     };
-  }, [triggerPassiveSync]);
+  }, [persistence.ready, buildLocalSyncSnapshot, runPhraseSync, triggerPassiveSync]);
 
   // Quietly refresh synced seals/stats/settings when opening Seals or Settings
   const viewingSyncSurface =
@@ -1278,7 +1322,7 @@ export function App() {
     }
   }, [viewingSyncSurface, triggerPassiveSync]);
 
-  // Debounced auto-sync (pull -> CRDT merge -> push) whenever local Seals, Presets, Archive, Pins, or Settings change
+  // Urgent auto-sync (4s debounce): Seals earned, Presets saved/edited/deleted, Pins, or Settings changed
   useEffect(() => {
     if (!persistence.ready || isApplyingRemoteSyncRef.current) return;
     if (persistence.syncRevision === 0 && prefsSyncTick === 0) return;
@@ -1296,7 +1340,7 @@ export function App() {
           queueIfBusy: true,
         });
       }
-    }, 3500);
+    }, 4000);
 
     return () => window.clearTimeout(timerId);
   }, [
@@ -1308,6 +1352,56 @@ export function App() {
     buildLocalSyncSnapshot,
     runPhraseSync,
   ]);
+
+  // Passive changes (listening archive ticks & fader tweaks): mark dirty without hammering Cloudflare KV!
+  // Local IndexedDB still persists every 15s; iCloud KVS updates every ~45s (free local IPC);
+  // Cloudflare KV flushes cleanly on pause, background/close, or 20-min long-session checkpoints.
+  useEffect(() => {
+    if (!persistence.ready || isApplyingRemoteSyncRef.current) return;
+    if (persistence.passiveSyncRevision === 0) return;
+    phraseDirtyRef.current = true;
+    const now = Date.now();
+    if (
+      iCloudAvailableRef.current &&
+      now - lastICloudPassivePushAtRef.current >= 45_000
+    ) {
+      lastICloudPassivePushAtRef.current = now;
+      postNativeCloudPush(JSON.stringify(buildLocalSyncSnapshot()));
+    }
+  }, [
+    persistence.ready,
+    persistence.passiveSyncRevision,
+    buildLocalSyncSnapshot,
+  ]);
+
+  // Flush dirty passive archive/mix cleanly when user pauses playback (so Mac -> iPhone stays fresh)
+  useEffect(() => {
+    const wasPlaying = prevSyncPlayingRef.current;
+    prevSyncPlayingRef.current = audio.isPlaying;
+    if (!wasPlaying || audio.isPlaying) return;
+    if (!persistence.ready || !phraseDirtyRef.current) return;
+    if (iCloudAvailableRef.current) {
+      postNativeCloudPush(JSON.stringify(buildLocalSyncSnapshot()));
+      lastICloudPassivePushAtRef.current = Date.now();
+    }
+    const phrase = syncPhraseRef.current;
+    if (phrase && Date.now() - lastPhrasePushAtRef.current >= 30_000) {
+      void runPhraseSync(phrase, { silent: true });
+    }
+  }, [audio.isPlaying, persistence.ready, buildLocalSyncSnapshot, runPhraseSync]);
+
+  // Long continuous session checkpoint: at most 1 Cloudflare KV write every 20 minutes while playing
+  useEffect(() => {
+    if (!persistence.ready || !audio.isPlaying || !syncPhrase) return;
+    const intervalId = window.setInterval(() => {
+      if (!phraseDirtyRef.current || isApplyingRemoteSyncRef.current) return;
+      const phrase = syncPhraseRef.current;
+      if (phrase) {
+        void runPhraseSync(phrase, { silent: true });
+      }
+    }, 20 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [persistence.ready, audio.isPlaying, syncPhrase, runPhraseSync]);
 
   // Drive neuro-acoustic Brainwave Session Arc + Bedside Sleep Fade smoothly during timed sessions
   const setSessionArcProgress = audio.setSessionArcProgress;

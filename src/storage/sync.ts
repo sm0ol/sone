@@ -575,13 +575,16 @@ export async function pullEncryptedSyncSnapshot(
 export async function pushEncryptedSyncSnapshot(
   snapshot: SoneSyncSnapshot,
   phrase: string,
+  options: { keepalive?: boolean } = {},
 ): Promise<{ ok: boolean; error?: string }> {
   try {
     const { slotId, envelope } = await encryptSyncSnapshot(snapshot, phrase);
+    const body = JSON.stringify(envelope);
     const res = await fetch(`${getSyncApiBaseUrl()}/api/sync/${slotId}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(envelope),
+      body,
+      keepalive: Boolean(options.keepalive) && body.length <= 60_000,
     });
     if (!res.ok) {
       return { ok: false, error: `Sync upload failed (${res.status})` };

@@ -361,6 +361,7 @@ export interface UsePersistenceResult {
   exportJson: () => Promise<string>;
   importJson: (raw: string) => Promise<{ presets: number; sessions: number }>;
   syncRevision: number;
+  passiveSyncRevision: number;
   buildSyncSnapshot: (extras: {
     preferences: SyncPreferences;
     standardBuildSec: number;
@@ -401,6 +402,7 @@ export function usePersistence(): UsePersistenceResult {
     ...DEFAULT_PINNED_ATMOSPHERES,
   ]);
   const [syncRevision, setSyncRevision] = useState<number>(0);
+  const [passiveSyncRevision, setPassiveSyncRevision] = useState<number>(0);
   const archiveSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [storageStatus, setStorageStatus] = useState<StorageStatus>(
     DEFAULT_STORAGE_STATUS,
@@ -594,7 +596,7 @@ export function usePersistence(): UsePersistenceResult {
             ...syncMetaRef.current,
             modeConfigsUpdatedAt: Date.now(),
           };
-          setSyncRevision((r) => r + 1);
+          setPassiveSyncRevision((r) => r + 1);
         }
         void ensureDatabaseReady()
           .then(async () => {
@@ -809,7 +811,7 @@ export function usePersistence(): UsePersistenceResult {
     if (archiveSaveTimerRef.current !== null) return;
     archiveSaveTimerRef.current = setTimeout(() => {
       archiveSaveTimerRef.current = null;
-      setSyncRevision((r) => r + 1);
+      setPassiveSyncRevision((r) => r + 1);
       void ensureDatabaseReady()
         .then(async () => {
           await persistArchiveByDevice(archiveByDeviceRef.current);
@@ -1035,6 +1037,7 @@ export function usePersistence(): UsePersistenceResult {
     exportJson,
     importJson,
     syncRevision,
+    passiveSyncRevision,
     buildSyncSnapshot,
     applySyncedSnapshot,
   };
