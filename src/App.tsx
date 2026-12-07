@@ -105,6 +105,7 @@ import {
   readNotificationsEnabled,
   readSleepFadeEnabled,
   readUse24HourClock,
+  readWebOutputRoutePref,
   registerSoneServiceWorker,
   requestNotificationPermission,
   sendSessionNotification,
@@ -115,6 +116,8 @@ import {
   writeNotificationsEnabled,
   writeSleepFadeEnabled,
   writeUse24HourClock,
+  writeWebOutputRoutePref,
+  type WebOutputRoutePref,
 } from './utils/pwa';
 
 function cloneConfig(config: AudioMixConfig): AudioMixConfig {
@@ -470,6 +473,8 @@ export function App() {
   const [masterWarmth, setMasterWarmth] = useState<number>(() =>
     readMasterWarmth(),
   );
+  const [webOutputRoutePref, setWebOutputRoutePref] =
+    useState<WebOutputRoutePref>(() => readWebOutputRoutePref());
   const [sleepFadeEnabled, setSleepFadeEnabled] = useState<boolean>(() =>
     readSleepFadeEnabled(),
   );
@@ -661,6 +666,18 @@ export function App() {
   useEffect(() => {
     setEngineMasterWarmth(masterWarmth);
   }, [masterWarmth, setEngineMasterWarmth]);
+
+  // Web only: native shells own the route via CoreAudio / AVAudioSession.
+  const setEngineOutputRoute = audio.setAudioOutputRoute;
+  useEffect(() => {
+    if (isNative) return;
+    if (webOutputRoutePref !== 'speakers') {
+      setEngineOutputRoute(webOutputRoutePref);
+      return;
+    }
+    const isPhone = /iPhone|iPod|Android.*Mobile/i.test(navigator.userAgent);
+    setEngineOutputRoute(isPhone ? 'phone' : 'laptop');
+  }, [isNative, webOutputRoutePref, setEngineOutputRoute]);
 
   const triggerUiFoley = useCallback((kind: UiFoleyKind) => {
     if (!isPlayingRef.current) return;
@@ -1202,6 +1219,15 @@ export function App() {
     }
     setPrefsSyncTick((t) => t + 1);
   }, []);
+
+  // Per-device hardware choice, so it stays out of preference sync.
+  const handleWebOutputRoutePrefChange = useCallback(
+    (pref: WebOutputRoutePref) => {
+      writeWebOutputRoutePref(pref);
+      setWebOutputRoutePref(pref);
+    },
+    [],
+  );
 
   const handleToggleSleepFade = useCallback((enabled: boolean) => {
     postNativeHaptic('tap');
@@ -2967,6 +2993,8 @@ export function App() {
             onToggleLiveActivities={handleToggleLiveActivities}
             masterWarmth={masterWarmth}
             onMasterWarmthChange={handleMasterWarmthChange}
+            webOutputRoutePref={webOutputRoutePref}
+            onWebOutputRoutePrefChange={handleWebOutputRoutePrefChange}
             autoRelaxOnBreak={autoRelaxOnBreak}
             onToggleAutoRelax={handleSetAutoRelaxOnBreak}
             use24HourClock={use24HourClock}
@@ -3238,6 +3266,8 @@ export function App() {
                     onToggleLiveActivities={handleToggleLiveActivities}
                     masterWarmth={masterWarmth}
                     onMasterWarmthChange={handleMasterWarmthChange}
+                    webOutputRoutePref={webOutputRoutePref}
+                    onWebOutputRoutePrefChange={handleWebOutputRoutePrefChange}
                     autoRelaxOnBreak={autoRelaxOnBreak}
                     onToggleAutoRelax={handleSetAutoRelaxOnBreak}
                     use24HourClock={use24HourClock}

@@ -1,10 +1,19 @@
-import type {
-  AudioOutputRoute,
-  BinauralConfig,
-  BinauralDeliveryMode,
-  BinauralToneStyle,
+import {
+  isSpeakerOutputRoute,
+  type AudioOutputRoute,
+  type BinauralConfig,
+  type BinauralDeliveryMode,
+  type BinauralToneStyle,
 } from '../types/audio';
-import { clamp, computeHarmonicCarrierHz, FadeRetirement, smoothParam, startSine, stopSource } from './utils';
+import {
+  BUTTERWORTH_Q_DB,
+  clamp,
+  computeHarmonicCarrierHz,
+  FadeRetirement,
+  smoothParam,
+  startSine,
+  stopSource,
+} from './utils';
 
 export interface BinauralStateSnapshot {
   leftEarHz: number;
@@ -177,7 +186,7 @@ export class BinauralEngine {
   private disposed = false;
   private active = false;
   private autoTuck = false;
-  private outputRoute: AudioOutputRoute = 'headphones';
+  private outputRoute: AudioOutputRoute = 'auto';
   private carrierDriftSlot = 0;
 
   private config: BinauralConfig = {
@@ -197,7 +206,7 @@ export class BinauralEngine {
     activeCarrierHz: 196,
     activeBeatHz: 14,
     activeDeliveryMode: 'binaural',
-    audioOutputRoute: 'headphones',
+    audioOutputRoute: 'auto',
   };
 
   constructor(ctx: AudioContext) {
@@ -217,7 +226,7 @@ export class BinauralEngine {
       const f = ctx.createBiquadFilter();
       f.type = 'highpass';
       f.frequency.value = 310;
-      f.Q.value = Math.SQRT1_2;
+      f.Q.value = BUTTERWORTH_Q_DB;
       f.channelCount = 1;
       f.channelCountMode = 'explicit';
       return f;
@@ -434,7 +443,9 @@ export class BinauralEngine {
   private resolveDeliveryMode(): 'binaural' | 'isochronic' {
     const mode: BinauralDeliveryMode = this.config.deliveryMode ?? 'auto';
     if (mode === 'binaural' || mode === 'isochronic') return mode;
-    return this.outputRoute === 'speakers' ? 'isochronic' : 'binaural';
+    // Small speakers ('phone' | 'laptop' | 'speakers') get speaker-safe isochronic pulses.
+    // 'headphones' | 'external' | 'auto' keep true binaural L/R beats.
+    return isSpeakerOutputRoute(this.outputRoute) ? 'isochronic' : 'binaural';
   }
 
   private computeFrequencies(): BinauralStateSnapshot {

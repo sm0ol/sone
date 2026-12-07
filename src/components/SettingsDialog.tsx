@@ -10,6 +10,25 @@ import {
 } from '@ui-sdk/react/dialog';
 import { Switch, SwitchThumb } from '@ui-sdk/react/switch';
 import { postNativeHaptic } from '../native/macBridge';
+import type { WebOutputRoutePref } from '../utils/pwa';
+
+const OUTPUT_ROUTE_OPTIONS: ReadonlyArray<{
+  value: WebOutputRoutePref;
+  label: string;
+  caption: string;
+}> = [
+  { value: 'auto', label: 'Auto', caption: 'Balanced for speakers & headphones' },
+  {
+    value: 'headphones',
+    label: 'Headphones',
+    caption: 'Full deep sub-bass down to 25 Hz',
+  },
+  {
+    value: 'speakers',
+    label: 'Speakers',
+    caption: 'Clean low-end rolled off for built-in speakers',
+  },
+];
 
 interface SettingsDialogProps {
   open: boolean;
@@ -25,6 +44,8 @@ interface SettingsDialogProps {
   onToggleLiveActivities: (enabled: boolean) => void;
   masterWarmth: number;
   onMasterWarmthChange: (tilt: number) => void;
+  webOutputRoutePref: WebOutputRoutePref;
+  onWebOutputRoutePrefChange: (pref: WebOutputRoutePref) => void;
   autoRelaxOnBreak: boolean;
   onToggleAutoRelax: (enabled: boolean) => void;
   use24HourClock: boolean;
@@ -69,6 +90,8 @@ export function SettingsDialog({
   onToggleLiveActivities,
   masterWarmth,
   onMasterWarmthChange,
+  webOutputRoutePref,
+  onWebOutputRoutePrefChange,
   autoRelaxOnBreak,
   onToggleAutoRelax,
   use24HourClock,
@@ -227,6 +250,44 @@ export function SettingsDialog({
           <span>Crisp</span>
         </div>
       </div>
+
+      {/* 2c. Audio Output (web only — native shells detect the route themselves) */}
+      {!isNative ? (
+        <div className="py-4 flex flex-col gap-2.5">
+          <div className="flex flex-col gap-0.5">
+            <span className="font-mono-tech text-xs text-[var(--ink)]">
+              Audio Output
+            </span>
+            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+              {OUTPUT_ROUTE_OPTIONS.find((opt) => opt.value === webOutputRoutePref)?.caption}
+            </span>
+          </div>
+          <div
+            role="group"
+            aria-label="Audio output"
+            className="flex items-center gap-1.5"
+          >
+            {OUTPUT_ROUTE_OPTIONS.map((opt) => {
+              const active = webOutputRoutePref === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onWebOutputRoutePrefChange(opt.value)}
+                  className={`sone-tactile appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
+                      : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {/* 3. Auto-switch to Drift on Pomodoro breaks */}
       <div className="py-4 flex items-center justify-between gap-4">

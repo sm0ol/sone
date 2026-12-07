@@ -26,6 +26,7 @@ import {
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   getBinauralBand,
+  isSpeakerOutputRoute,
   type AmbientChapterSetting,
   type AtmosphereKey,
   type AtmosphereVoiceSculpt,
@@ -1714,7 +1715,7 @@ export function LabModal({
                       </span>
                       <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
                         {(config.binaural.deliveryMode ?? 'auto') === 'auto'
-                          ? telemetry.audioOutputRoute === 'speakers'
+                          ? isSpeakerOutputRoute(telemetry.audioOutputRoute)
                             ? 'Speakers — gentle pulse'
                             : 'Headphones — stereo tone'
                           : (config.binaural.deliveryMode ?? 'auto') === 'isochronic'

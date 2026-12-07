@@ -1,16 +1,30 @@
 import {
   ATMOSPHERE_KEYS,
   DEFAULT_NOISE_TONE,
+  normalizeAudioOutputRoute,
   type AtmosphereKey,
+  type AudioOutputRoute,
   type NoiseMixerConfig,
   type NoiseToneConfig,
+  type ResolvedNoiseRoute,
 } from '../types/audio';
 import {
+  computeMasterTiltDb,
+  computeNoiseChannelGain,
+  createSpectralNoiseParams,
+  resolveSpectralWarmth,
+  SpectralNoiseGenerator,
+  SPECTRAL_NOISE_COLORS,
+  type NoiseGainResult,
+  type SpectralNoiseColor,
+  type StereoNoiseData,
+} from './spectralNoise';
+import {
+  BUTTERWORTH_Q_DB,
   clamp,
   createSeamlessStereoBuffer,
   createStereoPannerPool,
   smoothParam,
-  softLimitCeiling,
   FadeRetirement,
   ScheduledVoices,
   startSine,
@@ -18,8 +32,57 @@ import {
   type StereoPannerPool,
 } from './utils';
 
+/** Pool of exact-spectrum circular IFFT buffers per color. */
+const SPECTRAL_POOL_SIZE = 3;
+/** One fresh buffer replaces the oldest pool slot this often while playing (seconds). */
+const SPECTRAL_REFRESH_SEC = 60;
+/** Equal-power crossfade when the output route changes (seconds). */
+const SPECTRAL_ROUTE_XFADE_SEC = 1.2;
+
+interface SpectralVoice {
+  src: AudioBufferSourceNode;
+  gain: GainNode;
+  startTime: number;
+  startOffset: number;
+  /** Context time after which the voice is silent and can be disconnected. */
+  releaseAt: number;
+}
+
+interface SpectralNoiseChannel {
+  key: SpectralNoiseColor;
+  /** Fader x 3-cap gain x meander x stack trim. */
+  gain: GainNode;
+  /** Live Warmth: ONE highshelf + ONE Butterworth lowpass (Q = -3.0103 dB). */
+  shelf: BiquadFilterNode;
+  lp: BiquadFilterNode;
+  /** Swell LFO stage (max multiplier is exactly 1.0). */
+  swellGain: GainNode;
+  swellDepths: GainNode[];
+  swellWeights: number[];
+  lfoRates: number[];
+  swellMid: number;
+  swellMax: number;
+  lfos: OscillatorNode[] | null;
+  pool: AudioBuffer[];
+  poolRoute: ResolvedNoiseRoute | null;
+  poolCursor: number;
+  /** Increments to drop stale generator replies (route change, retire, dispose). */
+  epoch: number;
+  pendingFills: number;
+  refreshPending: boolean;
+  active: SpectralVoice | null;
+  retiring: SpectralVoice[];
+  fadeEndTime: number;
+  nextHopTime: number;
+  nextRefreshTime: number;
+  cap: NoiseGainResult | null;
+  /** Previous route cap kept while a route crossfade runs (min of both is used). */
+  prevCapGain: number;
+  capBlendUntil: number;
+}
+
 interface BufferNoiseChannel {
-  key: Exclude<AtmosphereKey, 'bowl'>;
+  key: SampledAtmosphereKey;
   sourceA: AudioBufferSourceNode | null;
   sourceB: AudioBufferSourceNode | null;
   layerAGain: GainNode | null;
@@ -60,43 +123,6 @@ const EQUAL_POWER_OUT = (() => {
   arr[255] = 0;
   return arr;
 })();
-
-/**
- * Silky unit-variance Gaussian white noise (4-uniform Irwin-Hall CLT approximation).
- * Eliminates the harsh rectangular tails of raw Math.random() with zero trig/log cost.
- */
-function gaussianWhite(): number {
-  return (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 0.8660254;
-}
-
-/**
- * Sample-rate-exact 2nd-order Butterworth high-pass biquad (Q = 1/sqrt(2), zero resonant peak).
- */
-function createButterworthHp(cutoffHz: number, sampleRate: number): (x: number) => number {
-  const w0 = (2 * Math.PI * clamp(cutoffHz, 5, sampleRate * 0.45)) / sampleRate;
-  const cosW0 = Math.cos(w0);
-  const alpha = Math.sin(w0) / (2 * Math.SQRT1_2);
-  const invA0 = 1 / (1 + alpha);
-  const b0 = ((1 + cosW0) * 0.5) * invA0;
-  const b1 = -(1 + cosW0) * invA0;
-  const b2 = b0;
-  const a1 = -2 * cosW0 * invA0;
-  const a2 = (1 - alpha) * invA0;
-
-  let x1 = 0;
-  let x2 = 0;
-  let y1 = 0;
-  let y2 = 0;
-
-  return (x: number): number => {
-    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-    x2 = x1;
-    x1 = x;
-    y2 = y1;
-    y1 = y;
-    return y;
-  };
-}
 
 interface BowlOscVoice {
   osc: OscillatorNode;
@@ -142,6 +168,10 @@ function isSampledAtmosphere(key: AtmosphereKey): key is SampledAtmosphereKey {
     key === 'wind' ||
     key === 'thunder'
   );
+}
+
+function isSpectralNoiseKey(key: AtmosphereKey): key is SpectralNoiseColor {
+  return key === 'brown' || key === 'pink' || key === 'white';
 }
 
 function resolveAtmosphereUrl(path: string): string {
@@ -346,9 +376,18 @@ function motionScale(effMotion: number, midVal: number, maxVal: number): number 
  */
 export class NoiseMixer {
   private readonly ctx: AudioContext;
+  /** Spectral brown / pink / white only (engine: noise master chain, never the limiter). */
   private readonly outputNode: GainNode;
+  /** Sampled atmospheres, micro-events and the bowl (engine: music path + limiter, as in v3). */
+  private readonly atmosphereOutputNode: GainNode;
 
-  private readonly channels: Record<Exclude<AtmosphereKey, 'bowl'>, BufferNoiseChannel>;
+  private readonly channels: Record<SampledAtmosphereKey, BufferNoiseChannel>;
+  private readonly spectral: Record<SpectralNoiseColor, SpectralNoiseChannel>;
+  private readonly generator: SpectralNoiseGenerator;
+  private readonly isOfflineContext: boolean;
+  private outputRoute: AudioOutputRoute = 'auto';
+  private noiseRoute: ResolvedNoiseRoute = 'auto';
+  private masterWarmthTilt = 0;
   private readonly extraNodes: AudioNode[] = [];
   private readonly retirements = new Map<AtmosphereKey, FadeRetirement>();
   private readonly inactiveBuffers = new Set<BufferNoiseChannel>();
@@ -376,25 +415,7 @@ export class NoiseMixer {
     Record<SampledAtmosphereKey, AbortController>
   > = {};
 
-  // Real-time Warmth (tone) & Motion sculpting node references across all 10 channels
-  private readonly brownFilter: BiquadFilterNode;
-  private readonly brownFilter2: BiquadFilterNode;
-  private readonly brownTiltShelf: BiquadFilterNode;
-  private readonly brownSwellGain: GainNode;
-  private readonly brownSwellDepth: GainNode;
-  private readonly brownSwellDepth2: GainNode;
-  private readonly brownPanDepth: GainNode;
-
-  private readonly pinkLp: BiquadFilterNode;
-  private readonly pinkSwellGain: GainNode;
-  private readonly pinkSwellDepth: GainNode;
-  private readonly pinkPanDepth: GainNode;
-
-  private readonly whiteLp: BiquadFilterNode;
-  private readonly whiteSwellGain: GainNode;
-  private readonly whiteSwellDepth: GainNode;
-  private readonly whitePanDepth: GainNode;
-
+  // Real-time Warmth (tone) & Motion sculpting node references for the sampled atmospheres
   private readonly rainLp: BiquadFilterNode;
   private readonly rainSwellGain: GainNode;
   private readonly rainSwellDepth: GainNode;
@@ -446,12 +467,17 @@ export class NoiseMixer {
     this.outputNode.channelCount = 2;
     this.outputNode.channelCountMode = 'explicit';
 
+    this.atmosphereOutputNode = ctx.createGain();
+    this.atmosphereOutputNode.gain.value = 1;
+    this.atmosphereOutputNode.channelCount = 2;
+    this.atmosphereOutputNode.channelCountMode = 'explicit';
+
     // Shared Poisson micro-event bus (zero per-event StereoPanner allocations)
     this.eventBus = ctx.createGain();
     this.eventBus.gain.value = 1;
     this.eventBus.channelCount = 2;
     this.eventBus.channelCountMode = 'explicit';
-    this.eventBus.connect(this.outputNode);
+    this.eventBus.connect(this.atmosphereOutputNode);
     this.eventPannerPool = createStereoPannerPool(ctx, this.eventBus, 0.58, 9);
     this.eventNoiseBuffer = this.buildEventNoiseBuffer();
 
@@ -472,129 +498,80 @@ export class NoiseMixer {
       return { layerAGain: null, layerBGain: null, layerTargetA, layerTargetB };
     };
 
-    // 1. Brown Noise: warm low-shelf tilt + silky 24 dB/oct dual-LP + irrational dual-LFO cabin breath/pan
-    const brownGain = ctx.createGain();
-    brownGain.gain.value = 0;
-    const brownLayers = makeLayerPair(brownGain);
-    const brownTiltShelf = ctx.createBiquadFilter();
-    brownTiltShelf.type = 'lowshelf';
-    brownTiltShelf.frequency.value = 160;
-    brownTiltShelf.gain.value = 0;
-    const brownFilter = ctx.createBiquadFilter();
-    brownFilter.type = 'lowpass';
-    brownFilter.frequency.value = 480;
-    brownFilter.Q.value = 0.58;
-    const brownFilter2 = ctx.createBiquadFilter();
-    brownFilter2.type = 'lowpass';
-    brownFilter2.frequency.value = 480;
-    brownFilter2.Q.value = 0.58;
-    const brownSwellGain = ctx.createGain();
-    brownSwellGain.gain.value = 0.97;
-    const brownSwellDepth = ctx.createGain();
-    brownSwellDepth.gain.value = 0.04;
-    brownSwellDepth.connect(brownSwellGain.gain);
-    const brownSwellDepth2 = ctx.createGain();
-    brownSwellDepth2.gain.value = 0.025;
-    brownSwellDepth2.connect(brownSwellGain.gain);
-    const brownPanner = ctx.createStereoPanner();
-    const brownPanDepth = ctx.createGain();
-    brownPanDepth.gain.value = 0.09;
-    brownPanDepth.connect(brownPanner.pan);
-    brownGain.connect(brownTiltShelf);
-    brownTiltShelf.connect(brownFilter);
-    brownFilter.connect(brownFilter2);
-    brownFilter2.connect(brownSwellGain);
-    brownSwellGain.connect(brownPanner);
-    brownPanner.connect(this.outputNode);
-    this.brownTiltShelf = brownTiltShelf;
-    this.brownFilter = brownFilter;
-    this.brownFilter2 = brownFilter2;
-    this.brownSwellGain = brownSwellGain;
-    this.brownSwellDepth = brownSwellDepth;
-    this.brownSwellDepth2 = brownSwellDepth2;
-    this.brownPanDepth = brownPanDepth;
-    this.extraNodes.push(
-      brownTiltShelf,
-      brownFilter,
-      brownFilter2,
-      brownSwellGain,
-      brownSwellDepth,
-      brownSwellDepth2,
-      brownPanner,
-      brownPanDepth
-    );
+    // 1–3. Brown / Pink / White: Spectral Noise Engine v4.
+    // Pool of exact circular IFFT buffers per route at unity playback rate, ONE highshelf + ONE
+    // Butterworth lowpass for live Warmth, no pan LFO (coherent mono bass stays phase-locked).
+    this.isOfflineContext =
+      typeof OfflineAudioContext !== 'undefined' &&
+      (ctx as unknown) instanceof OfflineAudioContext;
+    this.generator = new SpectralNoiseGenerator(!this.isOfflineContext);
 
-    // 2. Pink Noise: dedicated sweepable velvet LP + slow breath/pan
-    const pinkGain = ctx.createGain();
-    pinkGain.gain.value = 0;
-    const pinkLayers = makeLayerPair(pinkGain);
-    const pinkLp = ctx.createBiquadFilter();
-    pinkLp.type = 'lowpass';
-    pinkLp.frequency.value = 3400;
-    pinkLp.Q.value = 0.55;
-    const pinkSwellGain = ctx.createGain();
-    pinkSwellGain.gain.value = 0.97;
-    const pinkSwellDepth = ctx.createGain();
-    pinkSwellDepth.gain.value = 0.05;
-    pinkSwellDepth.connect(pinkSwellGain.gain);
-    const pinkPanner = ctx.createStereoPanner();
-    const pinkPanDepth = ctx.createGain();
-    pinkPanDepth.gain.value = 0.09;
-    pinkPanDepth.connect(pinkPanner.pan);
-    pinkGain.connect(pinkLp);
-    pinkLp.connect(pinkSwellGain);
-    pinkSwellGain.connect(pinkPanner);
-    pinkPanner.connect(this.outputNode);
-    this.pinkLp = pinkLp;
-    this.pinkSwellGain = pinkSwellGain;
-    this.pinkSwellDepth = pinkSwellDepth;
-    this.pinkPanDepth = pinkPanDepth;
-    this.extraNodes.push(
-      pinkLp,
-      pinkSwellGain,
-      pinkSwellDepth,
-      pinkPanner,
-      pinkPanDepth
-    );
+    const makeSpectral = (
+      key: SpectralNoiseColor,
+      lfoRates: number[],
+      swellWeights: number[],
+      swellMid: number,
+      swellMax: number
+    ): SpectralNoiseChannel => {
+      const warmth = resolveSpectralWarmth(key, 0.5, ctx.sampleRate);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.channelCount = 2;
+      gain.channelCountMode = 'explicit';
+      const shelf = ctx.createBiquadFilter();
+      shelf.type = 'highshelf';
+      shelf.frequency.value = warmth.shelfHz;
+      shelf.gain.value = warmth.shelfDb;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = warmth.lpHz;
+      lp.Q.value = BUTTERWORTH_Q_DB;
+      const swellGain = ctx.createGain();
+      swellGain.gain.value = 1;
+      const swellDepths = lfoRates.map(() => {
+        const depth = ctx.createGain();
+        depth.gain.value = 0;
+        depth.connect(swellGain.gain);
+        return depth;
+      });
+      gain.connect(shelf);
+      shelf.connect(lp);
+      lp.connect(swellGain);
+      swellGain.connect(this.outputNode);
+      return {
+        key,
+        gain,
+        shelf,
+        lp,
+        swellGain,
+        swellDepths,
+        swellWeights,
+        lfoRates,
+        swellMid,
+        swellMax,
+        lfos: null,
+        pool: [],
+        poolRoute: null,
+        poolCursor: 0,
+        epoch: 0,
+        pendingFills: 0,
+        refreshPending: false,
+        active: null,
+        retiring: [],
+        fadeEndTime: 0,
+        nextHopTime: 0,
+        nextRefreshTime: 0,
+        cap: null,
+        prevCapGain: 0,
+        capBlendUntil: 0,
+      };
+    };
 
-    // 3. White Noise: silky soft air masking (220 Hz HP + sweepable LP + slow breath/pan)
-    const whiteGain = ctx.createGain();
-    whiteGain.gain.value = 0;
-    const whiteLayers = makeLayerPair(whiteGain);
-    const whiteHp = ctx.createBiquadFilter();
-    whiteHp.type = 'highpass';
-    whiteHp.frequency.value = 220;
-    whiteHp.Q.value = 0.6;
-    const whiteLp = ctx.createBiquadFilter();
-    whiteLp.type = 'lowpass';
-    whiteLp.frequency.value = 5200;
-    whiteLp.Q.value = 0.55;
-    const whiteSwellGain = ctx.createGain();
-    whiteSwellGain.gain.value = 0.97;
-    const whiteSwellDepth = ctx.createGain();
-    whiteSwellDepth.gain.value = 0.05;
-    whiteSwellDepth.connect(whiteSwellGain.gain);
-    const whitePanner = ctx.createStereoPanner();
-    const whitePanDepth = ctx.createGain();
-    whitePanDepth.gain.value = 0.09;
-    whitePanDepth.connect(whitePanner.pan);
-    whiteGain.connect(whiteHp);
-    whiteHp.connect(whiteLp);
-    whiteLp.connect(whiteSwellGain);
-    whiteSwellGain.connect(whitePanner);
-    whitePanner.connect(this.outputNode);
-    this.whiteLp = whiteLp;
-    this.whiteSwellGain = whiteSwellGain;
-    this.whiteSwellDepth = whiteSwellDepth;
-    this.whitePanDepth = whitePanDepth;
-    this.extraNodes.push(
-      whiteHp,
-      whiteLp,
-      whiteSwellGain,
-      whiteSwellDepth,
-      whitePanner,
-      whitePanDepth
-    );
+    this.spectral = {
+      brown: makeSpectral('brown', [0.059, 0.097], [0.65, 0.35], 0.05, 0.14),
+      pink: makeSpectral('pink', [0.067], [1], 0.05, 0.15),
+      white: makeSpectral('white', [0.073], [1], 0.05, 0.15),
+    };
 
     // 4. Rain: warm 62 Hz HP -> 3.8 kHz ear-comfort dip -> sweepable LP + dual-LFO 1/f gust swell
     const rainGain = ctx.createGain();
@@ -603,7 +580,7 @@ export class NoiseMixer {
     const rainHp = ctx.createBiquadFilter();
     rainHp.type = 'highpass';
     rainHp.frequency.value = 62;
-    rainHp.Q.value = 0.65;
+    rainHp.Q.value = BUTTERWORTH_Q_DB;
     const rainComfortDip = ctx.createBiquadFilter();
     rainComfortDip.type = 'peaking';
     rainComfortDip.frequency.value = 3900;
@@ -612,7 +589,7 @@ export class NoiseMixer {
     const rainLp = ctx.createBiquadFilter();
     rainLp.type = 'lowpass';
     rainLp.frequency.value = 6400;
-    rainLp.Q.value = 0.52;
+    rainLp.Q.value = BUTTERWORTH_Q_DB;
     const rainSwellGain = ctx.createGain();
     rainSwellGain.gain.value = 0.9;
     const rainSwellDepth = ctx.createGain();
@@ -630,7 +607,7 @@ export class NoiseMixer {
     rainComfortDip.connect(rainLp);
     rainLp.connect(rainSwellGain);
     rainSwellGain.connect(rainPanner);
-    rainPanner.connect(this.outputNode);
+    rainPanner.connect(this.atmosphereOutputNode);
     this.rainLp = rainLp;
     this.rainSwellGain = rainSwellGain;
     this.rainSwellDepth = rainSwellDepth;
@@ -666,7 +643,7 @@ export class NoiseMixer {
     const vinylLp = ctx.createBiquadFilter();
     vinylLp.type = 'lowpass';
     vinylLp.frequency.value = 3400;
-    vinylLp.Q.value = 0.5;
+    vinylLp.Q.value = BUTTERWORTH_Q_DB;
     const vinylToneDepth = ctx.createGain();
     vinylToneDepth.gain.value = 520;
     vinylToneDepth.connect(vinylLp.frequency);
@@ -678,7 +655,7 @@ export class NoiseMixer {
     vinylGain.connect(vinylSoftClip);
     vinylSoftClip.connect(vinylLp);
     vinylLp.connect(vinylSwellGain);
-    vinylSwellGain.connect(this.outputNode);
+    vinylSwellGain.connect(this.atmosphereOutputNode);
     this.vinylLp = vinylLp;
     this.vinylToneDepth = vinylToneDepth;
     this.vinylSwellGain = vinylSwellGain;
@@ -692,7 +669,7 @@ export class NoiseMixer {
     const fireHp = ctx.createBiquadFilter();
     fireHp.type = 'highpass';
     fireHp.frequency.value = 56;
-    fireHp.Q.value = 0.7;
+    fireHp.Q.value = BUTTERWORTH_Q_DB;
     const fireComfortDip = ctx.createBiquadFilter();
     fireComfortDip.type = 'peaking';
     fireComfortDip.frequency.value = 3800;
@@ -701,11 +678,11 @@ export class NoiseMixer {
     const fireLp = ctx.createBiquadFilter();
     fireLp.type = 'lowpass';
     fireLp.frequency.value = 7200;
-    fireLp.Q.value = 0.5;
+    fireLp.Q.value = BUTTERWORTH_Q_DB;
     fireGain.connect(fireHp);
     fireHp.connect(fireComfortDip);
     fireComfortDip.connect(fireLp);
-    fireLp.connect(this.outputNode);
+    fireLp.connect(this.atmosphereOutputNode);
     this.fireLp = fireLp;
     this.extraNodes.push(fireHp, fireComfortDip, fireLp);
 
@@ -736,9 +713,11 @@ export class NoiseMixer {
     const windAirHp = ctx.createBiquadFilter();
     windAirHp.type = 'highpass';
     windAirHp.frequency.value = 240;
+    windAirHp.Q.value = BUTTERWORTH_Q_DB;
     const windAirLp = ctx.createBiquadFilter();
     windAirLp.type = 'lowpass';
     windAirLp.frequency.value = 1650;
+    windAirLp.Q.value = BUTTERWORTH_Q_DB;
     const windAirGain = ctx.createGain();
     windAirGain.gain.value = 0.24;
     const windPanner = ctx.createStereoPanner();
@@ -756,7 +735,7 @@ export class NoiseMixer {
     windAirHp.connect(windAirLp);
     windAirLp.connect(windAirGain);
     windAirGain.connect(windPanner);
-    windPanner.connect(this.outputNode);
+    windPanner.connect(this.atmosphereOutputNode);
     this.windFilterL = windFilterL;
     this.windFilterR = windFilterR;
     this.windDepthL = windDepthL;
@@ -794,7 +773,7 @@ export class NoiseMixer {
     const wavesLp = ctx.createBiquadFilter();
     wavesLp.type = 'lowpass';
     wavesLp.frequency.value = 5800;
-    wavesLp.Q.value = 0.5;
+    wavesLp.Q.value = BUTTERWORTH_Q_DB;
     const wavesSwellGain = ctx.createGain();
     wavesSwellGain.gain.value = 0.96;
     const wavesSwellDepth = ctx.createGain();
@@ -812,7 +791,7 @@ export class NoiseMixer {
     wavesComfortDip.connect(wavesLp);
     wavesLp.connect(wavesSwellGain);
     wavesSwellGain.connect(wavesPanner);
-    wavesPanner.connect(this.outputNode);
+    wavesPanner.connect(this.atmosphereOutputNode);
     this.wavesLp = wavesLp;
     this.wavesSwellGain = wavesSwellGain;
     this.wavesSwellDepth = wavesSwellDepth;
@@ -836,14 +815,14 @@ export class NoiseMixer {
     const thunderHp = ctx.createBiquadFilter();
     thunderHp.type = 'highpass';
     thunderHp.frequency.value = 32;
-    thunderHp.Q.value = 0.7;
+    thunderHp.Q.value = BUTTERWORTH_Q_DB;
     const thunderLp = ctx.createBiquadFilter();
     thunderLp.type = 'lowpass';
     thunderLp.frequency.value = 240;
-    thunderLp.Q.value = 0.85;
+    thunderLp.Q.value = BUTTERWORTH_Q_DB;
     thunderGain.connect(thunderHp);
     thunderHp.connect(thunderLp);
-    thunderLp.connect(this.outputNode);
+    thunderLp.connect(this.atmosphereOutputNode);
     this.thunderLp = thunderLp;
     this.extraNodes.push(thunderHp, thunderLp);
 
@@ -862,73 +841,12 @@ export class NoiseMixer {
     this.bowlFilter = ctx.createBiquadFilter();
     this.bowlFilter.type = 'lowpass';
     this.bowlFilter.frequency.value = 2200;
-    this.bowlFilter.Q.value = 0.55;
+    this.bowlFilter.Q.value = BUTTERWORTH_Q_DB;
     this.bowlSwellGain.connect(this.bowlFilter);
     this.bowlFilter.connect(this.bowlGain);
-    this.bowlGain.connect(this.outputNode);
+    this.bowlGain.connect(this.atmosphereOutputNode);
 
     this.channels = {
-      brown: {
-        key: 'brown',
-        sourceA: null,
-        sourceB: null,
-        ...brownLayers,
-        gain: brownGain,
-        bufferA: null,
-        bufferB: null,
-        buildBuffers: () => [this.buildBrownBuffer(13.7), this.buildBrownBuffer(19.3)],
-        rateB: 0.992,
-        rateJitter: 0.008,
-        trim: 0.45,
-        activeLayer: 'A',
-        nextHopTime: 0,
-        fadeEndTime: 0,
-        startLfos: (now) => [
-          startSine(ctx, 0.059, brownSwellDepth, now),
-          startSine(ctx, 0.097, brownSwellDepth2, now),
-          startSine(ctx, 0.041, brownPanDepth, now),
-        ],
-      },
-      pink: {
-        key: 'pink',
-        sourceA: null,
-        sourceB: null,
-        ...pinkLayers,
-        gain: pinkGain,
-        bufferA: null,
-        bufferB: null,
-        buildBuffers: () => [this.buildPinkBuffer(13.1), this.buildPinkBuffer(19.7)],
-        rateB: 0.993,
-        rateJitter: 0.008,
-        trim: 0.54,
-        activeLayer: 'A',
-        nextHopTime: 0,
-        fadeEndTime: 0,
-        startLfos: (now) => [
-          startSine(ctx, 0.067, pinkSwellDepth, now),
-          startSine(ctx, 0.047, pinkPanDepth, now),
-        ],
-      },
-      white: {
-        key: 'white',
-        sourceA: null,
-        sourceB: null,
-        ...whiteLayers,
-        gain: whiteGain,
-        bufferA: null,
-        bufferB: null,
-        buildBuffers: () => [this.buildWhiteBuffer(11.3), this.buildWhiteBuffer(16.7)],
-        rateB: 0.994,
-        rateJitter: 0.008,
-        trim: 0.5,
-        activeLayer: 'A',
-        nextHopTime: 0,
-        fadeEndTime: 0,
-        startLfos: (now) => [
-          startSine(ctx, 0.073, whiteSwellDepth, now),
-          startSine(ctx, 0.043, whitePanDepth, now),
-        ],
-      },
       rain: {
         key: 'rain',
         sourceA: null,
@@ -1047,8 +965,325 @@ export class NoiseMixer {
     };
   }
 
+  /** Spectral brown / pink / white output (closed-form capped, no limiter needed). */
   get output(): AudioNode {
     return this.outputNode;
+  }
+
+  /**
+   * Sampled atmospheres, micro-events and the bowl. Their recorded crest factor is not
+   * bounded, so the engine sends them through the music path and its limiter.
+   */
+  get atmosphereOutput(): AudioNode {
+    return this.atmosphereOutputNode;
+  }
+
+  /** Resolved route that shapes the brown / pink / white spectra. */
+  getNoiseRoute(): ResolvedNoiseRoute {
+    return this.noiseRoute;
+  }
+
+  /** Diagnostics: the current 3-cap result for each playing spectral color. */
+  getSpectralCaps(): Partial<Record<SpectralNoiseColor, NoiseGainResult>> {
+    const out: Partial<Record<SpectralNoiseColor, NoiseGainResult>> = {};
+    for (const key of SPECTRAL_NOISE_COLORS) {
+      const cap = this.spectral[key].cap;
+      if (this.spectral[key].active && cap) out[key] = { ...cap };
+    }
+    return out;
+  }
+
+  /**
+   * Physical output route. When it changes while brown / pink / white play, the mixer makes
+   * buffers for the new route and equal-power crossfades to them over ~1.2 s.
+   */
+  setOutputRoute(route: AudioOutputRoute): void {
+    if (this.disposed) return;
+    this.outputRoute = route;
+    const resolved = normalizeAudioOutputRoute(route);
+    if (resolved === this.noiseRoute) {
+      this.refreshSpectralCaps();
+      if (this.running) this.applyGains(0.3);
+      return;
+    }
+    this.noiseRoute = resolved;
+    for (const key of SPECTRAL_NOISE_COLORS) {
+      const ch = this.spectral[key];
+      this.invalidateSpectralRequests(ch);
+      if (!ch.active) {
+        ch.pool = [];
+        ch.poolRoute = null;
+        ch.poolCursor = 0;
+        continue;
+      }
+      this.requestSpectralRouteSwitch(ch);
+    }
+  }
+
+  /**
+   * Master Warm/Crisp tilt (-1..1). The engine applies it on the noise warm shelf; the 3-cap
+   * gain includes that shelf, so even Warm on headphones never pushes peaks into the ceiling knee.
+   */
+  setMasterWarmthTilt(tilt: number): void {
+    if (this.disposed) return;
+    const next = clamp(tilt, -1, 1);
+    if (Math.abs(next - this.masterWarmthTilt) < 1e-4) return;
+    this.masterWarmthTilt = next;
+    this.refreshSpectralCaps();
+    if (this.running) this.applyGains(0.07);
+  }
+
+  private createStereoBuffer(data: StereoNoiseData): AudioBuffer {
+    const buffer = this.ctx.createBuffer(2, data.left.length, this.ctx.sampleRate);
+    buffer.getChannelData(0).set(data.left);
+    buffer.getChannelData(1).set(data.right);
+    return buffer;
+  }
+
+  private invalidateSpectralRequests(ch: SpectralNoiseChannel): void {
+    ch.epoch++;
+    ch.pendingFills = 0;
+    ch.refreshPending = false;
+  }
+
+  private refreshSpectralCaps(only?: SpectralNoiseChannel): void {
+    const sampleRate = this.ctx.sampleRate;
+    const masterTilt = computeMasterTiltDb(this.masterWarmthTilt, this.outputRoute);
+    for (const key of SPECTRAL_NOISE_COLORS) {
+      const ch = this.spectral[key];
+      if ((only && ch !== only) || !ch.active) continue;
+      const tone = this.getEffectiveSculpt(key).effTone;
+      ch.cap = computeNoiseChannelGain({
+        color: key,
+        route: ch.poolRoute ?? this.noiseRoute,
+        sampleRate,
+        warmth: resolveSpectralWarmth(key, tone, sampleRate),
+        masterTilt,
+      });
+    }
+  }
+
+  /** Cap gain; during a route crossfade it is the min of the old and new route caps. */
+  private getSpectralCapGain(ch: SpectralNoiseChannel, now: number): number {
+    const gain = ch.cap?.gain ?? 0;
+    return now < ch.capBlendUntil ? Math.min(gain, ch.prevCapGain) : gain;
+  }
+
+  private insertSpectralBuffer(ch: SpectralNoiseChannel, buffer: AudioBuffer): void {
+    if (ch.pool.length < SPECTRAL_POOL_SIZE) {
+      ch.pool.push(buffer);
+      return;
+    }
+    // Replace the oldest slot (round robin). A playing source keeps its own buffer reference.
+    ch.pool[ch.poolCursor] = buffer;
+    ch.poolCursor = (ch.poolCursor + 1) % SPECTRAL_POOL_SIZE;
+  }
+
+  /** Fills the pool up to SPECTRAL_POOL_SIZE buffers (Worker, or synchronous fallback). */
+  private fillSpectralPool(ch: SpectralNoiseChannel): void {
+    const route = ch.poolRoute;
+    if (!route) return;
+    const needed = SPECTRAL_POOL_SIZE - ch.pool.length - ch.pendingFills;
+    for (let i = 0; i < needed; i++) {
+      const epoch = ch.epoch;
+      ch.pendingFills++;
+      this.generator.request(
+        createSpectralNoiseParams(ch.key, route, this.ctx.sampleRate),
+        (data) => {
+          if (this.disposed || epoch !== ch.epoch) return;
+          ch.pendingFills = Math.max(0, ch.pendingFills - 1);
+          this.insertSpectralBuffer(ch, this.createStereoBuffer(data));
+        }
+      );
+    }
+  }
+
+  private requestSpectralRouteSwitch(ch: SpectralNoiseChannel): void {
+    const route = this.noiseRoute;
+    const epoch = ch.epoch;
+    this.generator.request(
+      createSpectralNoiseParams(ch.key, route, this.ctx.sampleRate),
+      (data) => {
+        if (this.disposed || epoch !== ch.epoch || !ch.active) return;
+        const buffer = this.createStereoBuffer(data);
+        const now = this.ctx.currentTime;
+        ch.prevCapGain = ch.cap?.gain ?? 0;
+        ch.pool = [buffer];
+        ch.poolRoute = route;
+        ch.poolCursor = 0;
+        // Never overlap two value curves on one voice: start after any running fade.
+        const fadeStart = Math.max(now + 0.05, ch.fadeEndTime + 0.02);
+        this.crossfadeSpectral(ch, buffer, fadeStart, SPECTRAL_ROUTE_XFADE_SEC);
+        ch.nextHopTime = ch.fadeEndTime + 5 + Math.random() * 6;
+        ch.nextRefreshTime = now + SPECTRAL_REFRESH_SEC;
+        ch.capBlendUntil = ch.fadeEndTime + 0.1;
+        this.refreshSpectralCaps(ch);
+        if (this.running) this.applyGains(0.3);
+        this.fillSpectralPool(ch);
+      }
+    );
+  }
+
+  private spawnSpectralVoice(
+    ch: SpectralNoiseChannel,
+    buffer: AudioBuffer,
+    when: number,
+    offset: number
+  ): SpectralVoice {
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    // Strict unity rate (detune stays at its default 0): zero resampling coloration.
+    src.playbackRate.value = 1;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(gain);
+    gain.connect(ch.gain);
+    src.start(when, offset);
+    return { src, gain, startTime: when, startOffset: offset, releaseAt: Number.POSITIVE_INFINITY };
+  }
+
+  private releaseSpectralVoice(voice: SpectralVoice, stopNow: boolean): void {
+    if (stopNow) {
+      try {
+        voice.src.stop();
+      } catch {
+        // already stopped
+      }
+    }
+    voice.src.disconnect();
+    voice.gain.disconnect();
+  }
+
+  /** Equal-power 256-point crossfade from the active voice to `buffer` at a fresh offset. */
+  private crossfadeSpectral(
+    ch: SpectralNoiseChannel,
+    buffer: AudioBuffer,
+    fadeStart: number,
+    fadeDur: number
+  ): void {
+    const old = ch.active;
+    const dur = buffer.duration;
+    let offset = Math.random() * dur;
+    if (old && old.src.buffer === buffer && dur > 2.5) {
+      // Same buffer: read at least 1 s away from the outgoing position so the two stay uncorrelated.
+      const pos = (old.startOffset + Math.max(0, fadeStart - old.startTime)) % dur;
+      offset = (pos + 1 + Math.random() * (dur - 2)) % dur;
+    }
+    const voice = this.spawnSpectralVoice(ch, buffer, fadeStart, offset);
+    voice.gain.gain.setValueCurveAtTime(EQUAL_POWER_IN, fadeStart, fadeDur);
+    if (old) {
+      old.gain.gain.setValueCurveAtTime(EQUAL_POWER_OUT, fadeStart, fadeDur);
+      try {
+        old.src.stop(fadeStart + fadeDur + 0.05);
+      } catch {
+        // already stopped
+      }
+      old.releaseAt = fadeStart + fadeDur + 0.15;
+      ch.retiring.push(old);
+    }
+    ch.active = voice;
+    ch.fadeEndTime = fadeStart + fadeDur;
+  }
+
+  private ensureSpectralStarted(ch: SpectralNoiseChannel, now: number): void {
+    if (ch.active) return;
+    if (ch.poolRoute !== this.noiseRoute || ch.pool.length === 0) {
+      this.invalidateSpectralRequests(ch);
+      ch.pool = [];
+      ch.poolCursor = 0;
+      ch.poolRoute = this.noiseRoute;
+      // First activation: ONE buffer synchronously so playback starts on this click
+      // (and deterministically in OfflineAudioContext). Slots 2 & 3 fill in the background.
+      const data = this.generator.generateSync(
+        createSpectralNoiseParams(ch.key, this.noiseRoute, this.ctx.sampleRate)
+      );
+      ch.pool.push(this.createStereoBuffer(data));
+    }
+    ch.lfos = ch.lfoRates.map((rate, i) => startSine(this.ctx, rate, ch.swellDepths[i], now));
+    const buffer = ch.pool[Math.floor(Math.random() * ch.pool.length)];
+    const voice = this.spawnSpectralVoice(ch, buffer, now, Math.random() * buffer.duration);
+    voice.gain.gain.value = 1;
+    ch.active = voice;
+    ch.fadeEndTime = now;
+    ch.capBlendUntil = 0;
+    ch.nextHopTime = now + 5 + Math.random() * 6;
+    ch.nextRefreshTime = now + SPECTRAL_REFRESH_SEC;
+    this.refreshSpectralCaps(ch);
+    this.fillSpectralPool(ch);
+  }
+
+  private retireSpectral(ch: SpectralNoiseChannel): void {
+    if (ch.active) this.releaseSpectralVoice(ch.active, true);
+    for (const voice of ch.retiring) this.releaseSpectralVoice(voice, true);
+    ch.active = null;
+    ch.retiring = [];
+    ch.lfos?.forEach(stopSource);
+    ch.lfos = null;
+    ch.capBlendUntil = 0;
+    this.invalidateSpectralRequests(ch);
+    // Keep one buffer so the next activation on this route starts with zero synthesis cost.
+    if (ch.pool.length > 1) ch.pool = [ch.pool[ch.pool.length - 1]];
+    ch.poolCursor = 0;
+  }
+
+  /**
+   * Hop engine for brown / pink / white: every irregular 5–11 s, an equal-power 256-point
+   * crossfade (2.5–4 s) to another pool buffer at a random offset. Every 60 s while playing,
+   * one fresh buffer replaces the oldest pool slot (Worker; or sync in OfflineAudioContext).
+   * Returns true when a route-transition cap blend just ended.
+   */
+  private advanceSpectral(now: number): boolean {
+    let capChanged = false;
+    for (const key of SPECTRAL_NOISE_COLORS) {
+      const ch = this.spectral[key];
+      if (ch.retiring.length > 0) {
+        ch.retiring = ch.retiring.filter((voice) => {
+          if (now < voice.releaseAt) return true;
+          this.releaseSpectralVoice(voice, false);
+          return false;
+        });
+      }
+      if (!ch.active) continue;
+
+      if (ch.capBlendUntil > 0 && now >= ch.capBlendUntil) {
+        ch.capBlendUntil = 0;
+        capChanged = true;
+      }
+
+      const poolReady = ch.poolRoute === this.noiseRoute && ch.pool.length > 0;
+      if (poolReady && now >= ch.nextHopTime && now >= ch.fadeEndTime + 0.02) {
+        const current = ch.active.src.buffer;
+        const others = ch.pool.filter((b) => b !== current);
+        const choices = others.length > 0 ? others : ch.pool;
+        const buffer = choices[Math.floor(Math.random() * choices.length)];
+        const fadeStart = now + 0.06;
+        const fadeDur = 2.5 + Math.random() * 1.5;
+        this.crossfadeSpectral(ch, buffer, fadeStart, fadeDur);
+        ch.nextHopTime = fadeStart + 5 + Math.random() * 6;
+      }
+
+      if (
+        poolReady &&
+        !ch.refreshPending &&
+        now >= ch.nextRefreshTime &&
+        (this.generator.isAsync || this.isOfflineContext)
+      ) {
+        ch.nextRefreshTime = now + SPECTRAL_REFRESH_SEC;
+        ch.refreshPending = true;
+        const epoch = ch.epoch;
+        const route = ch.poolRoute!;
+        this.generator.request(
+          createSpectralNoiseParams(ch.key, route, this.ctx.sampleRate),
+          (data) => {
+            if (this.disposed || epoch !== ch.epoch) return;
+            ch.refreshPending = false;
+            this.insertSpectralBuffer(ch, this.createStereoBuffer(data));
+          }
+        );
+      }
+    }
+    return capChanged;
   }
 
   start(
@@ -1112,46 +1347,22 @@ export class NoiseMixer {
   private applyToneAndMotion(tau = 0.08): void {
     const now = this.ctx.currentTime;
 
-    if (this.channels.brown.sourceA || this.channels.brown.sourceB) {
-      // 1. Brown: 175 Hz -> 480 Hz -> 1450 Hz silky 24 dB/oct dual-LP + gentle warm lowshelf tilt
-      const brown = this.getEffectiveSculpt('brown');
-      const brownCutoff = expLerp3(175, 480, 1450, brown.effTone);
-      const brownShelfDb =
-        brown.effTone <= 0.5
-          ? 0.9 * (1 - brown.effTone * 2)
-          : -1.2 * ((brown.effTone - 0.5) * 2);
-      const brownSwell = motionScale(brown.effMotion, 0.05, 0.14);
-      const brownPan = motionScale(brown.effMotion, 0.09, 0.26);
-      smoothParam(this.brownFilter.frequency, brownCutoff, now, tau);
-      smoothParam(this.brownFilter2.frequency, brownCutoff, now, tau);
-      smoothParam(this.brownTiltShelf.gain, brownShelfDb, now, tau);
-      smoothParam(this.brownSwellGain.gain, 1 - brownSwell * 0.45, now, tau);
-      smoothParam(this.brownSwellDepth.gain, brownSwell * 0.65, now, tau);
-      smoothParam(this.brownSwellDepth2.gain, brownSwell * 0.35, now, tau);
-      smoothParam(this.brownPanDepth.gain, brownPan, now, tau);
+    // 1–3. Brown / Pink / White: ONE highshelf + ONE Butterworth LP, then the 3-cap gain.
+    for (const key of SPECTRAL_NOISE_COLORS) {
+      const ch = this.spectral[key];
+      if (!ch.active) continue;
+      const sculpt = this.getEffectiveSculpt(key);
+      const warmth = resolveSpectralWarmth(key, sculpt.effTone, this.ctx.sampleRate);
+      smoothParam(ch.shelf.gain, warmth.shelfDb, now, tau);
+      smoothParam(ch.lp.frequency, warmth.lpHz, now, tau);
+      // Swell: base (1 - depth) + LFO (+/- depth), so the max multiplier is exactly 1.0.
+      const swell = motionScale(sculpt.effMotion, ch.swellMid, ch.swellMax);
+      smoothParam(ch.swellGain.gain, 1 - swell, now, tau);
+      ch.swellDepths.forEach((depth, i) => {
+        smoothParam(depth.gain, swell * ch.swellWeights[i], now, tau);
+      });
     }
-
-    if (this.channels.pink.sourceA || this.channels.pink.sourceB) {
-      // 2. Pink: 750 Hz -> 4800 Hz -> 13000 Hz
-      const pink = this.getEffectiveSculpt('pink');
-      const pinkSwell = motionScale(pink.effMotion, 0.05, 0.15);
-      const pinkPan = motionScale(pink.effMotion, 0.09, 0.26);
-      smoothParam(this.pinkLp.frequency, expLerp3(750, 4800, 13000, pink.effTone), now, tau);
-      smoothParam(this.pinkSwellGain.gain, 1 - pinkSwell * 0.45, now, tau);
-      smoothParam(this.pinkSwellDepth.gain, pinkSwell, now, tau);
-      smoothParam(this.pinkPanDepth.gain, pinkPan, now, tau);
-    }
-
-    if (this.channels.white.sourceA || this.channels.white.sourceB) {
-      // 3. White: 1400 Hz -> 6400 Hz -> 14500 Hz
-      const white = this.getEffectiveSculpt('white');
-      const whiteSwell = motionScale(white.effMotion, 0.05, 0.15);
-      const whitePan = motionScale(white.effMotion, 0.09, 0.26);
-      smoothParam(this.whiteLp.frequency, expLerp3(1400, 6400, 14500, white.effTone), now, tau);
-      smoothParam(this.whiteSwellGain.gain, 1 - whiteSwell * 0.45, now, tau);
-      smoothParam(this.whiteSwellDepth.gain, whiteSwell, now, tau);
-      smoothParam(this.whitePanDepth.gain, whitePan, now, tau);
-    }
+    this.refreshSpectralCaps();
 
     if (this.channels.rain.sourceA || this.channels.rain.sourceB) {
       // 4. Rain: 1800 Hz -> 6400 Hz -> 13000 Hz (open crisp rainfall with surgical 3.9 kHz cushion)
@@ -1247,8 +1458,12 @@ export class NoiseMixer {
           delete this.sampleAbortControllers[key];
           this.sampleStates[key] = 'idle';
         }
-        const started = key === 'bowl' ? this.bowlStarted :
-          Boolean(this.channels[key].sourceA || this.channels[key].sourceB);
+        const started =
+          key === 'bowl'
+            ? this.bowlStarted
+            : isSpectralNoiseKey(key)
+              ? Boolean(this.spectral[key].active)
+              : Boolean(this.channels[key].sourceA || this.channels[key].sourceB);
         if (!started) continue;
         if (immediate) {
           this.retirements.get(key)?.cancel();
@@ -1272,9 +1487,11 @@ export class NoiseMixer {
       this.retirements.delete(key);
       if (key === 'bowl') {
         this.ensureBowlStarted(now);
-      } else if (isSampledAtmosphere(key) && this.sampleStates[key] === 'idle') {
+      } else if (isSpectralNoiseKey(key)) {
+        this.ensureSpectralStarted(this.spectral[key], now);
+      } else if (this.sampleStates[key] === 'idle') {
         void this.loadAtmosphereSample(key);
-      } else if (!isSampledAtmosphere(key) || this.sampleStates[key] !== 'loading') {
+      } else if (this.sampleStates[key] !== 'loading') {
         this.ensureBufferChannelStarted(this.channels[key], now);
       }
     }
@@ -1293,6 +1510,10 @@ export class NoiseMixer {
       this.bowlStarted = false;
       return;
     }
+    if (isSpectralNoiseKey(key)) {
+      this.retireSpectral(this.spectral[key]);
+      return;
+    }
 
     const channel = this.channels[key];
     this.stopChannelSources(channel);
@@ -1301,7 +1522,7 @@ export class NoiseMixer {
       const oldest = this.inactiveBuffers.values().next().value!;
       this.inactiveBuffers.delete(oldest);
       oldest.bufferA = oldest.bufferB = null;
-      if (isSampledAtmosphere(oldest.key) && this.sampleStates[oldest.key] === 'loaded') {
+      if (this.sampleStates[oldest.key] === 'loaded') {
         this.sampleStates[oldest.key] = 'idle';
       }
     }
@@ -1442,7 +1663,7 @@ export class NoiseMixer {
    */
   private advanceMacroGranularHops(now: number): void {
     for (const key of ATMOSPHERE_KEYS) {
-      if (key === 'bowl' || this.config[key] <= 0.005) continue;
+      if (key === 'bowl' || isSpectralNoiseKey(key) || this.config[key] <= 0.005) continue;
       const ch = this.channels[key];
       if (!ch.bufferA || !ch.bufferB || !ch.layerAGain || !ch.layerBGain) continue;
 
@@ -1587,10 +1808,14 @@ export class NoiseMixer {
   stepMeander(elapsedSec: number): void {
     if (this.disposed || !this.running) return;
     this.meanderElapsedSec = elapsedSec;
-    this.advanceMacroGranularHops(this.ctx.currentTime);
+    const now = this.ctx.currentTime;
+    this.advanceMacroGranularHops(now);
+    const capChanged = this.advanceSpectral(now);
 
     if (this.toneConfig.meander) {
       this.applyGains(0.85);
+    } else if (capChanged) {
+      this.applyGains(0.3);
     }
   }
 
@@ -1731,7 +1956,7 @@ export class NoiseMixer {
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(95 + Math.random() * 55, startTime);
-    lp.Q.setValueAtTime(0.9, startTime);
+    lp.Q.setValueAtTime(BUTTERWORTH_Q_DB, startTime);
 
     const env = this.ctx.createGain();
     const dur = 3.2 + Math.random() * 2.4;
@@ -1774,14 +1999,13 @@ export class NoiseMixer {
         spec.phase * 1.7
     );
     const wave = primary * 0.7 + secondary * 0.3;
-    return 0.94 + wave * 0.24;
+    // 0.78 .. 1.0: Meander only ever lowers a fader, so it never pushes noise above its peak cap.
+    return 0.89 + wave * 0.11;
   }
 
   private applyGains(tau: number): void {
     const now = this.ctx.currentTime;
     const curve = (v: number): number => Math.pow(clamp(v, 0, 1), 1.25);
-    const brownTone = this.getEffectiveSculpt('brown').effTone;
-    const brownWarmMakeup = brownTone < 0.5 ? 1 + (0.5 - brownTone) * 0.22 : 1;
 
     // Equal-power bus headroom guard: any single fader stays at 1.0x, while stacking multiple
     // maxed channels scales smoothly by 1/sqrt(power) so combined RMS/peaks never overload.
@@ -1802,133 +2026,29 @@ export class NoiseMixer {
       if (key === 'bowl') {
         if (!this.bowlStarted) continue;
         const target =
-          this.running && level > 0.005 ? curve(level) * 0.54 * meanderMul * multiStackTrim : 0;
+          this.running && level > 0.005
+            ? curve(level) * 0.54 * meanderMul * multiStackTrim
+            : 0;
         smoothParam(this.bowlGain.gain, target, now, tau);
+      } else if (isSpectralNoiseKey(key)) {
+        // 3-cap closed-form gain sets the exact loudness / RMS / excursion at fader 1.
+        const ch = this.spectral[key];
+        if (!ch.active) continue;
+        const target =
+          this.running && level > 0.005
+            ? curve(level) * this.getSpectralCapGain(ch, now) * meanderMul * multiStackTrim
+            : 0;
+        smoothParam(ch.gain.gain, target, now, tau);
       } else {
         const ch = this.channels[key];
         if (!ch.sourceA && !ch.sourceB) continue;
-        const makeup = key === 'brown' ? brownWarmMakeup : 1;
         const target =
           this.running && level > 0.005
-            ? curve(level) * ch.trim * makeup * meanderMul * multiStackTrim
+            ? curve(level) * ch.trim * meanderMul * multiStackTrim
             : 0;
         smoothParam(ch.gain.gain, target, now, tau);
       }
     }
-  }
-
-  /**
-   * 1. Studio-grade silky Brown Noise: dual-path Gaussian Brownian integration (16 Hz sample-rate-invariant
-   *    pole -> true -6 dB/oct slope with halved random-walk "pseudo-fading" variance), 2nd-order 40 Hz
-   *    Butterworth HPF, exact RMS calibration (0.135), and 0%-THD linear-to-0.78 safety ceiling.
-   */
-  private buildBrownBuffer(durationSec = 13.7): AudioBuffer {
-    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples, sampleRate) => {
-      const out = new Float32Array(totalSamples);
-      const warmup = Math.floor(sampleRate * 1.0);
-      // Sample-rate-invariant 16 Hz leaky integrator -> true -6 dB/oct Brownian slope down to ~40 Hz
-      const leak = Math.exp((-2 * Math.PI * 16) / sampleRate);
-      const drive = 1 - leak;
-      const hp = createButterworthHp(40, sampleRate);
-      let pathA = 0;
-      let pathB = 0;
-      let sumSq = 0;
-
-      for (let i = -warmup; i < totalSamples; i++) {
-        // Dual independent Gaussian Brownian paths halve short-term envelope bunching ("pseudo-fading")
-        pathA = leak * pathA + drive * gaussianWhite();
-        pathB = leak * pathB + drive * gaussianWhite();
-        const y = hp((pathA + pathB) * Math.SQRT1_2);
-        if (i >= 0) {
-          out[i] = y;
-          sumSq += y * y;
-        }
-      }
-
-      const rms = Math.sqrt(sumSq / Math.max(1, totalSamples));
-      const scale = rms > 1e-6 ? 0.135 / rms : 1;
-      for (let i = 0; i < totalSamples; i++) {
-        out[i] = softLimitCeiling(out[i] * scale, 0.78, 0.92);
-      }
-      return out;
-    });
-  }
-
-  /**
-   * 2. Studio-grade Paul Kellet 7-pole Pink Noise (-3 dB/oct): Gaussian-fed, warmed up,
-   *    38 Hz 2nd-order Butterworth HPF (zero sub-20 Hz drift), exact RMS calibration (0.135),
-   *    and 0%-THD linear-to-0.78 safety ceiling (replaces hard digital clipping).
-   */
-  private buildPinkBuffer(durationSec = 13.1): AudioBuffer {
-    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples, sampleRate) => {
-      const out = new Float32Array(totalSamples);
-      const warmup = Math.floor(sampleRate * 0.5);
-      const hp = createButterworthHp(38, sampleRate);
-      let b0 = 0;
-      let b1 = 0;
-      let b2 = 0;
-      let b3 = 0;
-      let b4 = 0;
-      let b5 = 0;
-      let b6 = 0;
-      let sumSq = 0;
-
-      for (let i = -warmup; i < totalSamples; i++) {
-        const white = gaussianWhite();
-        b0 = 0.99886 * b0 + white * 0.0555179;
-        b1 = 0.99332 * b1 + white * 0.0750759;
-        b2 = 0.96900 * b2 + white * 0.1538520;
-        b3 = 0.86650 * b3 + white * 0.3104856;
-        b4 = 0.55000 * b4 + white * 0.5329522;
-        b5 = -0.7616 * b5 - white * 0.0168980;
-        const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
-        b6 = white * 0.115926;
-        const y = hp(pink);
-        if (i >= 0) {
-          out[i] = y;
-          sumSq += y * y;
-        }
-      }
-
-      const rms = Math.sqrt(sumSq / Math.max(1, totalSamples));
-      const scale = rms > 1e-6 ? 0.135 / rms : 1;
-      for (let i = 0; i < totalSamples; i++) {
-        out[i] = softLimitCeiling(out[i] * scale, 0.78, 0.92);
-      }
-      return out;
-    });
-  }
-
-  /**
-   * 3. Velvet Gaussian White Masking Noise: 4-uniform Gaussian source, 180 Hz Butterworth HPF,
-   *    gentle sample-rate-invariant air polish, exact RMS calibration (0.135), and 0%-THD ceiling.
-   */
-  private buildWhiteBuffer(durationSec = 11.3): AudioBuffer {
-    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples, sampleRate) => {
-      const out = new Float32Array(totalSamples);
-      const warmup = Math.floor(sampleRate * 0.25);
-      const hp = createButterworthHp(180, sampleRate);
-      const lpAlpha = 1 - Math.exp((-2 * Math.PI * 12000) / sampleRate);
-      let lp = 0;
-      let sumSq = 0;
-
-      for (let i = -warmup; i < totalSamples; i++) {
-        const white = gaussianWhite();
-        lp += lpAlpha * (white - lp);
-        const y = hp(lp);
-        if (i >= 0) {
-          out[i] = y;
-          sumSq += y * y;
-        }
-      }
-
-      const rms = Math.sqrt(sumSq / Math.max(1, totalSamples));
-      const scale = rms > 1e-6 ? 0.135 / rms : 1;
-      for (let i = 0; i < totalSamples; i++) {
-        out[i] = softLimitCeiling(out[i] * scale, 0.78, 0.92);
-      }
-      return out;
-    });
   }
 
   /**
@@ -2334,6 +2454,17 @@ export class NoiseMixer {
       channel.bufferA = channel.bufferB = null;
       channel.gain.disconnect();
     }
+    this.generator.dispose();
+    for (const ch of Object.values(this.spectral)) {
+      this.retireSpectral(ch);
+      ch.pool = [];
+      ch.poolRoute = null;
+      ch.gain.disconnect();
+      ch.shelf.disconnect();
+      ch.lp.disconnect();
+      ch.swellGain.disconnect();
+      for (const depth of ch.swellDepths) depth.disconnect();
+    }
 
     this.eventPannerPool.dispose();
     this.eventBus.disconnect();
@@ -2347,5 +2478,6 @@ export class NoiseMixer {
       node.disconnect();
     }
     this.outputNode.disconnect();
+    this.atmosphereOutputNode.disconnect();
   }
 }

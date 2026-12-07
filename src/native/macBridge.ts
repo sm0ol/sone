@@ -324,7 +324,14 @@ export function registerMacBridgeActions(
       }
     },
     setAudioOutputRoute: (route: AudioOutputRoute) => {
-      if (route === 'headphones' || route === 'speakers') {
+      if (
+        route === 'auto' ||
+        route === 'headphones' ||
+        route === 'laptop' ||
+        route === 'phone' ||
+        route === 'external' ||
+        route === 'speakers'
+      ) {
         actions.setAudioOutputRoute?.(route);
       }
     },

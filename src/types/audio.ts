@@ -10,7 +10,36 @@ export type BinauralToneStyle = 'pure' | 'velvet';
 
 export type BinauralDeliveryMode = 'auto' | 'binaural' | 'isochronic';
 
-export type AudioOutputRoute = 'headphones' | 'speakers';
+export type AudioOutputRoute =
+  | 'auto'
+  | 'headphones'
+  | 'laptop'
+  | 'phone'
+  | 'external'
+  | 'speakers';
+
+export type ResolvedNoiseRoute = 'auto' | 'headphones' | 'laptop' | 'phone' | 'external';
+
+export function normalizeAudioOutputRoute(raw: string | null | undefined): ResolvedNoiseRoute {
+  switch (raw) {
+    case 'headphones':
+      return 'headphones';
+    case 'laptop':
+      return 'laptop';
+    case 'phone':
+      return 'phone';
+    case 'external':
+      return 'external';
+    case 'speakers':
+      return 'laptop';
+    default:
+      return 'auto';
+  }
+}
+
+export function isSpeakerOutputRoute(route: AudioOutputRoute): boolean {
+  return route === 'speakers' || route === 'phone' || route === 'laptop';
+}
 
 export type UiFoleyKind = 'mode' | 'toggle' | 'skip' | 'stamp';
 

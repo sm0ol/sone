@@ -1,6 +1,7 @@
 import {
   ATMOSPHERE_KEYS,
   DEFAULT_NOISE_TONE,
+  isSpeakerOutputRoute,
   MODE_PRESETS,
   type AudioMixConfig,
   type AudioOutputRoute,
@@ -24,6 +25,11 @@ import { NoiseMixer } from './noiseMixer';
 import { PressingsPlayer } from './pressingsPlayer';
 import { SampleLoader, type SampleBank } from './sampleLoader';
 import { computeSessionArc } from './sessionArc';
+import {
+  computeMasterTiltDb,
+  MASTER_TILT_HIGH_SHELF_HZ,
+  MASTER_TILT_LOW_SHELF_HZ,
+} from './spectralNoise';
 import { playUiFoley as synthUiFoley } from './uiFoley';
 import {
   clamp,
@@ -218,11 +224,17 @@ function shouldAutoTuckBinaural(config: AudioMixConfig): boolean {
  * Signal Topology (100% stereo, zero mono downmix, zero clipping):
  * - AmbientSynth + LofiSynth (hybrid SampleLoader + synth fallback) -> musicSum
  *   -> NeuralDspRack (3-band LR4 250 Hz – 4.5 kHz attention-band AM + A/B bypass) -> musicBusGain -> mixMasterGain
- * - NoiseMixer (Brown / Pink / Rain / Vinyl) -> noiseBusGain -> mixMasterGain
  * - BinauralEngine (True stereo L/R ChannelMerger + Velvet Comfort Mode) -> mixMasterGain (0% L/R bleed)
- * - Singing-Bowl Chimes -> chimeBus -> limiter
- * - mixMasterGain + chimeBus -> DynamicsCompressorNode (master safety limiter) -> AudioContext.destination
- * - limiter (side-branch taps) -> masterAnalyser & ChannelSplitter(2) -> leftAnalyser / rightAnalyser
+ * - mixMasterGain -> sleepFadeGain -> master Warm/Crisp shelves -> MasterComfort.input
+ *   (Butterworth sub-cleanup HPF + tone polish + busGlue) -> limiter -> safetyCeiling
+ * - Singing-Bowl Chimes / UI foley -> chimeBus -> limiter
+ * - NoiseMixer.atmosphereOutput (sampled atmospheres, micro-events, bowl) -> atmosphereBusGain
+ *   (1.58 Pure, 1.08 Music) -> mixMasterGain (shares the music path and limiter, as in v3)
+ * - NoiseMixer.output (Spectral Brown / Pink / White v4) -> noiseBusGain (1.0 Pure, 0.62 Music)
+ *   -> noiseMasterGain (masterVolume x sleep fade, <= 1.0) -> noise warm shelves (route-aware)
+ *   -> MasterComfort.noiseInput (tone polish only: no HPF, no compressor) -> safetyCeiling
+ * - safetyCeiling (4x WaveShaper, emergency-only guard) -> AudioContext.destination
+ * - safetyCeiling (side-branch taps) -> masterAnalyser & ChannelSplitter(2) -> leftAnalyser / rightAnalyser
  */
 export class OpenBrainAudioEngine {
   private ctx: AudioContext | null = null;
@@ -246,6 +258,10 @@ export class OpenBrainAudioEngine {
   private musicSumGain: GainNode | null = null;
   private musicBusGain: GainNode | null = null;
   private noiseBusGain: GainNode | null = null;
+  private atmosphereBusGain: GainNode | null = null;
+  private noiseMasterGain: GainNode | null = null;
+  private noiseWarmLowShelf: BiquadFilterNode | null = null;
+  private noiseWarmHighShelf: BiquadFilterNode | null = null;
   private mixMasterGain: GainNode | null = null;
   private sleepFadeGain: GainNode | null = null;
   private masterWarmLowShelf: BiquadFilterNode | null = null;
@@ -273,7 +289,8 @@ export class OpenBrainAudioEngine {
   private neuralBypass = false;
   private masterWarmthTilt = 0; // -1 (Warm) .. 0 (Neutral) .. +1 (Crisp)
   private sleepFadeMultiplier = 1; // 1.0 normal .. 0.0 silent sleep fade-out
-  private audioOutputRoute: AudioOutputRoute = 'headphones';
+  // Speaker-safe by default on Web until the user picks Headphones or native iOS/macOS reports hardware.
+  private audioOutputRoute: AudioOutputRoute = 'auto';
   private activePressingId: string | null = null;
   private pressingStreaming = false;
   private pressingPending = false;
@@ -559,6 +576,28 @@ export class OpenBrainAudioEngine {
     noiseBusGain.channelCount = 2;
     noiseBusGain.channelCountMode = 'explicit';
 
+    // Sampled atmospheres keep the v3 gain staging and the limiter (unbounded recorded crest factor)
+    const atmosphereBusGain = ctx.createGain();
+    atmosphereBusGain.gain.value = this.getAtmosphereBusTargetGain();
+    atmosphereBusGain.channelCount = 2;
+    atmosphereBusGain.channelCountMode = 'explicit';
+
+    // Noise master: tracks masterVolume x sleep fade (<= 1.0 at full volume). The 3-cap gain inside
+    // NoiseMixer already sets the exact loudness / RMS at fader 1 and master 1.
+    const noiseMasterGain = ctx.createGain();
+    noiseMasterGain.gain.value = 0;
+    noiseMasterGain.channelCount = 2;
+    noiseMasterGain.channelCountMode = 'explicit';
+
+    // Route-aware noise warm shelves (speaker routes never get a low-shelf boost)
+    const noiseWarmLowShelf = ctx.createBiquadFilter();
+    noiseWarmLowShelf.type = 'lowshelf';
+    noiseWarmLowShelf.frequency.value = MASTER_TILT_LOW_SHELF_HZ;
+
+    const noiseWarmHighShelf = ctx.createBiquadFilter();
+    noiseWarmHighShelf.type = 'highshelf';
+    noiseWarmHighShelf.frequency.value = MASTER_TILT_HIGH_SHELF_HZ;
+
     const mixMasterGain = ctx.createGain();
     mixMasterGain.gain.value = 0;
     mixMasterGain.channelCount = 2;
@@ -613,22 +652,33 @@ export class OpenBrainAudioEngine {
 
     const masterWarmLowShelf = ctx.createBiquadFilter();
     masterWarmLowShelf.type = 'lowshelf';
-    masterWarmLowShelf.frequency.value = 220;
+    masterWarmLowShelf.frequency.value = MASTER_TILT_LOW_SHELF_HZ;
 
     const masterWarmHighShelf = ctx.createBiquadFilter();
     masterWarmHighShelf.type = 'highshelf';
-    masterWarmHighShelf.frequency.value = 3800;
+    masterWarmHighShelf.frequency.value = MASTER_TILT_HIGH_SHELF_HZ;
 
     const masterComfort = new MasterComfortStage(ctx);
     masterComfort.setSessionAgeSeconds(this.sessionPlayAgeSec);
     masterComfort.setOutputRoute(this.audioOutputRoute);
 
     const noiseMixer = new NoiseMixer(ctx);
+    noiseMixer.setOutputRoute(this.audioOutputRoute);
+    noiseMixer.setMasterWarmthTilt(this.masterWarmthTilt);
     musicBusGain.connect(mixMasterGain);
 
-    // Wire Procedural Noise -> noiseBusGain -> mixMasterGain
+    // Wire sampled atmospheres -> atmosphereBusGain -> mixMasterGain (music path + limiter)
+    noiseMixer.atmosphereOutput.connect(atmosphereBusGain);
+    atmosphereBusGain.connect(mixMasterGain);
+
+    // Wire Procedural Noise -> noiseBusGain -> noiseMasterGain -> noise warm shelves
+    //   -> MasterComfort.noiseInput (tone polish only) -> safetyCeiling (skips busGlue & limiter)
     noiseMixer.output.connect(noiseBusGain);
-    noiseBusGain.connect(mixMasterGain);
+    noiseBusGain.connect(noiseMasterGain);
+    noiseMasterGain.connect(noiseWarmLowShelf);
+    noiseWarmLowShelf.connect(noiseWarmHighShelf);
+    noiseWarmHighShelf.connect(masterComfort.noiseInput);
+    masterComfort.noiseOutput.connect(safetyCeiling);
 
     // Wire mixMasterGain -> sleepFadeGain -> Ear-Warmth Tilt -> MasterComfortStage -> Safety Limiter -> True-Peak Ceiling -> Destination
     mixMasterGain.connect(sleepFadeGain);
@@ -649,6 +699,10 @@ export class OpenBrainAudioEngine {
     this.musicSumGain = musicSumGain;
     this.musicBusGain = musicBusGain;
     this.noiseBusGain = noiseBusGain;
+    this.atmosphereBusGain = atmosphereBusGain;
+    this.noiseMasterGain = noiseMasterGain;
+    this.noiseWarmLowShelf = noiseWarmLowShelf;
+    this.noiseWarmHighShelf = noiseWarmHighShelf;
     this.mixMasterGain = mixMasterGain;
     this.sleepFadeGain = sleepFadeGain;
     this.masterWarmLowShelf = masterWarmLowShelf;
@@ -662,11 +716,11 @@ export class OpenBrainAudioEngine {
     this.rightAnalyser = rightAnalyser;
     this.masterAnalyser = masterAnalyser;
 
-    this.applyMasterWarmthFilters(ctx.currentTime, 0.01);
-
     this.sampleLoader = sampleLoader;
     this.pressingsPlayer = pressingsPlayer;
     this.noiseMixer = noiseMixer;
+
+    this.applyMasterWarmthFilters(ctx.currentTime, 0.01);
 
 
     return ctx;
@@ -824,8 +878,19 @@ export class OpenBrainAudioEngine {
     return this.config.mode === 'pure';
   }
 
+  /** Pure: 1.0 (the 3-cap gain sets the exact level). Music: 0.62 so noise sits behind music. */
   private getNoiseBusTargetGain(): number {
+    return this.isPureMode() ? 1.0 : 0.62;
+  }
+
+  /** Sampled atmospheres keep the v3 noise bus staging (they still pass mixMaster + limiter). */
+  private getAtmosphereBusTargetGain(): number {
     return this.isPureMode() ? 1.58 : 1.08;
+  }
+
+  /** Noise master: masterVolume^1.15 x sleep fade, never above 1.0. */
+  private getNoiseMasterTargetGain(masterVolume: number): number {
+    return Math.min(1, Math.pow(clamp(masterVolume, 0, 1), 1.15)) * clamp(this.sleepFadeMultiplier, 0, 1);
   }
 
   private getMasterTargetGain(masterVolume: number): number {
@@ -1004,6 +1069,9 @@ export class OpenBrainAudioEngine {
     if (this.noiseBusGain) {
       smoothParam(this.noiseBusGain.gain, this.getNoiseBusTargetGain(), now, 0.06);
     }
+    if (this.atmosphereBusGain) {
+      smoothParam(this.atmosphereBusGain.gain, this.getAtmosphereBusTargetGain(), now, 0.06);
+    }
 
     if (this.isPureMode()) {
       // True Pure mode power-down: zero music/binaural/neural/clock activity overnight
@@ -1021,6 +1089,10 @@ export class OpenBrainAudioEngine {
       resetParamAutomation(this.mixMasterGain.gain, now);
       smoothParam(this.mixMasterGain.gain, targetMaster, now, 0.85);
       this.easeInUntilTime = now + 3.0;
+    }
+    if (this.noiseMasterGain) {
+      resetParamAutomation(this.noiseMasterGain.gain, now);
+      smoothParam(this.noiseMasterGain.gain, this.getNoiseMasterTargetGain(masterVolume), now, 0.85);
     }
 
     this.emitTelemetry();
@@ -1054,6 +1126,11 @@ export class OpenBrainAudioEngine {
         resetParamAutomation(this.mixMasterGain.gain, now);
         smoothParam(this.mixMasterGain.gain, 0, now, 0.05);
       }
+      if (this.ctx && this.noiseMasterGain) {
+        const now = this.ctx.currentTime;
+        resetParamAutomation(this.noiseMasterGain.gain, now);
+        smoothParam(this.noiseMasterGain.gain, 0, now, 0.05);
+      }
       this.suspendTimer = setTimeout(() => this.finishPause(), 240);
     }
     this.emitTelemetry();
@@ -1070,6 +1147,9 @@ export class OpenBrainAudioEngine {
     if (this.wantsPlayback) return;
     if (this.ctx && this.mixMasterGain) {
       resetParamAutomation(this.mixMasterGain.gain, this.ctx.currentTime, 0);
+    }
+    if (this.ctx && this.noiseMasterGain) {
+      resetParamAutomation(this.noiseMasterGain.gain, this.ctx.currentTime, 0);
     }
     this.stopMusicSubsystems(true);
     this.noiseMixer?.stop(true);
@@ -1160,6 +1240,14 @@ export class OpenBrainAudioEngine {
       if (this.noiseBusGain) {
         smoothParam(this.noiseBusGain.gain, this.getNoiseBusTargetGain(), now, modeChanged ? 0.16 : 0.06);
       }
+      if (this.atmosphereBusGain) {
+        smoothParam(
+          this.atmosphereBusGain.gain,
+          this.getAtmosphereBusTargetGain(),
+          now,
+          modeChanged ? 0.16 : 0.06
+        );
+      }
 
       if (isNowPure) {
         if (!wasPure) this.enterPure(now);
@@ -1206,6 +1294,14 @@ export class OpenBrainAudioEngine {
             now,
             0.055
           );
+          if (this.noiseMasterGain) {
+            smoothParam(
+              this.noiseMasterGain.gain,
+              this.getNoiseMasterTargetGain(masterVolume),
+              now,
+              0.055
+            );
+          }
         }
       }
     }
@@ -1294,17 +1390,33 @@ export class OpenBrainAudioEngine {
     if (this.ctx && this.sleepFadeGain) {
       smoothParam(this.sleepFadeGain.gain, next, this.ctx.currentTime, 0.35);
     }
+    if (this.ctx && this.noiseMasterGain && this.isPlaying) {
+      smoothParam(
+        this.noiseMasterGain.gain,
+        this.getNoiseMasterTargetGain(this.config.masterVolume),
+        this.ctx.currentTime,
+        0.35
+      );
+    }
   }
 
   private applyMasterWarmthFilters(now: number, tau: number): void {
-    if (!this.masterWarmLowShelf || !this.masterWarmHighShelf) return;
-    const tilt = clamp(this.masterWarmthTilt, -1, 1);
-    // Warm (-1): +2.8 dB low warmth, -4.8 dB silky high roll-off
-    // Crisp (+1): -1.8 dB tidy low-end, +3.2 dB open air
-    const lowDb = tilt < 0 ? -tilt * 2.8 : -tilt * 1.8;
-    const highDb = tilt < 0 ? tilt * 4.8 : tilt * 3.2;
-    smoothParam(this.masterWarmLowShelf.gain, lowDb, now, tau);
-    smoothParam(this.masterWarmHighShelf.gain, highDb, now, tau);
+    // Warm (-1): +2.8 dB low warmth (full-range routes only), -4.8 dB silky high roll-off.
+    // Crisp (+1): -1.8 dB tidy low end, +3.2 dB open air.
+    // Music: speaker routes ('phone' | 'laptop' | 'speakers') NEVER get a low-shelf boost.
+    // Spectral noise: every speaker-safe noise route ('auto' included) NEVER gets one.
+    const music = computeMasterTiltDb(this.masterWarmthTilt, this.audioOutputRoute, 'music');
+    const noise = computeMasterTiltDb(this.masterWarmthTilt, this.audioOutputRoute, 'noise');
+    if (this.masterWarmLowShelf && this.masterWarmHighShelf) {
+      smoothParam(this.masterWarmLowShelf.gain, music.lowDb, now, tau);
+      smoothParam(this.masterWarmHighShelf.gain, music.highDb, now, tau);
+    }
+    if (this.noiseWarmLowShelf && this.noiseWarmHighShelf) {
+      smoothParam(this.noiseWarmLowShelf.gain, noise.lowDb, now, tau);
+      smoothParam(this.noiseWarmHighShelf.gain, noise.highDb, now, tau);
+    }
+    // The noise 3-cap gain includes the noise warm shelf, so Warm never pushes peaks into the knee.
+    this.noiseMixer?.setMasterWarmthTilt(this.masterWarmthTilt);
   }
 
   /**
@@ -1319,14 +1431,19 @@ export class OpenBrainAudioEngine {
   }
 
   /**
-   * Updates detected physical audio output route ('headphones' vs 'speakers') from native iOS/macOS
-   * so 'auto' binaural delivery can cleanly engage speaker-safe Isochronic pulses.
+   * Updates the physical audio output route (user choice on Web, or native iOS/macOS detection):
+   * - Binaural 'auto' delivery engages speaker-safe isochronic pulses on phone / laptop / speakers.
+   * - MasterComfort adapts the music sub-cleanup HPF.
+   * - NoiseMixer regenerates brown / pink / white for the route and crossfades over ~1.2 s.
+   * - The Warm tilt drops its low-shelf boost on speaker routes.
    */
   setAudioOutputRoute(route: AudioOutputRoute): void {
     if (route === this.audioOutputRoute) return;
     this.audioOutputRoute = route;
     this.binaural?.setOutputRoute(route);
     this.masterComfort?.setOutputRoute(route);
+    this.noiseMixer?.setOutputRoute(route);
+    if (this.ctx) this.applyMasterWarmthFilters(this.ctx.currentTime, 0.12);
     this.emitTelemetry();
   }
 
@@ -1596,7 +1713,7 @@ export class OpenBrainAudioEngine {
       activeDeliveryMode =
         deliverySetting === 'binaural' || deliverySetting === 'isochronic'
           ? deliverySetting
-          : this.audioOutputRoute === 'speakers'
+          : isSpeakerOutputRoute(this.audioOutputRoute)
             ? 'isochronic'
             : 'binaural';
       leftEarHz =
@@ -1707,6 +1824,10 @@ export class OpenBrainAudioEngine {
     this.musicSumGain?.disconnect();
     this.musicBusGain?.disconnect();
     this.noiseBusGain?.disconnect();
+    this.atmosphereBusGain?.disconnect();
+    this.noiseMasterGain?.disconnect();
+    this.noiseWarmLowShelf?.disconnect();
+    this.noiseWarmHighShelf?.disconnect();
     this.mixMasterGain?.disconnect();
     this.sleepFadeGain?.disconnect();
     this.masterWarmLowShelf?.disconnect();
@@ -1723,6 +1844,10 @@ export class OpenBrainAudioEngine {
     this.musicSumGain = null;
     this.musicBusGain = null;
     this.noiseBusGain = null;
+    this.atmosphereBusGain = null;
+    this.noiseMasterGain = null;
+    this.noiseWarmLowShelf = null;
+    this.noiseWarmHighShelf = null;
     this.mixMasterGain = null;
     this.sleepFadeGain = null;
     this.masterWarmLowShelf = null;

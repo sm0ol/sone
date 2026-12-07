@@ -6,11 +6,17 @@ import { MasterComfortStage } from 'virtual:sone-master-comfort';
 import { NeuralDspRack } from '../../src/audio/neuralDsp';
 import { NoiseMixer } from '../../src/audio/noiseMixer';
 import { SampleLoader } from '../../src/audio/sampleLoader';
+import {
+  computeMasterTiltDb,
+  MASTER_TILT_HIGH_SHELF_HZ,
+  MASTER_TILT_LOW_SHELF_HZ,
+} from '../../src/audio/spectralNoise';
 import { clamp, createTransparentSafetyCeilingCurve } from '../../src/audio/utils';
 import {
   DEFAULT_NOISE_TONE,
   MODE_PRESETS,
   type AudioMixConfig,
+  type AudioOutputRoute,
 } from '../../src/types/audio';
 
 declare global {
@@ -21,6 +27,10 @@ declare global {
       durationSec: number;
       sampleRate: number;
       simulatedElapsedHours?: number;
+      /** Optional output route (default 'auto', the Web default). */
+      route?: AudioOutputRoute;
+      /** Optional master Warm/Crisp tilt (-1..1, default 0). */
+      masterTilt?: number;
     };
   }
 }
@@ -184,7 +194,12 @@ async function run(): Promise<void> {
   const ctx = new OfflineAudioContext(2, totalSamples, sampleRate);
   const audioCtx = ctx as unknown as AudioContext;
 
-  // Build faithful Sone master topology
+  const route: AudioOutputRoute = spec.route ?? 'auto';
+  const masterTilt = clamp(spec.masterTilt ?? 0, -1, 1);
+  const tiltDb = computeMasterTiltDb(masterTilt, route, 'noise');
+  const musicTiltDb = computeMasterTiltDb(masterTilt, route, 'music');
+
+  // Build faithful Sone master topology (mirrors OpenBrainAudioEngine.ensureGraph)
   const musicSumGain = ctx.createGain();
   musicSumGain.channelCount = 2;
   musicSumGain.channelCountMode = 'explicit';
@@ -197,9 +212,39 @@ async function run(): Promise<void> {
   noiseBusGain.channelCount = 2;
   noiseBusGain.channelCountMode = 'explicit';
 
+  // Sampled atmospheres keep the v3 staging: atmosphereBus (1.58 / 1.08) -> mixMaster -> limiter
+  const atmosphereBusGain = ctx.createGain();
+  atmosphereBusGain.channelCount = 2;
+  atmosphereBusGain.channelCountMode = 'explicit';
+
+  const noiseMasterGain = ctx.createGain();
+  noiseMasterGain.channelCount = 2;
+  noiseMasterGain.channelCountMode = 'explicit';
+
+  const noiseWarmLowShelf = ctx.createBiquadFilter();
+  noiseWarmLowShelf.type = 'lowshelf';
+  noiseWarmLowShelf.frequency.value = MASTER_TILT_LOW_SHELF_HZ;
+  noiseWarmLowShelf.gain.value = tiltDb.lowDb;
+
+  const noiseWarmHighShelf = ctx.createBiquadFilter();
+  noiseWarmHighShelf.type = 'highshelf';
+  noiseWarmHighShelf.frequency.value = MASTER_TILT_HIGH_SHELF_HZ;
+  noiseWarmHighShelf.gain.value = tiltDb.highDb;
+
   const mixMasterGain = ctx.createGain();
   mixMasterGain.channelCount = 2;
   mixMasterGain.channelCountMode = 'explicit';
+  atmosphereBusGain.connect(mixMasterGain);
+
+  const masterWarmLowShelf = ctx.createBiquadFilter();
+  masterWarmLowShelf.type = 'lowshelf';
+  masterWarmLowShelf.frequency.value = MASTER_TILT_LOW_SHELF_HZ;
+  masterWarmLowShelf.gain.value = musicTiltDb.lowDb;
+
+  const masterWarmHighShelf = ctx.createBiquadFilter();
+  masterWarmHighShelf.type = 'highshelf';
+  masterWarmHighShelf.frequency.value = MASTER_TILT_HIGH_SHELF_HZ;
+  masterWarmHighShelf.gain.value = musicTiltDb.highDb;
 
   const limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -3.0;
@@ -214,24 +259,38 @@ async function run(): Promise<void> {
   safetyCeiling.channelCount = 2;
   safetyCeiling.channelCountMode = 'explicit';
 
-  // Optional MasterComfortStage hook (wired automatically once Phase 1 lands)
-  let masterChainInput: AudioNode = limiter;
+  // Music / binaural: mixMasterGain -> warm shelves -> MasterComfort.input -> limiter -> ceiling
+  // Sampled atmospheres: atmosphereBus -> mixMasterGain (same path as music, with the limiter)
+  // Spectral noise: noiseBus -> noiseMaster -> noise warm shelves -> MasterComfort.noiseInput -> ceiling
+  mixMasterGain.connect(masterWarmLowShelf);
+  masterWarmLowShelf.connect(masterWarmHighShelf);
+  noiseBusGain.connect(noiseMasterGain);
+  noiseMasterGain.connect(noiseWarmLowShelf);
+  noiseWarmLowShelf.connect(noiseWarmHighShelf);
   if (typeof MasterComfortStage === 'function') {
     const comfort = new MasterComfortStage(audioCtx);
+    comfort.setOutputRoute(route);
     if (typeof spec.simulatedElapsedHours === 'number') {
       comfort.setSessionAgeSeconds(spec.simulatedElapsedHours * 3600);
     }
+    masterWarmHighShelf.connect(comfort.input);
     comfort.output.connect(limiter);
-    masterChainInput = comfort.input;
+    noiseWarmHighShelf.connect(comfort.noiseInput);
+    comfort.noiseOutput.connect(safetyCeiling);
+  } else {
+    masterWarmHighShelf.connect(limiter);
+    noiseWarmHighShelf.connect(safetyCeiling);
   }
-
-  mixMasterGain.connect(masterChainInput);
   limiter.connect(safetyCeiling);
   safetyCeiling.connect(ctx.destination);
 
   const isPure = config.mode === 'pure';
   const masterTarget = Math.pow(clamp(config.masterVolume, 0, 1), 1.15) * 1.24;
   mixMasterGain.gain.setValueAtTime(binauralOnly ? 1.0 : masterTarget, 0);
+  noiseMasterGain.gain.setValueAtTime(
+    Math.min(1, Math.pow(clamp(config.masterVolume, 0, 1), 1.15)),
+    0
+  );
 
   const scheduleSteps = (stepSec: number, onStep: (t: number) => void): void => {
     const scheduleNext = (t: number) => {
@@ -255,6 +314,7 @@ async function run(): Promise<void> {
 
   if (binauralOnly) {
     const binaural = new BinauralEngine(audioCtx);
+    binaural.setOutputRoute(route);
     binaural.output.connect(mixMasterGain);
     binaural.start(config.binaural, 196, false);
     if (typeof spec.simulatedElapsedHours === 'number' && spec.simulatedElapsedHours > 0) {
@@ -262,9 +322,12 @@ async function run(): Promise<void> {
     }
   } else {
     const noiseMixer = new NoiseMixer(audioCtx);
+    noiseMixer.setOutputRoute(route);
+    noiseMixer.setMasterWarmthTilt(masterTilt);
     noiseMixer.output.connect(noiseBusGain);
-    noiseBusGain.connect(mixMasterGain);
-    noiseBusGain.gain.setValueAtTime(isPure ? 1.58 : 1.08, 0);
+    noiseBusGain.gain.setValueAtTime(isPure ? 1.0 : 0.62, 0);
+    noiseMixer.atmosphereOutput.connect(atmosphereBusGain);
+    atmosphereBusGain.gain.setValueAtTime(isPure ? 1.58 : 1.08, 0);
 
     // Preload samples BEFORE startRendering so OfflineAudioContext has decoded buffers ready at t=0
     const sampleLoader = new SampleLoader(audioCtx);
@@ -291,6 +354,7 @@ async function run(): Promise<void> {
     if (!isPure) {
       const neuralDsp = new NeuralDspRack(audioCtx);
       const binaural = new BinauralEngine(audioCtx);
+      binaural.setOutputRoute(route);
       const harmonyBrain = new GenerativeHarmonyEngine();
       const keyCtx = harmonyBrain.initSession({
         mode: config.mode,

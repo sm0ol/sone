@@ -12,6 +12,16 @@ export interface KeyDefinition {
   scale: readonly number[];
 }
 
+/**
+ * Butterworth Q for Web Audio `lowpass` / `highpass` BiquadFilterNodes.
+ *
+ * For these two types the Web Audio spec reads Q in dB (alpha = sin(w0) / (2 * 10^(Q/20))).
+ * Butterworth (no resonant peak) is linear Q = 1/sqrt(2), which is 20*log10(0.7071) = -3.0103 dB.
+ * A value of `Math.SQRT1_2` here gives linear Q 1.085 (+0.7 dB peak); never use positive Q on
+ * Butterworth LP/HP filters. Other types (peaking, bandpass, allpass, notch) keep linear Q.
+ */
+export const BUTTERWORTH_Q_DB = -3.0103;
+
 export function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
@@ -342,7 +352,7 @@ export function createModulatedReverbBus(
   const sendHp = ctx.createBiquadFilter();
   sendHp.type = 'highpass';
   sendHp.frequency.value = opts.highpassHz ?? 220;
-  sendHp.Q.value = Math.SQRT1_2;
+  sendHp.Q.value = BUTTERWORTH_Q_DB;
 
   // Dual-channel asynchronous micro-pitch diffusion before the convolver
   const splitter = ctx.createChannelSplitter(2);

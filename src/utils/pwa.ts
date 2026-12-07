@@ -8,6 +8,7 @@ const CLOCK_24H_KEY = 'sone:clock-24h';
 const MASTER_WARMTH_KEY = 'sone:master-warmth';
 const MIX_WITH_OTHER_AUDIO_KEY = 'sone:mix-with-other-audio';
 const SLEEP_FADE_KEY = 'sone:sleep-fade';
+const OUTPUT_ROUTE_PREF_KEY = 'sone:output-route-pref';
 
 const VALID_LAUNCH_MODES: readonly MentalMode[] = [
   'pure',
@@ -202,6 +203,27 @@ export function writeMasterWarmth(tilt: number): void {
     if (typeof localStorage === 'undefined') return;
     const clamped = Math.max(-1, Math.min(1, tilt));
     localStorage.setItem(MASTER_WARMTH_KEY, clamped.toFixed(2));
+  } catch {
+    // Ignore
+  }
+}
+
+export type WebOutputRoutePref = 'auto' | 'headphones' | 'speakers';
+
+export function readWebOutputRoutePref(): WebOutputRoutePref {
+  try {
+    if (typeof localStorage === 'undefined') return 'auto';
+    const raw = localStorage.getItem(OUTPUT_ROUTE_PREF_KEY);
+    return raw === 'headphones' || raw === 'speakers' ? raw : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function writeWebOutputRoutePref(pref: WebOutputRoutePref): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(OUTPUT_ROUTE_PREF_KEY, pref);
   } catch {
     // Ignore
   }
