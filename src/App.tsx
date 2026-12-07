@@ -249,6 +249,20 @@ export function App() {
     () => (isNative ? null : findSeoRoute(pathname)),
     [isNative, pathname],
   );
+  const displayedPinnedAtmospheres = useMemo((): readonly AtmosphereKey[] => {
+    const routeAtm = activeSeoRoute?.preset.atmospheres;
+    if (!routeAtm) return persistence.pinnedAtmospheres;
+    const activeKeys = ATMOSPHERE_KEYS.filter((k) => (routeAtm[k] ?? 0) > 0).sort(
+      (a, b) => (routeAtm[b] ?? 0) - (routeAtm[a] ?? 0),
+    );
+    if (activeKeys.length === 0) return persistence.pinnedAtmospheres;
+    const merged: AtmosphereKey[] = [...activeKeys];
+    for (const k of persistence.pinnedAtmospheres) {
+      if (merged.length >= 3) break;
+      if (!merged.includes(k)) merged.push(k);
+    }
+    return merged.slice(0, 3);
+  }, [activeSeoRoute, persistence.pinnedAtmospheres]);
   const [notifPermission, setNotifPermission] = useState<
     NotificationPermission | 'unsupported'
   >(() => (isIOSNative ? 'default' : getNotificationPermission()));
@@ -2336,7 +2350,7 @@ export function App() {
             onNoiseMotionChange={handleNoiseMotionChange}
             onIntensityChange={handleIntensityChange}
             onNoiseChange={handleNoiseChange}
-            pinnedAtmospheres={persistence.pinnedAtmospheres}
+            pinnedAtmospheres={displayedPinnedAtmospheres}
             onMasterVolumeChange={handleMasterVolumeChange}
             timerState={timer.state}
             timerHeld={timerHeld}
