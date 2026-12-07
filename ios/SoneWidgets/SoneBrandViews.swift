@@ -203,3 +203,141 @@ struct SoneCircadianGlyph: View {
         .aspectRatio(1, contentMode: .fit)
     }
 }
+
+/// Deterministic procedural uncoated cotton rag paper + diagonal circadian window-light wash
+/// rendered natively in SwiftUI Canvas for edge-to-edge WidgetKit containerBackgrounds.
+struct SoneCottonPaperBackground: View {
+    let baseColor: Color
+    let beamLight: Color
+    let beamShade: Color
+    let fiberDark: Color
+    let fiberLight: Color
+
+    var body: some View {
+        ZStack {
+            baseColor
+
+            // Soft circadian window-light glow from upper-left
+            GeometryReader { geo in
+                RadialGradient(
+                    colors: [beamLight, .clear],
+                    center: UnitPoint(x: 0.16, y: 0.10),
+                    startRadius: 2,
+                    endRadius: max(geo.size.width, geo.size.height) * 0.92
+                )
+            }
+
+            // Gentle diagonal penumbra toward lower-right
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.58),
+                    .init(color: beamShade, location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            // Procedural cotton rag fibers & fine paper tooth (deterministic seed, zero bitmap overhead)
+            Canvas { ctx, size in
+                var state: UInt64 = 0x517CC1B727220A95
+                func nextUnit() -> Double {
+                    state = state &* 6364136223846793005 &+ 1442695040888963407
+                    return Double((state >> 33) & 0x7FFFFFFF) / Double(0x7FFFFFFF)
+                }
+
+                let area = Double(size.width * size.height)
+                let fiberCount = min(420, max(110, Int(area / 190.0)))
+
+                for i in 0..<fiberCount {
+                    let x = nextUnit() * Double(size.width)
+                    let y = nextUnit() * Double(size.height)
+                    let len = 3.0 + nextUnit() * 10.5
+                    let ang = (nextUnit() - 0.5) * Double.pi * 2.0
+                    let cx = x + cos(ang + 0.35) * len * 0.5
+                    let cy = y + sin(ang + 0.35) * len * 0.5
+                    let ex = x + cos(ang) * len
+                    let ey = y + sin(ang) * len
+
+                    var fiber = Path()
+                    fiber.move(to: CGPoint(x: x, y: y))
+                    fiber.addQuadCurve(to: CGPoint(x: ex, y: ey), control: CGPoint(x: cx, y: cy))
+
+                    let col = (i % 3 == 0) ? fiberLight : fiberDark
+                    let width = 0.45 + nextUnit() * 0.45
+                    ctx.stroke(fiber, with: .color(col), style: StrokeStyle(lineWidth: width, lineCap: .round))
+                }
+
+                let fleckCount = min(180, max(50, Int(area / 420.0)))
+                for _ in 0..<fleckCount {
+                    let x = nextUnit() * Double(size.width)
+                    let y = nextUnit() * Double(size.height)
+                    let r = 0.35 + nextUnit() * 0.45
+                    let rect = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
+                    ctx.fill(Path(ellipseIn: rect), with: .color(fiberDark))
+                }
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// Edge-feathered dual-strand capillary wave matching Sanctuary & Mini-Slip aesthetics.
+struct SoneFeatheredCapillaryWaveView: View {
+    var cycles: Double = 2.2
+    var primaryColor: Color
+    var secondaryColor: Color
+
+    var body: some View {
+        ZStack {
+            // Soft capillary paper-soak halo
+            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.24)
+                .stroke(
+                    primaryColor.opacity(0.22),
+                    style: StrokeStyle(lineWidth: 4.8, lineCap: .round, lineJoin: .round)
+                )
+                .blur(radius: 2.1)
+
+            // Secondary intertwined harmonic ghost strand
+            SoneCapillaryWave(
+                cycles: cycles <= 0.1 ? 0.8 : cycles * 0.72,
+                phase: 1.7,
+                harmonic2: 0.18
+            )
+            .stroke(
+                secondaryColor.opacity(0.22),
+                style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
+            )
+            .scaleEffect(y: 0.56)
+
+            // Crisp fountain-pen primary strand
+            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.24)
+                .stroke(
+                    primaryColor.opacity(0.92),
+                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                )
+        }
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .black, location: 0.10),
+                    .init(color: .black, location: 0.90),
+                    .init(color: .clear, location: 1.0)
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+    }
+}
+
+enum SoneWidgetFont {
+    static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        Font.custom("EB Garamond", size: size).weight(weight)
+    }
+
+    static func mono(_ size: CGFloat, bold: Bool = false) -> Font {
+        Font.custom(bold ? "CourierPrime-Bold" : "CourierPrime-Regular", size: size)
+    }
+}

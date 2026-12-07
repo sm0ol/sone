@@ -29,6 +29,9 @@
 		F10000232B00000100000123 /* SoneLockScreenWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000232B00000200000223 /* SoneLockScreenWidget.swift */; };
 		F10000242B00000100000124 /* SoneControlCenterWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000242B00000200000224 /* SoneControlCenterWidget.swift */; };
 		F10000252B00000100000125 /* SoneWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000252B00000200000225 /* SoneWidgetsBundle.swift */; };
+		F10000262B00000100000126 /* EBGaramond.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000272B00000200000227 /* EBGaramond.ttf */; };
+		F10000272B00000100000127 /* CourierPrime-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000282B00000200000228 /* CourierPrime-Regular.ttf */; };
+		F10000282B00000100000128 /* CourierPrime-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000292B00000200000229 /* CourierPrime-Bold.ttf */; };
 		F10000302B00000100000130 /* SoneWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F20000202B00000200000220 /* SoneWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
@@ -82,6 +85,9 @@
 		F20000242B00000200000224 /* SoneControlCenterWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneControlCenterWidget.swift; sourceTree = "<group>"; };
 		F20000252B00000200000225 /* SoneWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWidgetsBundle.swift; sourceTree = "<group>"; };
 		F20000262B00000200000226 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F20000272B00000200000227 /* EBGaramond.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Fonts/EBGaramond.ttf; sourceTree = "<group>"; };
+		F20000282B00000200000228 /* CourierPrime-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fonts/CourierPrime-Regular.ttf"; sourceTree = "<group>"; };
+		F20000292B00000200000229 /* CourierPrime-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "Fonts/CourierPrime-Bold.ttf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -161,6 +167,9 @@
 				F20000242B00000200000224 /* SoneControlCenterWidget.swift */,
 				F20000252B00000200000225 /* SoneWidgetsBundle.swift */,
 				F20000262B00000200000226 /* Info.plist */,
+				F20000272B00000200000227 /* EBGaramond.ttf */,
+				F20000282B00000200000228 /* CourierPrime-Regular.ttf */,
+				F20000292B00000200000229 /* CourierPrime-Bold.ttf */,
 			);
 			path = SoneWidgets;
 			sourceTree = "<group>";
@@ -256,6 +265,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F10000262B00000100000126 /* EBGaramond.ttf in Resources */,
+				F10000272B00000100000127 /* CourierPrime-Regular.ttf in Resources */,
+				F10000282B00000100000128 /* CourierPrime-Bold.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
