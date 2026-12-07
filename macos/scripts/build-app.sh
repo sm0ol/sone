@@ -92,9 +92,10 @@ cp "$MACOS_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$MACOS_DIR/Resources/Sone.icns" "$APP_BUNDLE/Contents/Resources/Sone.icns"
 cp -R "$DIST_WEB/." "$APP_BUNDLE/Contents/Resources/web/"
 
-# Remove browser-only service worker & OG share cards from desktop app bundle to keep it tiny
+# Remove browser-only service worker, Cloudflare Pages config & OG share cards from desktop app bundle to keep it tiny
 rm -rf "$APP_BUNDLE/Contents/Resources/web/og"
-rm -f "$APP_BUNDLE/Contents/Resources/web/sw.js" "$APP_BUNDLE/Contents/Resources/web/workbox-"*.js
+rm -f "$APP_BUNDLE/Contents/Resources/web/sw.js" "$APP_BUNDLE/Contents/Resources/web/workbox-"*.js \
+  "$APP_BUNDLE/Contents/Resources/web/_routes.json" "$APP_BUNDLE/Contents/Resources/web/_headers"
 
 echo "4/4 Ad-hoc signing Sone.app for local macOS execution..."
 codesign --force --deep --sign - "$APP_BUNDLE"

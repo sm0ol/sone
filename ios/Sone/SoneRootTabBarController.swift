@@ -331,6 +331,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     }()
 
     private let liveActivity = SoneLiveActivityManager()
+    private var needsForegroundUpdate = false
     private var lastSyncedWidgetSnapshot: SoneWidgetSnapshot?
     private var toastBanner: GlassToastBanner?
     private var currentPaperHex: String = "#F1EDE4"
@@ -371,6 +372,11 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
 
         toastBanner = GlassToastBanner(hostView: view)
 
+        for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(applyPendingForegroundState(_:)), name: name, object: nil
+            )
+        }
         webEngine.onStateUpdated = { [weak self] state in
             self?.applyLiveState(state)
         }
@@ -539,13 +545,24 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     }
 
     private func applyLiveState(_ state: SoneState) {
-        miniPlayerView.update(state: state)
         syncWidgetSnapshot(with: state)
-        if state.liveActivitiesEnabled {
-            liveActivity.sync(with: state)
-        } else {
-            liveActivity.endAll()
+        liveActivity.sync(with: state)
+        guard UIApplication.shared.applicationState != .background else {
+            needsForegroundUpdate = true
+            return
         }
+        needsForegroundUpdate = false
+        applyForegroundState(state)
+    }
+
+    @objc private func applyPendingForegroundState(_ notification: Notification) {
+        guard needsForegroundUpdate, UIApplication.shared.applicationState != .background else { return }
+        needsForegroundUpdate = false
+        applyForegroundState(webEngine.state)
+    }
+
+    private func applyForegroundState(_ state: SoneState) {
+        miniPlayerView.update(state: state)
 
         // Daylight/Dawn/Golden: crisp forest pine; Moonlit slate: warm vermilion-rust ember!
         let activeTabTint = state.isDarkSky

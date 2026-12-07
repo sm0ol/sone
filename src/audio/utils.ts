@@ -109,6 +109,15 @@ export function computeHarmonicCarrierHz(
   return clamp(safeRoot, minHz, maxHz);
 }
 
+const smoothedTargets = new WeakMap<AudioParam, number>();
+
+/** Invalidate a previous smooth target before replacing automation on the same param. */
+export function resetParamAutomation(param: AudioParam, now: number, value = param.value): void {
+  smoothedTargets.delete(param);
+  param.cancelScheduledValues(now);
+  param.setValueAtTime(value, now);
+}
+
 /**
  * Click-free exponential approach parameter ramp via setTargetAtTime.
  */
@@ -119,7 +128,70 @@ export function smoothParam(
   timeConstant = 0.05
 ): void {
   const safeTarget = Number.isFinite(target) ? target : 0;
+  if (smoothedTargets.get(param) === safeTarget) return;
   param.setTargetAtTime(safeTarget, now, Math.max(0.005, timeConstant));
+  smoothedTargets.set(param, safeTarget);
+}
+
+/** One cancellable retirement per branch, with an immediate path for suspend/dispose. */
+export class FadeRetirement {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly retire: () => void) {}
+
+  schedule(ms: number): void {
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined;
+      this.retire();
+    }, ms);
+  }
+
+  cancel(): void {
+    if (this.timer === undefined) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  finish(): void {
+    this.cancel();
+    this.retire();
+  }
+}
+
+export function startSine(ctx: AudioContext, frequency: number, dest: AudioNode, now: number): OscillatorNode {
+  const osc = ctx.createOscillator();
+  osc.frequency.setValueAtTime(frequency, now);
+  osc.connect(dest);
+  osc.start(now);
+  return osc;
+}
+
+export function stopSource(source: AudioScheduledSourceNode): void {
+  source.stop();
+  source.disconnect();
+}
+
+/** Tracks finite voices that can also be retired immediately once their bus is muted. */
+export class ScheduledVoices {
+  private readonly voices = new Map<AudioScheduledSourceNode, () => void>();
+
+  track(primary: AudioScheduledSourceNode, cleanup: () => void, ...companions: AudioScheduledSourceNode[]): void {
+    const release = () => {
+      primary.onended = null;
+      this.voices.delete(primary);
+      cleanup();
+    };
+    this.voices.set(primary, () => {
+      primary.stop();
+      for (const source of companions) source.stop();
+      release();
+    });
+    primary.onended = release;
+  }
+
+  stop(): void {
+    for (const release of this.voices.values()) release();
+  }
 }
 
 /**
@@ -248,6 +320,7 @@ export interface ModulatedReverbBus {
   input: AudioNode;
   wetGain: GainNode;
   start: (now: number) => void;
+  stop: () => void;
   dispose: () => void;
 }
 
@@ -278,23 +351,13 @@ export function createModulatedReverbBus(
   delayL.delayTime.value = 0.014;
   delayR.delayTime.value = 0.019;
 
-  const lfoL = ctx.createOscillator();
-  lfoL.type = 'sine';
-  lfoL.frequency.value = 0.17; // Irrational-ish slow drift L
-
-  const lfoR = ctx.createOscillator();
-  lfoR.type = 'sine';
-  lfoR.frequency.value = 0.23; // Independent slow drift R
-
   const depth = opts.modDepthSec ?? 0.0009;
   const depthL = ctx.createGain();
   depthL.gain.value = depth;
   const depthR = ctx.createGain();
   depthR.gain.value = depth * 1.15;
 
-  lfoL.connect(depthL);
   depthL.connect(delayL.delayTime);
-  lfoR.connect(depthR);
   depthR.connect(delayR.delayTime);
 
   const merger = ctx.createChannelMerger(2);
@@ -318,7 +381,6 @@ export function createModulatedReverbBus(
   wetGain.channelCount = 2;
   wetGain.channelCountMode = 'explicit';
 
-  input.connect(sendHp);
   sendHp.connect(splitter);
   splitter.connect(delayL, 0);
   splitter.connect(delayR, 1);
@@ -328,36 +390,33 @@ export function createModulatedReverbBus(
   convolver.connect(tailDamp);
   tailDamp.connect(wetGain);
 
-  let started = false;
+  let lfos: [OscillatorNode, OscillatorNode] | null = null;
   let disposed = false;
+  function stop(): void {
+    if (!lfos) return;
+    input.disconnect(sendHp);
+    for (const lfo of lfos) stopSource(lfo);
+    lfos = null;
+  }
 
   return {
     input,
     wetGain,
     start(now: number): void {
-      if (disposed || started) return;
-      started = true;
-      lfoL.start(now);
-      lfoR.start(now);
+      if (disposed || lfos) return;
+      input.connect(sendHp);
+      lfos = [startSine(ctx, 0.17, depthL, now), startSine(ctx, 0.23, depthR, now)];
     },
+    stop,
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      if (started) {
-        try {
-          lfoL.stop();
-          lfoR.stop();
-        } catch {
-          // ignore
-        }
-      }
+      stop();
       input.disconnect();
       sendHp.disconnect();
       splitter.disconnect();
       delayL.disconnect();
       delayR.disconnect();
-      lfoL.disconnect();
-      lfoR.disconnect();
       depthL.disconnect();
       depthR.disconnect();
       merger.disconnect();

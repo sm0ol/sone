@@ -31,6 +31,7 @@ interface NativeWebKitWindow extends Window {
     setICloudAvailable: (available: boolean) => void;
     receiveCloudSnapshot: (base64Json: string) => void;
     setAudioOutputRoute: (route: AudioOutputRoute) => void;
+    setHostHidden: (hidden: boolean) => void;
   };
 }
 
@@ -74,6 +75,43 @@ export function isIOSNativeApp(): boolean {
 
 export function isNativeApp(): boolean {
   return getNativePlatform() !== 'web';
+}
+
+// The native shell can hide its window without changing `document.hidden`
+// (macOS: closed to the menu bar or miniaturized), so it reports that state here.
+let nativeHostHidden = false;
+let lastReportedHidden = false;
+const hostVisibilityListeners = new Set<(hidden: boolean) => void>();
+
+/** True when the document or the native host window is not on screen. */
+export function isHostHidden(): boolean {
+  return nativeHostHidden || (typeof document !== 'undefined' && document.hidden);
+}
+
+function emitHostVisibility(): void {
+  const hidden = isHostHidden();
+  if (hidden === lastReportedHidden) return;
+  lastReportedHidden = hidden;
+  for (const listener of Array.from(hostVisibilityListeners)) {
+    listener(hidden);
+  }
+}
+
+/** Calls `cb` each time the combined document + native host visibility changes. */
+export function subscribeHostVisibility(
+  cb: (hidden: boolean) => void,
+): () => void {
+  if (hostVisibilityListeners.size === 0 && typeof document !== 'undefined') {
+    lastReportedHidden = isHostHidden();
+    document.addEventListener('visibilitychange', emitHostVisibility);
+  }
+  hostVisibilityListeners.add(cb);
+  return () => {
+    hostVisibilityListeners.delete(cb);
+    if (hostVisibilityListeners.size === 0 && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', emitHostVisibility);
+    }
+  };
 }
 
 export interface MacBridgeStateSnapshot {
@@ -289,6 +327,10 @@ export function registerMacBridgeActions(
       if (route === 'headphones' || route === 'speakers') {
         actions.setAudioOutputRoute?.(route);
       }
+    },
+    setHostHidden: (hidden: boolean) => {
+      nativeHostHidden = Boolean(hidden);
+      emitHostVisibility();
     },
   };
 

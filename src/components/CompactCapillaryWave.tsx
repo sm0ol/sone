@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
+import { isHostHidden, subscribeHostVisibility } from '../native/macBridge';
 import {
   DEFAULT_NOISE_TONE,
   type AudioMixConfig,
@@ -30,6 +31,13 @@ const WAVE_SAMPLES = 128;
 const PAUSE_BLEED_MS = 4000;
 const PLAY_WICK_MS = 480;
 const GAUSSIAN_OFF_AXIS_PX = 16000;
+// Settled waves draw at 30 fps. Bleed and wick transitions use the display rate.
+const SETTLED_FRAME_INTERVAL_MS = 1000 / 30;
+// Allows for rAF timestamp jitter, so 60 Hz does not fall to 20 fps.
+const FRAME_JITTER_TOLERANCE_MS = 2;
+// Per-second smoothing rates (equal to 0.08 and 0.06 per frame at 60 Hz).
+const PURE_ENERGY_LIVE_RATE = 5;
+const PURE_ENERGY_REST_RATE = 3.71;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -395,16 +403,35 @@ export function CompactCapillaryWave({
       isRunningLoop = false;
     }
 
+    let offscreen = false;
+    let forceDraw = true;
+
+    // A Document PiP slip stays on screen while the main document is hidden,
+    // so only its own document decides its visibility.
+    const isMainDocument = ownerDoc === document;
+    function isHidden() {
+      return isMainDocument ? isHostHidden() : ownerDoc.hidden;
+    }
+
     function queueNextFrame() {
-      if (isRunningLoop || ownerDoc.hidden) return;
+      if (isRunningLoop || isHidden() || offscreen) return;
+      isRunningLoop = true;
+      rafId = ownerWin.requestAnimationFrame(draw);
+    }
+
+    // Draws the next frame immediately. An off-screen wave draws that one frame
+    // only, so a resize or theme change never leaves it blank.
+    function repaint() {
+      forceDraw = true;
+      if (isRunningLoop || isHidden()) return;
+      lastTimeMs = performance.now();
       isRunningLoop = true;
       rafId = ownerWin.requestAnimationFrame(draw);
     }
 
     function wakeLoop() {
-      if (isRunningLoop || ownerDoc.hidden) return;
-      lastTimeMs = performance.now();
-      queueNextFrame();
+      if (offscreen) return;
+      repaint();
     }
 
     const resize = () => {
@@ -415,7 +442,7 @@ export function CompactCapillaryWave({
       if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
         canvas.width = nextWidth;
         canvas.height = nextHeight;
-        wakeLoop();
+        repaint();
       }
     };
 
@@ -423,9 +450,23 @@ export function CompactCapillaryWave({
       isRunningLoop = false;
       rafId = 0;
 
-      if (ownerDoc.hidden) {
+      if (isHidden()) {
         return;
       }
+
+      const settled =
+        stateRef.current.isPlaying === prevActive &&
+        linearSoak === (prevActive ? 0 : 1);
+      if (
+        !forceDraw &&
+        settled &&
+        nowMs - lastTimeMs <
+          SETTLED_FRAME_INTERVAL_MS - FRAME_JITTER_TOLERANCE_MS
+      ) {
+        queueNextFrame();
+        return;
+      }
+      forceDraw = false;
 
       const dtMs = Math.min(50, Math.max(1, nowMs - lastTimeMs));
       lastTimeMs = nowMs;
@@ -465,9 +506,13 @@ export function CompactCapillaryWave({
         }
         const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
         const targetEnergy = clamp(rms * 5.2, 0.08, 1);
-        smoothedPureEnergy += (targetEnergy - smoothedPureEnergy) * 0.08;
+        smoothedPureEnergy +=
+          (targetEnergy - smoothedPureEnergy) *
+          (1 - Math.exp((-dtMs / 1000) * PURE_ENERGY_LIVE_RATE));
       } else if (isPureMode) {
-        smoothedPureEnergy += (0.22 - smoothedPureEnergy) * 0.06;
+        smoothedPureEnergy +=
+          (0.22 - smoothedPureEnergy) *
+          (1 - Math.exp((-dtMs / 1000) * PURE_ENERGY_REST_RATE));
       }
 
       if (!isPureMode && leftAnalyser && rightAnalyser && (active || prevActive)) {
@@ -778,7 +823,7 @@ export function CompactCapillaryWave({
 
     const themeObserver = new ownerWin.MutationObserver(() => {
       if (syncThemeInkColors()) {
-        wakeLoop();
+        repaint();
       }
     });
     themeObserver.observe(ownerDoc.documentElement, {
@@ -786,24 +831,43 @@ export function CompactCapillaryWave({
       attributeFilter: ['style', 'class'],
     });
 
-    const handleVisibilityChange = () => {
-      if (ownerDoc.hidden) {
+    const syncGate = () => {
+      if (isHidden() || offscreen) {
         stopLoop();
       } else {
         syncThemeInkColors();
         wakeLoop();
       }
     };
-    ownerDoc.addEventListener('visibilitychange', handleVisibilityChange);
+    let unsubscribeVisibility: () => void;
+    if (isMainDocument) {
+      unsubscribeVisibility = subscribeHostVisibility(syncGate);
+    } else {
+      ownerDoc.addEventListener('visibilitychange', syncGate);
+      unsubscribeVisibility = () =>
+        ownerDoc.removeEventListener('visibilitychange', syncGate);
+    }
 
-    wakeLoop();
+    const intersectionObserver =
+      typeof ownerWin.IntersectionObserver === 'undefined'
+        ? null
+        : new ownerWin.IntersectionObserver((entries) => {
+            const entry = entries[entries.length - 1];
+            if (!entry || offscreen === !entry.isIntersecting) return;
+            offscreen = !entry.isIntersecting;
+            syncGate();
+          });
+    intersectionObserver?.observe(canvas);
+
+    repaint();
 
     return () => {
       wakeCanvasRef.current = null;
       stopLoop();
       ro.disconnect();
       themeObserver.disconnect();
-      ownerDoc.removeEventListener('visibilitychange', handleVisibilityChange);
+      intersectionObserver?.disconnect();
+      unsubscribeVisibility();
     };
   }, []);
 

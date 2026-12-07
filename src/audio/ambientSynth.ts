@@ -4,13 +4,18 @@ import {
   type GenerativeChord,
   type KeyContextSnapshot,
 } from './generativeHarmony';
-import type { SampleLoader } from './sampleLoader';
+import type { SampleBank, SampleLoader } from './sampleLoader';
 import {
   clamp,
   createModulatedReverbBus,
   createStereoPannerPool,
   midiToHz,
   normalizeKeyIndex,
+  FadeRetirement,
+  resetParamAutomation,
+  ScheduledVoices,
+  startSine,
+  stopSource,
   smoothParam,
   type ModulatedReverbBus,
   type StereoPannerPool,
@@ -142,8 +147,8 @@ const VOICE_PRIME_CYCLES_SEC = [13.7, 19.3, 23.9, 31.1] as const;
 
 interface PadVoice {
   index: number;
-  oscA: OscillatorNode;
-  oscB: OscillatorNode;
+  oscA: OscillatorNode | null;
+  oscB: OscillatorNode | null;
   panner: StereoPannerNode;
   levelGain: GainNode;
   envGain: GainNode;
@@ -218,8 +223,8 @@ export class AmbientSynth {
   private readonly masterFilter: BiquadFilterNode;
   private readonly padBus: GainNode;
 
-  private readonly droneOsc: OscillatorNode;
-  private readonly droneFifthOsc: OscillatorNode;
+  private droneOsc: OscillatorNode | null = null;
+  private droneFifthOsc: OscillatorNode | null = null;
   private readonly droneFifthGain: GainNode;
   private readonly droneEnvelopeGain: GainNode;
   private readonly droneFilter: BiquadFilterNode;
@@ -241,7 +246,7 @@ export class AmbientSynth {
   private readonly reverbBus: ModulatedReverbBus;
 
   // Breathing filter LFO
-  private readonly filterLfo: OscillatorNode;
+  private filterLfo: OscillatorNode | null = null;
   private readonly filterLfoDepth: GainNode;
 
   // 4 independent asynchronous pad voices (each with own envGain + 2 detuned oscillators)
@@ -260,6 +265,10 @@ export class AmbientSynth {
   private macroPadRichness = 0.9;
 
   private started = false;
+  private initialized = false;
+  private pausedAt = 0;
+  private readonly retirement = new FadeRetirement(() => this.retireSources());
+  private readonly voices = new ScheduledVoices();
   private active = false;
   private disposed = false;
 
@@ -301,26 +310,15 @@ export class AmbientSynth {
     this.masterFilter.frequency.value = 1650;
     this.masterFilter.Q.value = 0.62;
 
-    this.filterLfo = ctx.createOscillator();
-    this.filterLfo.type = 'sine';
-    this.filterLfo.frequency.value = 0.065;
-
     this.filterLfoDepth = ctx.createGain();
     this.filterLfoDepth.gain.value = 170;
 
-    this.filterLfo.connect(this.filterLfoDepth);
     this.filterLfoDepth.connect(this.masterFilter.frequency);
 
     this.padBus = ctx.createGain();
     this.padBus.gain.value = 0.78;
 
     // Soft, quiet breathing sub-drone (independent slow 14–22s envelopes, never flat unbroken hum)
-    this.droneOsc = ctx.createOscillator();
-    this.droneOsc.type = 'sine';
-
-    this.droneFifthOsc = ctx.createOscillator();
-    this.droneFifthOsc.type = 'sine';
-
     this.droneFifthGain = ctx.createGain();
     this.droneFifthGain.gain.value = 0.14;
 
@@ -382,17 +380,7 @@ export class AmbientSynth {
     this.dryGain.gain.value = 0.42;
 
     const pans = [-0.56, -0.2, 0.22, 0.58];
-    const detunes = [5.4, -4.7, 6.1, -5.3];
-
     for (let i = 0; i < 4; i++) {
-      const oscA = ctx.createOscillator();
-      oscA.setPeriodicWave(this.padWaves.warmAnalog);
-      oscA.detune.value = detunes[i];
-
-      const oscB = ctx.createOscillator();
-      oscB.type = 'triangle';
-      oscB.detune.value = -detunes[i] * 0.85;
-
       const levelGain = ctx.createGain();
       levelGain.gain.value = 0.145;
 
@@ -403,16 +391,14 @@ export class AmbientSynth {
       const panner = ctx.createStereoPanner();
       panner.pan.value = pans[i];
 
-      oscA.connect(levelGain);
-      oscB.connect(levelGain);
       levelGain.connect(envGain);
       envGain.connect(panner);
       panner.connect(this.padBus);
 
       this.padVoices.push({
         index: i,
-        oscA,
-        oscB,
+        oscA: null,
+        oscB: null,
         panner,
         levelGain,
         envGain,
@@ -428,8 +414,6 @@ export class AmbientSynth {
     this.masterFilter.connect(this.reverbBus.input);
 
     // Wire quiet breathing Sub-Drone -> warm LP -> dry
-    this.droneOsc.connect(this.droneEnvelopeGain);
-    this.droneFifthOsc.connect(this.droneFifthGain);
     this.droneFifthGain.connect(this.droneEnvelopeGain);
     this.droneEnvelopeGain.connect(this.droneFilter);
     this.droneFilter.connect(this.dryGain);
@@ -489,7 +473,7 @@ export class AmbientSynth {
     this.currentTimbre = chapter.timbre;
     const wave = this.padWaves[chapter.timbre];
     for (const voice of this.padVoices) {
-      voice.oscA.setPeriodicWave(wave);
+      voice.oscA?.setPeriodicWave(wave);
     }
   }
 
@@ -502,73 +486,125 @@ export class AmbientSynth {
   ): void {
     if (this.disposed) return;
 
-    this.keyIndex = normalizeKeyIndex(keyIndex);
-    this.brightness = clamp(brightness, 0, 1);
-    this.chapterSetting = ambientChapter;
-    this.melodyEnabled = melodyEnabled;
-    this.active = true;
-
-    // Pick a fresh opening chapter when in 'auto' (avoiding Groundhog Day identical starts)
-    if (this.chapterSetting === 'auto') {
-      const openingChapters = [0, 1, 2, 4]; // Cloud, Fifths, Sub-Ocean, Felt Piano
-      this.chapterIndex = openingChapters[Math.floor(Math.random() * openingChapters.length)];
+    if (mixGain <= 0.01) {
+      this.stop();
+      return;
     }
-
-    if (this.ownsHarmony) {
-      this.harmony.initSession({
-        mode: 'relax',
-        fallbackKeyIndex: this.keyIndex,
-        lockToFallbackKey: false,
-      });
-    }
-
     const now = this.ctx.currentTime;
-    const chapter = this.getCurrentChapter();
-    this.applyChapterTimbre(chapter);
-
-    const chord = this.harmony.getCurrentChord();
-    this.activeMotif = null;
-    this.arpPhraseCount = 0;
-
-    if (!this.started) {
-      this.applyChordImmediate(chord, now);
-      this.applyTone(now, 0.05);
-
-      for (const voice of this.padVoices) {
-        voice.oscA.start(now);
-        voice.oscB.start(now);
+    if (!this.initialized) {
+      this.initialized = true;
+      this.keyIndex = normalizeKeyIndex(keyIndex);
+      this.chapterSetting = ambientChapter;
+      if (ambientChapter === 'auto') {
+        const openingChapters = [0, 1, 2, 4];
+        this.chapterIndex = openingChapters[Math.floor(Math.random() * openingChapters.length)];
       }
-      this.droneOsc.start(now);
-      this.droneFifthOsc.start(now);
-      this.filterLfo.start(now);
-      this.reverbBus.start(now);
-      this.started = true;
-    } else {
-      this.applyDroneSmooth(now, 0.5);
+      if (this.ownsHarmony) {
+        this.harmony.initSession({ mode: 'relax', fallbackKeyIndex: this.keyIndex, lockToFallbackKey: false });
+      }
+      this.nextHarmonyShiftTime = now + 15.5 + Math.random() * 6.5;
+      this.nextPetalTime = now + 1.4 + Math.random() * 1.6;
+      this.nextCelloSwellTime = now + 2.8 + Math.random() * 2.8;
+      this.nextDroneBreathTime = now + 2.2 + Math.random() * 1.8;
+      this.nextPhraseTime = now + 2.0 + Math.random() * 1.4;
+      this.pausedAt = now;
+    }
+
+    if (!this.active) {
+      const elapsed = now - this.pausedAt;
+      this.nextHarmonyShiftTime += elapsed;
+      this.nextPetalTime += elapsed;
+      this.nextCelloSwellTime += elapsed;
+      this.nextDroneBreathTime += elapsed;
+      this.nextPhraseTime += elapsed;
+      for (const voice of this.padVoices) voice.nextBloomTime += elapsed;
+      this.retirement.cancel();
+      this.active = true;
+      this.update(keyIndex, brightness, mixGain, ambientChapter, melodyEnabled);
+      if (!this.started) this.startSources(now);
       this.applyTone(now, 0.06);
+      this.notifyHarmony();
+    } else {
+      this.update(keyIndex, brightness, mixGain, ambientChapter, melodyEnabled);
     }
-
-    // Stagger initial asynchronous blooms: voices 0 & 2 open warmly right away, 1 & 3 enter later
-    const initialDelays = [0.06, 2.85 + Math.random() * 1.1, 0.55 + Math.random() * 0.45, 5.6 + Math.random() * 1.8];
-    for (let i = 0; i < this.padVoices.length; i++) {
-      this.padVoices[i].nextBloomTime = now + initialDelays[i];
-    }
-
-    this.nextHarmonyShiftTime = now + 15.5 + Math.random() * 6.5;
-    this.nextPetalTime = now + 1.4 + Math.random() * 1.6;
-    this.nextCelloSwellTime = now + 2.8 + Math.random() * 2.8;
-    this.nextDroneBreathTime = now + 2.2 + Math.random() * 1.8;
-    this.nextPhraseTime = now + 2.0 + Math.random() * 1.4;
-
-    smoothParam(this.outputNode.gain, clamp(mixGain, 0, 1), now, 0.08);
-    this.notifyHarmony();
   }
 
-  stop(): void {
+  private startSources(now: number): void {
+    this.currentTimbre = this.getCurrentChapter().timbre;
+    const detunes = [5.4, -4.7, 6.1, -5.3];
+    const delays = [0.06, 2.85 + Math.random() * 1.1, 0.55 + Math.random() * 0.45, 5.6 + Math.random() * 1.8];
+    for (const voice of this.padVoices) {
+      const oscA = this.ctx.createOscillator();
+      oscA.setPeriodicWave(this.padWaves[this.currentTimbre]);
+      oscA.detune.value = detunes[voice.index];
+      oscA.connect(voice.levelGain);
+      const oscB = this.ctx.createOscillator();
+      oscB.type = 'triangle';
+      oscB.detune.value = -detunes[voice.index] * 0.85;
+      oscB.connect(voice.levelGain);
+      voice.oscA = oscA;
+      voice.oscB = oscB;
+      resetParamAutomation(voice.envGain.gain, now, 0.0005);
+      voice.nextBloomTime = now + delays[voice.index];
+    }
+
+    const droneHz = midiToHz(this.harmony.getKeyContext().rootMidi - 12);
+    this.droneOsc = startSine(this.ctx, droneHz, this.droneEnvelopeGain, now);
+    this.droneFifthOsc = startSine(this.ctx, droneHz * 1.5, this.droneFifthGain, now);
+    this.filterLfo = startSine(this.ctx, this.getCurrentChapter().filterLfoHz, this.filterLfoDepth, now);
+    resetParamAutomation(this.droneEnvelopeGain.gain, now, 0.0005);
+    this.nextDroneBreathTime = Math.min(this.nextDroneBreathTime, now + 2.2);
+    this.applyChordImmediate(this.harmony.getCurrentChord(), now);
+    for (const voice of this.padVoices) {
+      voice.oscA!.start(now);
+      voice.oscB!.start(now);
+    }
+    this.reverbBus.start(now);
+    this.started = true;
+  }
+
+  stop(immediate = false): void {
     if (this.disposed) return;
-    this.active = false;
     const now = this.ctx.currentTime;
+    if (this.active) this.pausedAt = now;
+    this.active = false;
+    if (!this.started) return;
     smoothParam(this.outputNode.gain, 0, now, 0.055);
+    if (immediate) this.retirement.finish();
+    else this.retirement.schedule(330);
+  }
+
+  private retireSources(): void {
+    for (const voice of this.padVoices) {
+      if (voice.oscA) stopSource(voice.oscA);
+      if (voice.oscB) stopSource(voice.oscB);
+      voice.oscA = voice.oscB = null;
+    }
+    for (const source of [this.droneOsc, this.droneFifthOsc, this.filterLfo]) {
+      if (source) stopSource(source);
+    }
+    this.droneOsc = this.droneFifthOsc = this.filterLfo = null;
+    this.reverbBus.stop();
+    this.voices.stop();
+    this.started = false;
+  }
+
+  getSampleBanks(harmonyFollower: boolean, upcomingChapter?: number): SampleBank[] {
+    if (!this.active) return [];
+    if (!this.melodyEnabled) return ['cello'];
+    if (harmonyFollower) return ['cello', 'shimmer'];
+
+    const banks = new Set<SampleBank>(['cello', 'shimmer']);
+    const addChapter = (chapter: AmbientChapterSpec) => {
+      if (chapter.id !== 'felt-piano') banks.add('rhodes');
+      if (!chapter.crystallineArp) banks.add('piano');
+      if (chapter.id === 'warm-analog-cloud' || chapter.id === 'felt-piano') banks.add('guitar');
+    };
+    addChapter(this.getCurrentChapter());
+    if (this.chapterSetting === 'auto' && upcomingChapter !== undefined) {
+      addChapter(AMBIENT_CHAPTERS[upcomingChapter]);
+    }
+    return [...banks];
   }
 
   update(
@@ -612,7 +648,7 @@ export class AmbientSynth {
       this.nextPhraseTime = Math.min(this.nextPhraseTime, now + 0.9);
     }
 
-    this.applyTone(now, 0.06);
+    if (this.started) this.applyTone(now, 0.06);
     if (this.active) {
       smoothParam(this.outputNode.gain, clamp(mixGain, 0, 1), now, 0.07);
     }
@@ -653,7 +689,7 @@ export class AmbientSynth {
     this.macroDensity = clamp(density, 0, 1);
     this.macroPadRichness = clamp(padRichness, 0.65, 1.05);
 
-    if (this.started) {
+    if (this.active && this.started) {
       this.applyTone(this.ctx.currentTime, 0.8);
     }
   }
@@ -735,8 +771,8 @@ export class AmbientSynth {
       const targetMidi = targetNotes[i];
       voice.currentMidi = targetMidi;
       const hz = midiToHz(targetMidi);
-      smoothParam(voice.oscA.frequency, hz, now, 0.14);
-      smoothParam(voice.oscB.frequency, hz, now, 0.14);
+      smoothParam(voice.oscA!.frequency, hz, now, 0.14);
+      smoothParam(voice.oscB!.frequency, hz, now, 0.14);
 
       // Gentle slow stereo drift per swell
       const basePans = [-0.56, -0.2, 0.22, 0.58];
@@ -869,8 +905,8 @@ export class AmbientSynth {
     for (let i = 0; i < this.padVoices.length; i++) {
       const hz = midiToHz(targetNotes[i]);
       this.padVoices[i].currentMidi = targetNotes[i];
-      smoothParam(this.padVoices[i].oscA.frequency, hz, now, 0.65);
-      smoothParam(this.padVoices[i].oscB.frequency, hz, now, 0.65);
+      smoothParam(this.padVoices[i].oscA!.frequency, hz, now, 0.65);
+      smoothParam(this.padVoices[i].oscB!.frequency, hz, now, 0.65);
     }
   }
 
@@ -883,7 +919,7 @@ export class AmbientSynth {
     );
     const cutoff = 380 * Math.pow(4200 / 380, effectiveBright);
     smoothParam(this.masterFilter.frequency, cutoff, now, tau);
-    smoothParam(this.filterLfo.frequency, chapter.filterLfoHz, now, tau);
+    smoothParam(this.filterLfo!.frequency, chapter.filterLfoHz, now, tau);
     smoothParam(this.filterLfoDepth.gain, cutoff * 0.16, now, tau);
     smoothParam(
       this.rhodesCloudFilter.frequency,
@@ -904,15 +940,15 @@ export class AmbientSynth {
     const keyCtx = this.harmony.getKeyContext();
     const droneHz = midiToHz(keyCtx.rootMidi - 12);
     this.lastSeenRootHz = keyCtx.rootHz;
-    this.droneOsc.frequency.setValueAtTime(droneHz, now);
-    this.droneFifthOsc.frequency.setValueAtTime(droneHz * 1.5, now);
+    this.droneOsc!.frequency.setValueAtTime(droneHz, now);
+    this.droneFifthOsc!.frequency.setValueAtTime(droneHz * 1.5, now);
 
     const notes = this.getNotesForChapter(chord);
     for (let i = 0; i < this.padVoices.length; i++) {
       const hz = midiToHz(notes[i]);
       this.padVoices[i].currentMidi = notes[i];
-      this.padVoices[i].oscA.frequency.setValueAtTime(hz, now);
-      this.padVoices[i].oscB.frequency.setValueAtTime(hz, now);
+      this.padVoices[i].oscA!.frequency.setValueAtTime(hz, now);
+      this.padVoices[i].oscB!.frequency.setValueAtTime(hz, now);
     }
   }
 
@@ -920,8 +956,8 @@ export class AmbientSynth {
     const keyCtx = this.harmony.getKeyContext();
     const droneHz = midiToHz(keyCtx.rootMidi - 12);
     this.lastSeenRootHz = keyCtx.rootHz;
-    smoothParam(this.droneOsc.frequency, droneHz, now, glideSec);
-    smoothParam(this.droneFifthOsc.frequency, droneHz * 1.5, now, glideSec);
+    smoothParam(this.droneOsc!.frequency, droneHz, now, glideSec);
+    smoothParam(this.droneFifthOsc!.frequency, droneHz * 1.5, now, glideSec);
   }
 
   /**
@@ -955,7 +991,7 @@ export class AmbientSynth {
         (isFelt ? 0.092 : chapter.id === 'crystalline-pulse' ? 0.06 : 0.075) *
         (0.84 + Math.random() * 0.22);
       const preferredInst =
-        isFelt && this.sampleLoader?.hasInstrument('piano') ? 'piano' : 'rhodes';
+        isFelt ? 'piano' : 'rhodes';
 
       if (this.sampleLoader?.hasInstrument(preferredInst)) {
         const played = this.sampleLoader.playNote(
@@ -1014,13 +1050,13 @@ export class AmbientSynth {
     osc.stop(startTime + duration + 0.08);
     harmonic.stop(startTime + duration + 0.08);
 
-    osc.onended = () => {
+    this.voices.track(osc, () => {
       osc.disconnect();
       harmonic.disconnect();
       harmGain.disconnect();
       env.disconnect();
       panner.disconnect();
-    };
+    }, harmonic);
   }
 
   /**
@@ -1389,13 +1425,13 @@ export class AmbientSynth {
     oscFund.stop(startTime + duration + 0.08);
     oscBell.stop(startTime + duration + 0.08);
 
-    oscFund.onended = () => {
+    this.voices.track(oscFund, () => {
       oscFund.disconnect();
       oscBell.disconnect();
       bellGain.disconnect();
       env.disconnect();
       panner.disconnect();
-    };
+    }, oscBell);
   }
 
   private notifyHarmony(): void {
@@ -1409,38 +1445,16 @@ export class AmbientSynth {
     this.disposed = true;
     this.active = false;
 
-    if (this.started) {
-      for (const voice of this.padVoices) {
-        try {
-          voice.oscA.stop();
-          voice.oscB.stop();
-        } catch {
-          // ignore
-        }
-      }
-      try {
-        this.droneOsc.stop();
-        this.droneFifthOsc.stop();
-        this.filterLfo.stop();
-      } catch {
-        // ignore
-      }
-    }
-
+    this.retirement.finish();
     for (const voice of this.padVoices) {
-      voice.oscA.disconnect();
-      voice.oscB.disconnect();
       voice.levelGain.disconnect();
       voice.envGain.disconnect();
       voice.panner.disconnect();
     }
 
-    this.droneOsc.disconnect();
-    this.droneFifthOsc.disconnect();
     this.droneFifthGain.disconnect();
     this.droneEnvelopeGain.disconnect();
     this.droneFilter.disconnect();
-    this.filterLfo.disconnect();
     this.filterLfoDepth.disconnect();
     this.padBus.disconnect();
     this.rhodesPannerPool.dispose();

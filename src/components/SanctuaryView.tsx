@@ -55,6 +55,8 @@ interface SanctuaryViewProps {
   freshStampKey?: number | null;
   onOpenLedger: () => void;
   waveSnapshotRef?: MutableRefObject<(() => number[]) | null>;
+  /** True while another surface covers this view, so the wave can stop. */
+  waveOccluded?: boolean;
 }
 
 export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
@@ -228,6 +230,7 @@ export function SanctuaryView({
   freshStampKey = null,
   onOpenLedger,
   waveSnapshotRef,
+  waveOccluded = false,
 }: SanctuaryViewProps) {
   const [hoveredMode, setHoveredMode] = useState<MentalMode | null>(null);
   const isPureMode = config.mode === 'pure';
@@ -475,6 +478,7 @@ export function SanctuaryView({
           variant="sanctuary"
           onTogglePlay={onTogglePlay}
           waveSnapshotRef={waveSnapshotRef}
+          occluded={waveOccluded}
         />
 
         {/* 3. Brainwave Session Arc (fixed-height slot above Play Seal — zero layout shift) + Concentric Play Seal + Preset Row */}

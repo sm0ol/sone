@@ -2,7 +2,7 @@ import type { LofiGrooveSetting, LofiTimbreSetting } from '../types/audio';
 import type { HarmonyInfo } from './ambientSynth';
 import { GenerativeHarmonyEngine } from './generativeHarmony';
 import { SongMelodicComposer, type ComposedPhrase } from './melodicGrammar';
-import type { SampleLoader } from './sampleLoader';
+import type { SampleBank, SampleLoader } from './sampleLoader';
 import {
   clamp,
   createModulatedReverbBus,
@@ -10,6 +10,10 @@ import {
   createWarmSaturationCurve,
   midiToHz,
   normalizeKeyIndex,
+  FadeRetirement,
+  ScheduledVoices,
+  startSine,
+  stopSource,
   smoothParam,
   type ModulatedReverbBus,
   type StereoPannerPool,
@@ -202,7 +206,7 @@ export class LofiSynth {
   private readonly rhodesBus: GainNode;
   private readonly rhodesPannerPool: StereoPannerPool;
   private readonly rhodesChorusDelay: DelayNode;
-  private readonly rhodesChorusLfo: OscillatorNode;
+  private rhodesChorusLfo: OscillatorNode | null = null;
   private readonly rhodesChorusDepth: GainNode;
   private readonly rhodesChorusWet: GainNode;
   private readonly rhodesReverbBus: ModulatedReverbBus;
@@ -217,7 +221,7 @@ export class LofiSynth {
   private readonly preTapeBus: GainNode;
   private readonly tapeSaturator: WaveShaperNode;
   private readonly tapeDelay: DelayNode;
-  private readonly wowLfo: OscillatorNode;
+  private wowLfo: OscillatorNode | null = null;
   private readonly wowDepth: GainNode;
   private readonly warmthFilter: BiquadFilterNode;
 
@@ -234,7 +238,7 @@ export class LofiSynth {
 
   // User Lab tuning controls
   private drumsEnabled = true;
-  private lofiGrooveSetting: LofiGrooveSetting = 'auto';
+  private lofiGrooveSetting: LofiGrooveSetting | 'beatless-drift' = 'auto';
   private lofiTimbreSetting: LofiTimbreSetting = 'auto';
   private melodyEnabled = true;
 
@@ -243,6 +247,10 @@ export class LofiSynth {
   private macroDensity = 0.5;
 
   private started = false;
+  private initialized = false;
+  private pausedAt = 0;
+  private readonly retirement = new FadeRetirement(() => this.retireSources());
+  private readonly voices = new ScheduledVoices();
   private active = false;
   private disposed = false;
 
@@ -335,17 +343,12 @@ export class LofiSynth {
     this.rhodesChorusDelay = ctx.createDelay(0.05);
     this.rhodesChorusDelay.delayTime.value = 0.014;
 
-    this.rhodesChorusLfo = ctx.createOscillator();
-    this.rhodesChorusLfo.type = 'sine';
-    this.rhodesChorusLfo.frequency.value = 0.31;
-
     this.rhodesChorusDepth = ctx.createGain();
     this.rhodesChorusDepth.gain.value = 0.00075;
 
     this.rhodesChorusWet = ctx.createGain();
     this.rhodesChorusWet.gain.value = 0.2;
 
-    this.rhodesChorusLfo.connect(this.rhodesChorusDepth);
     this.rhodesChorusDepth.connect(this.rhodesChorusDelay.delayTime);
 
     this.rhodesReverbBus = createModulatedReverbBus(ctx, {
@@ -389,14 +392,9 @@ export class LofiSynth {
     this.tapeDelay = ctx.createDelay(0.04);
     this.tapeDelay.delayTime.value = 0.008;
 
-    this.wowLfo = ctx.createOscillator();
-    this.wowLfo.type = 'sine';
-    this.wowLfo.frequency.value = 0.21;
-
     this.wowDepth = ctx.createGain();
     this.wowDepth.gain.value = 0.00016;
 
-    this.wowLfo.connect(this.wowDepth);
     this.wowDepth.connect(this.tapeDelay.delayTime);
 
     this.warmthFilter = ctx.createBiquadFilter();
@@ -523,76 +521,110 @@ export class LofiSynth {
   ): void {
     if (this.disposed) return;
 
-    this.keyIndex = normalizeKeyIndex(keyIndex);
-    this.bpm = clamp(bpm, 60, 96);
-    this.brightness = clamp(brightness, 0, 1);
-    this.drumsEnabled = opts?.drumsEnabled ?? true;
-    this.lofiGrooveSetting = opts?.lofiGroove ?? 'auto';
-    this.lofiTimbreSetting = opts?.lofiTimbre ?? 'auto';
-    this.melodyEnabled = opts?.melodyEnabled ?? true;
-    this.active = true;
-
-    if (this.ownsHarmony) {
-      this.harmony.initSession({
-        mode: 'adhd-beta',
-        fallbackKeyIndex: this.keyIndex,
-        lockToFallbackKey: false,
-      });
+    if (mixGain <= 0.01) {
+      this.stop();
+      return;
     }
-
-    // Fresh session identity (never opens identically on Monday vs Tuesday!)
-    // For faster kinetic modes (BPM >= 76, e.g. Pulse), open on a rich rhythmic pocket rather than sparse minimal-pulse
-    const openingGrooves = this.bpm >= 76 ? [0, 3, 2] : [0, 1, 2, 3];
-    this.grooveIndex = openingGrooves[Math.floor(Math.random() * openingGrooves.length)];
-    // Favor warm Salamander Felt Piano, Layered Keys & Piano+Acoustic Guitar for rich studio wood body
-    const tRoll = Math.random();
-    this.timbreIndex = tRoll < 0.38 ? 0 : tRoll < 0.7 ? 1 : tRoll < 0.88 ? 2 : 3;
-    const openingArticulations = this.bpm >= 76 ? [0, 1, 3] : [0, 1, 2, 3];
-    this.articulationIndex =
-      openingArticulations[Math.floor(Math.random() * openingArticulations.length)];
-    this.registerLift = Math.random() < 0.35;
-
-    // Begin directly in a welcoming warm-pocket or full-groove so opening bars settle warmly
-    this.arrangementIndex = Math.random() < 0.65 ? 1 : 2;
-    this.barsInArrangement = 0;
-    this.arrangementTargetBars = 14 + Math.floor(Math.random() * 7); // 14-20 bars (~45-65s)
-
     const now = this.ctx.currentTime;
-    if (!this.started) {
-      this.rhodesChorusLfo.start(now);
-      this.wowLfo.start(now);
-      this.rhodesReverbBus.start(now);
-      this.started = true;
+    if (!this.initialized) {
+      this.initialized = true;
+      this.keyIndex = normalizeKeyIndex(keyIndex);
+      this.bpm = clamp(bpm, 60, 96);
+      this.lofiGrooveSetting = opts?.lofiGroove ?? 'auto';
+      if (this.ownsHarmony) {
+        this.harmony.initSession({ mode: 'adhd-beta', fallbackKeyIndex: this.keyIndex, lockToFallbackKey: false });
+      }
+      // Fresh session identity (never opens identically on Monday vs Tuesday!)
+      // For faster kinetic modes (BPM >= 76, e.g. Pulse), open on a rich rhythmic pocket rather than sparse minimal-pulse
+      const openingGrooves = this.bpm >= 76 ? [0, 3, 2] : [0, 1, 2, 3];
+      this.grooveIndex = openingGrooves[Math.floor(Math.random() * openingGrooves.length)];
+      // Favor warm Salamander Felt Piano, Layered Keys & Piano+Acoustic Guitar for rich studio wood body
+      const tRoll = Math.random();
+      this.timbreIndex = tRoll < 0.38 ? 0 : tRoll < 0.7 ? 1 : tRoll < 0.88 ? 2 : 3;
+      const openingArticulations = this.bpm >= 76 ? [0, 1, 3] : [0, 1, 2, 3];
+      this.articulationIndex =
+        openingArticulations[Math.floor(Math.random() * openingArticulations.length)];
+      this.registerLift = Math.random() < 0.35;
+
+      // Begin directly in a welcoming warm-pocket or full-groove so opening bars settle warmly
+      this.arrangementIndex = Math.random() < 0.65 ? 1 : 2;
+      this.barsInArrangement = 0;
+      this.arrangementTargetBars = 14 + Math.floor(Math.random() * 7); // 14-20 bars (~45-65s)
+
+      this.stepInBar = 0;
+      this.totalBarsPlayed = 0;
+      this.barsInSection = 0;
+      // Settle into a cohesive 4-to-6 minute track (~72-108 bars at 74 BPM) before evolving
+      this.sectionTargetBars = 72 + Math.floor(Math.random() * 37);
+      this.sectionMutationPhase = 0;
+      this.melodist.startNewSong();
+      this.activePhrase = null;
+      this.pendingTailEcho = null;
+      this.phraseBarCursor = 0;
+      this.phraseRestBarsRemaining = Math.random() < 0.45 ? 0 : 1;
+      this.prevBarAnticipated = false;
+      this.prepareBarDynamics(0);
+
+
+      this.nextStepTime = now + 0.06;
+      this.pausedAt = now;
     }
-
-    this.applyBrightness(now, 0.05);
-    this.applyDrumlessPresence(now, 0.06);
-    this.applyArrangementReverb(now, 0.25);
-
-    this.stepInBar = 0;
-    this.totalBarsPlayed = 0;
-    this.barsInSection = 0;
-    // Settle into a cohesive 4-to-6 minute track (~72-108 bars at 74 BPM) before evolving
-    this.sectionTargetBars = 72 + Math.floor(Math.random() * 37);
-    this.sectionMutationPhase = 0;
-    this.melodist.startNewSong();
-    this.activePhrase = null;
-    this.pendingTailEcho = null;
-    this.phraseBarCursor = 0;
-    this.phraseRestBarsRemaining = Math.random() < 0.45 ? 0 : 1;
-    this.prevBarAnticipated = false;
-    this.prepareBarDynamics(0);
-
-    this.nextStepTime = now + 0.06;
-    smoothParam(this.outputNode.gain, clamp(mixGain, 0, 1), now, 0.08);
-    this.notifyHarmony();
+    if (!this.active) {
+      this.nextStepTime = Math.max(now + 0.025, this.nextStepTime + now - this.pausedAt);
+      this.retirement.cancel();
+      this.active = true;
+      if (!this.started) {
+        this.rhodesChorusLfo = startSine(this.ctx, 0.31, this.rhodesChorusDepth, now);
+        this.wowLfo = startSine(this.ctx, 0.21, this.wowDepth, now);
+        this.rhodesReverbBus.start(now);
+        this.started = true;
+      }
+      this.notifyHarmony();
+    }
+    this.update(keyIndex, bpm, brightness, mixGain, opts);
   }
 
-  stop(): void {
+  stop(immediate = false): void {
     if (this.disposed) return;
-    this.active = false;
     const now = this.ctx.currentTime;
+    if (this.active) this.pausedAt = now;
+    this.active = false;
+    if (!this.started) return;
     smoothParam(this.outputNode.gain, 0, now, 0.05);
+    if (immediate) this.retirement.finish();
+    else this.retirement.schedule(320);
+  }
+
+  private retireSources(): void {
+    if (this.rhodesChorusLfo) stopSource(this.rhodesChorusLfo);
+    if (this.wowLfo) stopSource(this.wowLfo);
+    this.rhodesChorusLfo = this.wowLfo = null;
+    this.rhodesReverbBus.stop();
+    this.voices.stop();
+    this.started = false;
+  }
+
+  getSampleBanks(): SampleBank[] {
+    if (!this.active) return [];
+    const banks = new Set<SampleBank>(['bass']);
+    const addKeys = (timbre: KeyTimbreMode) => {
+      if (timbre !== 'dusty-rhodes') banks.add('piano');
+      if (timbre === 'dusty-rhodes' || timbre === 'layered-keys') banks.add('rhodes');
+      if (!this.melodyEnabled) return;
+      const style = this.getCurrentArticulation();
+      if (timbre === 'piano-guitar' || style === 'sparse-sustain' ||
+          (style === 'rolled-strum' && timbre !== 'dusty-rhodes')) {
+        banks.add('guitar');
+      }
+    };
+    addKeys(this.getCurrentTimbre());
+    if (this.lofiTimbreSetting === 'auto' && this.sectionMutationPhase % 3 === 1 &&
+        this.sectionTargetBars - this.barsInSection <= 4) {
+      addKeys(TIMBRE_ORDER[(this.timbreIndex + 1) % TIMBRE_ORDER.length]);
+    }
+    if (this.melodyEnabled) banks.add('shimmer');
+    if (this.drumsEnabled && this.lofiGrooveSetting !== 'beatless-drift') banks.add('drums');
+    return [...banks];
   }
 
   update(
@@ -640,6 +672,7 @@ export class LofiSynth {
       this.notifyHarmony();
     }
 
+    if (!this.active) return;
     this.applyBrightness(now, 0.06);
     this.applyDrumlessPresence(now, 0.08);
     this.applyArrangementReverb(now, 0.35);
@@ -652,7 +685,7 @@ export class LofiSynth {
     if (this.disposed) return;
     this.macroOpenness = clamp(openness, 0, 1);
     this.macroDensity = clamp(density, 0, 1);
-    if (this.started) {
+    if (this.active && this.started) {
       this.applyBrightness(this.ctx.currentTime, 0.75);
     }
   }
@@ -930,31 +963,19 @@ export class LofiSynth {
         const maxLeadDur = Math.max(0.16, (chordBoundaryStep - stepInBar) * sixteenthSec - 0.15);
         const durSec = Math.min(sixteenthSec * ev.durSteps * 0.92, maxLeadDur);
 
-        if (useShimmer) {
-          const shimmerMidi = clamp(ev.midi + 12, 60, 86);
-          this.triggerShimmerSparkle(
-            shimmerMidi,
-            t,
-            Math.min(durSec * 1.08, maxLeadDur),
-            vel * 0.82,
-            clamp(pan + 0.12, -0.35, 0.35)
-          );
-        } else {
-          if (ev.graceMidi !== undefined) {
-            const graceTime = Math.max(this.ctx.currentTime, t - 0.022);
-            this.triggerLeadVoice(
-              timbre,
-              groove,
-              ev.graceMidi,
-              graceTime,
-              0.09,
-              vel * 0.45,
-              pan - 0.03
-            );
-          }
+        if (useShimmer && this.triggerShimmerSparkle(
+          clamp(ev.midi + 12, 60, 86),
+          t,
+          Math.min(durSec * 1.08, maxLeadDur),
+          vel * 0.82,
+          clamp(pan + 0.12, -0.35, 0.35)
+        )) continue;
 
-          this.triggerLeadVoice(timbre, groove, ev.midi, t, durSec, vel, pan);
+        if (ev.graceMidi !== undefined) {
+          const graceTime = Math.max(this.ctx.currentTime, t - 0.022);
+          this.triggerLeadVoice(timbre, groove, ev.graceMidi, graceTime, 0.09, vel * 0.45, pan - 0.03);
         }
+        this.triggerLeadVoice(timbre, groove, ev.midi, t, durSec, vel, pan);
       }
     } else if (
       this.melodyEnabled &&
@@ -1217,9 +1238,9 @@ export class LofiSynth {
     if (
       timbre === 'dusty-rhodes' &&
       this.sampleLoader?.hasInstrument('shimmer') &&
-      Math.random() < groove.shimmerAccentProb * 0.52
+      Math.random() < groove.shimmerAccentProb * 0.52 &&
+      this.triggerShimmerSparkle(midi, startTime, durationSec, velocity * 0.72, pan)
     ) {
-      this.triggerShimmerSparkle(midi, startTime, durationSec, velocity * 0.72, pan);
       return;
     }
 
@@ -1463,16 +1484,12 @@ export class LofiSynth {
               this.sampleLoader?.hasInstrument('guitar')
             ) {
               this.triggerGuitarNote(midi, t, dur, vel * 0.9, clamp(pan + 0.08, -0.35, 0.35));
-            } else if (
-              idx >= 3 &&
-              !melodyIsSinging &&
-              this.sampleLoader?.hasInstrument('shimmer') &&
-              Math.random() < 0.32
-            ) {
-              this.triggerShimmerSparkle(midi + 12, t, dur, vel * 0.58, pan);
-            } else {
-              this.triggerKeyNote(timbre, midi, t, dur, vel, pan);
+              return;
             }
+            const playedShimmer = idx >= 3 && !melodyIsSinging &&
+              this.sampleLoader?.hasInstrument('shimmer') && Math.random() < 0.32 &&
+              this.triggerShimmerSparkle(midi + 12, t, dur, vel * 0.58, pan);
+            if (!playedShimmer) this.triggerKeyNote(timbre, midi, t, dur, vel, pan);
           }
         }
         break;
@@ -1557,21 +1574,17 @@ export class LofiSynth {
     velocity: number,
     pan: number
   ): void {
-    if (!this.sampleLoader?.hasInstrument('guitar')) {
-      this.triggerFeltPianoNote(midi, startTime, durationSec, velocity * 0.85, pan);
-      return;
-    }
-    const detuneCents = (Math.random() - 0.5) * 3.2;
-    this.sampleLoader.playNote(
+    const played = this.sampleLoader?.playNote(
       'guitar',
       clamp(midi, 40, 72),
       startTime,
       0.16 * velocity,
       durationSec,
       this.guitarPannerPool.pick(pan),
-      detuneCents,
+      (Math.random() - 0.5) * 3.2,
       velocity
     );
+    if (!played) this.triggerFeltPianoNote(midi, startTime, durationSec, velocity * 0.85, pan);
   }
 
   private triggerFeltPianoNote(
@@ -1596,7 +1609,7 @@ export class LofiSynth {
       if (played) return;
     }
 
-    this.triggerRhodesNote(midi, startTime, durationSec, velocity, pan);
+    this.triggerRhodesNote(midi, startTime, durationSec, velocity, pan, false);
   }
 
   private triggerShimmerSparkle(
@@ -1605,9 +1618,8 @@ export class LofiSynth {
     durationSec: number,
     velocity: number,
     pan: number
-  ): void {
-    if (!this.sampleLoader?.hasInstrument('shimmer')) return;
-    this.sampleLoader.playNote(
+  ): boolean {
+    return this.sampleLoader?.playNote(
       'shimmer',
       midi,
       startTime,
@@ -1616,7 +1628,7 @@ export class LofiSynth {
       this.rhodesPannerPool.pick(pan),
       (Math.random() - 0.5) * 4,
       velocity * 0.85
-    );
+    ) ?? false;
   }
 
   private triggerRhodesNote(
@@ -1624,9 +1636,10 @@ export class LofiSynth {
     startTime: number,
     durationSec: number,
     velocity: number,
-    pan: number
+    pan: number,
+    useSamples = true
   ): void {
-    if (this.sampleLoader?.hasInstrument('rhodes')) {
+    if (useSamples && this.sampleLoader?.hasInstrument('rhodes')) {
       const detuneCents = (Math.random() - 0.5) * 3.2;
       const played = this.sampleLoader.playNote(
         'rhodes',
@@ -1690,7 +1703,7 @@ export class LofiSynth {
     fmMod.stop(stopAt);
     warmBody.stop(stopAt);
 
-    carrier.onended = () => {
+    this.voices.track(carrier, () => {
       carrier.disconnect();
       fmMod.disconnect();
       fmIndex.disconnect();
@@ -1698,7 +1711,7 @@ export class LofiSynth {
       warmBodyGain.disconnect();
       env.disconnect();
       panner.disconnect();
-    };
+    }, fmMod, warmBody);
   }
 
   private triggerBass(
@@ -1758,13 +1771,13 @@ export class LofiSynth {
     subOsc.stop(stopAt);
     warmOsc.stop(stopAt);
 
-    subOsc.onended = () => {
+    this.voices.track(subOsc, () => {
       subOsc.disconnect();
       warmOsc.disconnect();
       warmFilter.disconnect();
       warmGain.disconnect();
       env.disconnect();
-    };
+    }, warmOsc);
   }
 
   private triggerKick(startTime: number, velocity: number, softnessHz: number): void {
@@ -1819,11 +1832,11 @@ export class LofiSynth {
 
     osc.start(startTime);
     osc.stop(startTime + 0.32);
-    osc.onended = () => {
+    this.voices.track(osc, () => {
       osc.disconnect();
       lp.disconnect();
       env.disconnect();
-    };
+    });
   }
 
   private triggerSnare(startTime: number, velocity: number): void {
@@ -1888,7 +1901,7 @@ export class LofiSynth {
     bodyOsc.start(startTime);
     bodyOsc.stop(startTime + 0.15);
 
-    noise.onended = () => {
+    this.voices.track(noise, () => {
       noise.disconnect();
       bp.disconnect();
       lp.disconnect();
@@ -1896,7 +1909,7 @@ export class LofiSynth {
       bodyOsc.disconnect();
       bodyEnv.disconnect();
       panner.disconnect();
-    };
+    }, bodyOsc);
   }
 
   private triggerRim(startTime: number, velocity: number): void {
@@ -1930,10 +1943,10 @@ export class LofiSynth {
     env.connect(this.drumBus);
     osc.start(startTime);
     osc.stop(startTime + 0.06);
-    osc.onended = () => {
+    this.voices.track(osc, () => {
       osc.disconnect();
       env.disconnect();
-    };
+    });
   }
 
   private triggerClosedHat(startTime: number, velocity: number): void {
@@ -1980,13 +1993,13 @@ export class LofiSynth {
     panner.connect(this.drumBus);
 
     noise.start(startTime, Math.random() * 0.5, decay + 0.03);
-    noise.onended = () => {
+    this.voices.track(noise, () => {
       noise.disconnect();
       hp.disconnect();
       lp.disconnect();
       env.disconnect();
       panner.disconnect();
-    };
+    });
   }
 
   private triggerOpenHat(startTime: number, velocity: number): void {
@@ -2022,11 +2035,11 @@ export class LofiSynth {
     hp.connect(env);
     env.connect(this.drumBus);
     noise.start(startTime, Math.random() * 0.4, 0.22);
-    noise.onended = () => {
+    this.voices.track(noise, () => {
       noise.disconnect();
       hp.disconnect();
       env.disconnect();
-    };
+    });
   }
 
   private buildDrumNoiseBuffer(): AudioBuffer {
@@ -2073,14 +2086,7 @@ export class LofiSynth {
     this.disposed = true;
     this.active = false;
 
-    if (this.started) {
-      try {
-        this.rhodesChorusLfo.stop();
-        this.wowLfo.stop();
-      } catch {
-        // ignore
-      }
-    }
+    this.retirement.finish();
 
     this.pianoPannerPool.dispose();
     this.pianoBus.disconnect();
@@ -2094,7 +2100,6 @@ export class LofiSynth {
     this.rhodesPannerPool.dispose();
     this.rhodesBus.disconnect();
     this.rhodesChorusDelay.disconnect();
-    this.rhodesChorusLfo.disconnect();
     this.rhodesChorusDepth.disconnect();
     this.rhodesChorusWet.disconnect();
     this.rhodesReverbBus.dispose();
@@ -2106,7 +2111,6 @@ export class LofiSynth {
     this.preTapeBus.disconnect();
     this.tapeSaturator.disconnect();
     this.tapeDelay.disconnect();
-    this.wowLfo.disconnect();
     this.wowDepth.disconnect();
     this.warmthFilter.disconnect();
     this.outputNode.disconnect();

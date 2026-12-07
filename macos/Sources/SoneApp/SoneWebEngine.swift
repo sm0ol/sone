@@ -12,6 +12,7 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     let state: SoneState
     var onStateUpdated: (() -> Void)?
 
+    private var hostHidden = false
     private var pendingCalls: [String] = []
     private var cloudObserver: NSObjectProtocol?
     private let cloudSyncKey = "sone.sync.v1"
@@ -104,6 +105,16 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     // MARK: - Native -> Web Commands
 
+    func setHostHidden(_ hidden: Bool) {
+        guard hidden != hostHidden else { return }
+        hostHidden = hidden
+        if state.isBridgeReady { syncHostVisibility() }
+    }
+
+    private func syncHostVisibility() {
+        evalBridge("window.__soneBridge?.setHostHidden?.(\(hostHidden ? "true" : "false"))")
+    }
+
     func togglePlay() {
         evalBridge("window.__soneBridge?.togglePlay()")
     }
@@ -165,11 +176,12 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let payload = body["payload"] as? [String: Any]
 
         if msgType == "ready" {
-            state.isBridgeReady = true
+            if !state.isBridgeReady { state.isBridgeReady = true }
+            syncHostVisibility()
             flushPendingCalls()
             syncICloudStatusAndPull()
         } else if msgType == "state", let payload {
-            state.isBridgeReady = true
+            if !state.isBridgeReady { state.isBridgeReady = true }
             state.applySnapshot(payload)
             onStateUpdated?()
         } else if msgType == "cloudPush", let json = body["payload"] as? String, !json.isEmpty {

@@ -21,17 +21,70 @@ interface SampleManifest {
   drums?: Partial<Record<SampleDrum, string | ManifestDrumEntry[]>>;
 }
 
-interface DecodedInstrumentSample {
-  midi: number;
-  note: string;
+export type SampleBank = SampleInstrument | 'drums';
+
+interface SampleEntry {
+  url: string;
   vel: SampleVelocityTier;
-  tuneCents: number;
-  buffer: AudioBuffer;
+  buffer: AudioBuffer | null;
 }
 
-interface DecodedDrumSample {
-  vel: SampleVelocityTier;
-  buffer: AudioBuffer;
+interface InstrumentSample extends SampleEntry {
+  midi: number;
+  tuneCents: number;
+}
+
+interface SamplePool<T> {
+  all: T[];
+  soft: T[];
+  med: T[];
+}
+
+type BankStatus = 'idle' | 'loading' | 'loaded' | 'failed';
+
+interface Bank {
+  status: BankStatus;
+  entries: SampleEntry[];
+  controller?: AbortController;
+  pending?: Promise<boolean>;
+  retryAt: number;
+  failures: number;
+  voices: number;
+  decoded: number;
+  evict: boolean;
+  evictTimer?: ReturnType<typeof setTimeout>;
+  evictAt?: number;
+}
+
+interface DecodeJob {
+  run: () => Promise<void>;
+  cancel: () => void;
+}
+
+const INSTRUMENTS: readonly SampleInstrument[] = ['rhodes', 'piano', 'bass', 'shimmer', 'cello', 'guitar'];
+const DRUMS: readonly SampleDrum[] = ['kick', 'snare', 'rim', 'hatClosed', 'hatOpen', 'shaker'];
+const BANKS: readonly SampleBank[] = [...INSTRUMENTS, 'drums'];
+const CONCURRENCY = 3;
+const BANK_IDLE_MS = 60_000;
+const PURE_IDLE_MS = 5_000;
+
+function partition<T extends SampleEntry>(all: T[]): SamplePool<T> {
+  return { all, soft: all.filter((s) => s.vel === 'soft'), med: all.filter((s) => s.vel === 'med') };
+}
+
+function velocityTier(vel?: SampleVelocityTier): SampleVelocityTier {
+  return vel === 'soft' ? 'soft' : 'med';
+}
+
+function canWarmCache(): boolean {
+  try {
+    return typeof location !== 'undefined' && /^https?:$/.test(location.protocol) &&
+      typeof caches !== 'undefined' &&
+      !(typeof navigator !== 'undefined' &&
+        (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData);
+  } catch {
+    return false;
+  }
 }
 
 const MANIFEST_URL = '/samples/manifest.json';
@@ -67,228 +120,319 @@ function resolveAssetUrl(path: string): string {
  * - 100% backward compatibility with manifest v1 and graceful synth fallback while decoding
  */
 export class SampleLoader {
-  private readonly ctx: AudioContext;
-  private readonly instruments: Record<SampleInstrument, DecodedInstrumentSample[]> = {
-    rhodes: [],
-    piano: [],
-    bass: [],
-    shimmer: [],
-    cello: [],
-    guitar: [],
-  };
-  private readonly drums: Record<SampleDrum, DecodedDrumSample[]> = {
-    kick: [],
-    snare: [],
-    rim: [],
-    hatClosed: [],
-    hatOpen: [],
-    shaker: [],
-  };
+  private readonly banks = new Map<SampleBank, Bank>(BANKS.map((name) => [
+    name, { status: 'idle', entries: [], retryAt: 0, failures: 0, voices: 0, decoded: 0, evict: false },
+  ]));
+  private readonly instruments = new Map<SampleInstrument, SamplePool<InstrumentSample>>();
+  private readonly drums = new Map<SampleDrum, SamplePool<SampleEntry>>();
   private readonly lastDrumIndex: Partial<Record<string, number>> = {};
-
+  private readonly liveVoices = new Map<AudioBufferSourceNode, () => void>();
+  private readonly queue = new Map<AbortSignal, DecodeJob[]>();
+  private activeJobs = 0;
   private manifestVersion = 1;
-  private loadPromise: Promise<boolean> | null = null;
-  private abortController: AbortController | null = null;
-  private loaded = false;
+  private manifestPromise: Promise<void> | null = null;
+  private manifestController: AbortController | null = null;
+  private preloadPromise: Promise<boolean> | null = null;
+  private preload = false;
+  private preloaded = false;
+  private demand = new Set<SampleBank>();
   private disposed = false;
 
-  constructor(ctx: AudioContext) {
-    this.ctx = ctx;
-  }
+  constructor(private readonly ctx: AudioContext) {}
 
   isLoaded(): boolean {
-    return this.loaded;
+    if (this.disposed) return false;
+    if (this.preload) return this.preloaded;
+    return this.demand.size > 0 &&
+      [...this.demand].every((name) => this.banks.get(name)!.status === 'loaded');
   }
 
   hasInstrument(instrument: SampleInstrument): boolean {
-    return this.instruments[instrument].length > 0;
+    return this.banks.get(instrument)!.decoded > 0;
   }
 
   hasDrum(kind: SampleDrum): boolean {
-    return this.drums[kind].length > 0;
+    return this.drums.get(kind)?.all.some((entry) => entry.buffer) ?? false;
   }
 
+  /** Offline callers explicitly pin and preload the full kit. */
   load(onLoaded?: () => void): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false);
-    if (this.loaded) {
+    const fullyLoaded = BANKS.every((name) => this.banks.get(name)!.status === 'loaded');
+    if (fullyLoaded) {
+      this.preload = this.preloaded = true;
       onLoaded?.();
       return Promise.resolve(true);
     }
-    if (this.loadPromise) {
-      if (onLoaded) {
-        void this.loadPromise.then((ok) => {
-          if (ok && !this.disposed) onLoaded();
+    this.preload = true;
+    this.preloadPromise ??= Promise.all(BANKS.map((name) => this.loadBank(name)))
+      .then(() => {
+        this.preloaded = !this.disposed && [...this.banks.values()].some((bank) => bank.decoded > 0);
+        return this.preloaded;
+      })
+      .finally(() => { this.preloadPromise = null; });
+    if (onLoaded) {
+      void this.preloadPromise.then((ok) => {
+        if (ok && !this.disposed) onLoaded();
+      });
+    }
+    return this.preloadPromise;
+  }
+
+  /** Reconcile audible banks, retaining recent buffers for quick source changes. */
+  setDemand(names: readonly SampleBank[], pure: boolean, onLoaded: () => void): void {
+    if (this.disposed || this.preload) return;
+    const previous = this.demand;
+    this.demand = new Set(names);
+    for (const [name, bank] of this.banks) {
+      if (this.demand.has(name)) continue;
+      this.abortBank(bank);
+      if (bank.decoded > 0 && !bank.evict) this.scheduleEviction(bank, pure ? PURE_IDLE_MS : BANK_IDLE_MS);
+    }
+    for (const name of this.demand) {
+      const bank = this.banks.get(name)!;
+      this.cancelEviction(bank);
+      if (!previous.has(name) && bank.status === 'failed' && bank.failures >= 3) {
+        // Explicit re-entry into demand gets one fresh retry
+        bank.failures = 2;
+        bank.retryAt = 0;
+      }
+      if (bank.status === 'idle' ||
+          (bank.status === 'failed' && bank.failures < 3 && (!previous.has(name) || Date.now() >= bank.retryAt))) {
+        void this.loadBank(name).then(() => {
+          if (!this.disposed && this.demand.has(name)) onLoaded();
         });
       }
-      return this.loadPromise;
     }
-
-    this.loadPromise = this.fetchAndDecodeAll(onLoaded);
-    return this.loadPromise;
   }
 
-  private async fetchAndDecodeAll(onLoaded?: () => void): Promise<boolean> {
-    if (typeof fetch !== 'function') return false;
+  private scheduleEviction(bank: Bank, delay: number): void {
+    const deadline = Date.now() + delay;
+    if (bank.evictAt !== undefined && bank.evictAt <= deadline) return;
+    this.cancelEviction(bank);
+    bank.evictAt = deadline;
+    bank.evictTimer = setTimeout(() => {
+      bank.evictTimer = undefined;
+      bank.evictAt = undefined;
+      bank.evict = true;
+      this.evictWhenQuiet(bank);
+    }, delay);
+  }
 
+  private cancelEviction(bank: Bank): void {
+    if (bank.evictTimer !== undefined) clearTimeout(bank.evictTimer);
+    bank.evictTimer = undefined;
+    bank.evictAt = undefined;
+    bank.evict = false;
+  }
+
+  private evictWhenQuiet(bank: Bank): void {
+    if (!bank.evict || bank.voices > 0) return;
+    for (const entry of bank.entries) entry.buffer = null;
+    bank.decoded = 0;
+    bank.status = 'idle';
+    bank.evict = false;
+  }
+
+  private abortBank(bank: Bank): void {
+    if (!bank.controller) return;
+    const { signal } = bank.controller;
+    bank.controller.abort();
+    for (const job of this.queue.get(signal) ?? []) job.cancel();
+    this.queue.delete(signal);
+    bank.controller = undefined;
+    bank.pending = undefined;
+    bank.status = 'idle';
+  }
+
+  private ensureManifest(): Promise<void> {
+    if (this.manifestPromise) return this.manifestPromise;
     const controller = new AbortController();
-    this.abortController = controller;
-
-    try {
-      const res = await fetch(resolveAssetUrl(MANIFEST_URL), {
-        signal: controller.signal,
-      });
-      if (!res.ok) return false;
-
+    this.manifestController = controller;
+    this.manifestPromise = (async () => {
+      const res = await fetch(resolveAssetUrl(MANIFEST_URL), { signal: controller.signal });
+      if (!res.ok) throw new Error('Sample manifest unavailable');
       const manifest = (await res.json()) as SampleManifest;
-      if (!manifest || typeof manifest !== 'object') return false;
+      if (!manifest || typeof manifest !== 'object' || this.disposed) throw new Error('Invalid sample manifest');
       this.manifestVersion = typeof manifest.version === 'number' ? manifest.version : 1;
 
-      const tasks: Promise<void>[] = [];
-
-      const instrumentNames: readonly SampleInstrument[] = [
-        'rhodes',
-        'piano',
-        'bass',
-        'shimmer',
-        'cello',
-        'guitar',
-      ];
-      for (const inst of instrumentNames) {
-        const entries = manifest.instruments?.[inst];
-        if (!Array.isArray(entries)) continue;
-        for (const entry of entries) {
-          if (
-            !entry ||
-            typeof entry.midi !== 'number' ||
-            typeof entry.url !== 'string'
-          ) {
-            continue;
+      for (const name of INSTRUMENTS) {
+        const raw = manifest.instruments?.[name];
+        const entries: InstrumentSample[] = [];
+        if (Array.isArray(raw)) {
+          for (const item of raw) {
+            if (!item || !Number.isFinite(item.midi) || typeof item.url !== 'string' || !item.url) continue;
+            entries.push({
+              midi: item.midi, url: item.url, vel: velocityTier(item.vel),
+              tuneCents: Number.isFinite(item.tuneCents) ? item.tuneCents! : 0, buffer: null,
+            });
           }
-          const vel: SampleVelocityTier = entry.vel === 'soft' ? 'soft' : 'med';
-          const tuneCents =
-            typeof entry.tuneCents === 'number' && Number.isFinite(entry.tuneCents)
-              ? entry.tuneCents
-              : 0;
-          tasks.push(
-            this.decodeUrl(entry.url, controller.signal).then((buffer) => {
-              if (!buffer || this.disposed) return;
-              this.instruments[inst].push({
-                midi: entry.midi,
-                note: entry.note,
-                vel,
-                tuneCents,
-                buffer,
-              });
-            })
-          );
         }
+        entries.sort((a, b) => a.midi - b.midi);
+        this.instruments.set(name, partition(entries));
+        this.banks.get(name)!.entries = entries;
       }
-
-      const drumNames: readonly SampleDrum[] = [
-        'kick',
-        'snare',
-        'rim',
-        'hatClosed',
-        'hatOpen',
-        'shaker',
-      ];
-      for (const drum of drumNames) {
-        const raw = manifest.drums?.[drum];
-        if (!raw) continue;
-        const list: ManifestDrumEntry[] =
-          typeof raw === 'string'
-            ? [{ url: raw, vel: 'med' }]
-            : Array.isArray(raw)
-              ? raw
-              : [];
-
+      for (const name of DRUMS) {
+        const raw = manifest.drums?.[name];
+        const list = typeof raw === 'string' ? [{ url: raw }] : Array.isArray(raw) ? raw : [];
+        const entries: SampleEntry[] = [];
         for (const item of list) {
           if (!item || typeof item.url !== 'string' || !item.url) continue;
-          const vel: SampleVelocityTier = item.vel === 'soft' ? 'soft' : 'med';
-          tasks.push(
-            this.decodeUrl(item.url, controller.signal).then((buffer) => {
-              if (!buffer || this.disposed) return;
-              this.drums[drum].push({ vel, buffer });
-            })
-          );
+          entries.push({ url: item.url, vel: velocityTier(item.vel), buffer: null });
+        }
+        this.drums.set(name, partition(entries));
+        this.banks.get('drums')!.entries.push(...entries);
+      }
+    })().catch((error: unknown) => {
+      this.manifestPromise = null;
+      throw error;
+    }).finally(() => {
+      this.manifestController = null;
+    });
+    return this.manifestPromise;
+  }
+
+  private loadBank(name: SampleBank): Promise<boolean> {
+    const bank = this.banks.get(name)!;
+    this.cancelEviction(bank);
+    if (bank.status === 'loaded') return Promise.resolve(true);
+    if (bank.pending) return bank.pending;
+    const controller = new AbortController();
+    const { signal } = controller;
+    bank.controller = controller;
+    bank.status = 'loading';
+    bank.pending = (async () => {
+      try {
+        await this.ensureManifest();
+        if (signal.aborted) return false;
+
+        const responses = new Map<string, Response>();
+        const warm = canWarmCache();
+        await Promise.all(bank.entries.map((entry) => {
+          if (entry.buffer) return;
+          return this.enqueue(signal, async () => {
+            const response = await this.decodeEntry(bank, entry, signal, warm);
+            if (response) responses.set(resolveAssetUrl(entry.url), response);
+          });
+        }));
+        if (signal.aborted) return false;
+        const ok = bank.decoded > 0 && bank.decoded === bank.entries.length;
+        bank.status = ok ? 'loaded' : 'failed';
+        if (ok) {
+          bank.failures = 0;
+          if (responses.size > 0) void this.warmBankCache(responses, signal);
+        } else {
+          bank.failures = Math.min(bank.failures + 1, 3);
+        }
+        return ok;
+      } catch {
+        if (!signal.aborted) {
+          bank.status = 'failed';
+          bank.failures = Math.min(bank.failures + 1, 3);
+        }
+        return false;
+      } finally {
+        if (bank.controller === controller) {
+          bank.controller = undefined;
+          bank.pending = undefined;
+          const backoffMs = bank.failures <= 1 ? 15_000 : bank.failures === 2 ? 60_000 : 300_000;
+          bank.retryAt = Date.now() + backoffMs;
         }
       }
+    })();
+    return bank.pending;
+  }
 
-      await Promise.allSettled(tasks);
-      if (this.disposed) return false;
-
-      // Sort instrument pools by MIDI ascending for deterministic nearest-note lookup
-      for (const inst of instrumentNames) {
-        this.instruments[inst].sort((a, b) => a.midi - b.midi);
+  private enqueue(signal: AbortSignal, run: () => Promise<void>): Promise<void> {
+    return new Promise((resolve) => {
+      let jobs = this.queue.get(signal);
+      if (!jobs) {
+        jobs = [];
+        this.queue.set(signal, jobs);
       }
+      jobs.push({
+        run: async () => { try { await run(); } finally { resolve(); } },
+        cancel: resolve,
+      });
+      this.drainQueue();
+    });
+  }
 
-      const decodedCount =
-        this.instruments.rhodes.length +
-        this.instruments.piano.length +
-        this.instruments.bass.length +
-        this.instruments.shimmer.length +
-        this.instruments.cello.length +
-        this.instruments.guitar.length +
-        drumNames.reduce((acc, d) => acc + this.drums[d].length, 0);
-
-      this.loaded = decodedCount > 0;
-      if (this.loaded) {
-        onLoaded?.();
-      }
-      return this.loaded;
-    } catch {
-      return false;
-    } finally {
-      if (this.abortController === controller) {
-        this.abortController = null;
-      }
+  private drainQueue(): void {
+    while (this.activeJobs < CONCURRENCY && this.queue.size > 0) {
+      const [signal, jobs] = this.queue.entries().next().value!;
+      const job = jobs.shift()!;
+      this.queue.delete(signal);
+      // Round-robin between banks so a large kit cannot block the opening voices.
+      if (jobs.length > 0) this.queue.set(signal, jobs);
+      this.activeJobs++;
+      void job.run().finally(() => {
+        this.activeJobs--;
+        this.drainQueue();
+      });
     }
   }
 
-  private async decodeUrl(
-    url: string,
-    signal: AbortSignal
-  ): Promise<AudioBuffer | null> {
+  private async decodeEntry(bank: Bank, entry: SampleEntry, signal: AbortSignal, warm: boolean): Promise<Response | null> {
     try {
-      const response = await fetch(resolveAssetUrl(url), { signal });
-      if (!response.ok) return null;
-      const contentType = response.headers.get('content-type') ?? '';
-      if (contentType.includes('text/html')) return null;
-
-      const arrayBuffer = await response.arrayBuffer();
-      if (arrayBuffer.byteLength < 256 || this.disposed) return null;
-
-      return await this.ctx.decodeAudioData(arrayBuffer);
+      const response = await fetch(resolveAssetUrl(entry.url), { signal });
+      if (!response.ok || signal.aborted || response.headers.get('content-type')?.includes('text/html')) return null;
+      let cacheCopy: Response | null = null;
+      if (warm) {
+        try { cacheCopy = response.clone(); } catch { /* Cache warming is optional. */ }
+      }
+      const bytes = await response.arrayBuffer();
+      if (bytes.byteLength < 256 || signal.aborted) return null;
+      const buffer = await this.ctx.decodeAudioData(bytes);
+      if (signal.aborted) return null;
+      entry.buffer = buffer;
+      bank.decoded++;
+      return cacheCopy;
     } catch {
       return null;
     }
   }
 
-  private pickInstrumentSample(
-    instrument: SampleInstrument,
-    midi: number,
-    velNorm: number
-  ): DecodedInstrumentSample | null {
-    const all = this.instruments[instrument];
-    if (all.length === 0) return null;
+  private async warmBankCache(responses: Map<string, Response>, signal: AbortSignal): Promise<void> {
+    try {
+      const cache = await caches.open('sone-instrument-samples-v2');
+      for (const [url, response] of responses) {
+        if (this.disposed || signal.aborted) return;
+        if (!(await cache.match(url)) && !this.disposed) await cache.put(url, response);
+      }
+    } catch {
+      // Private browsing, cache quota, and custom schemes can reject cache access.
+    }
+  }
 
-    // Select preferred velocity tier when multi-velocity layers are present.
-    // For piano, let warm mp touches (>= 0.44) engage the richer soundboard body while true pp stays velvet-soft.
-    const softCutoff = instrument === 'piano' ? 0.44 : 0.54;
-    const wantSoft = velNorm < softCutoff;
-    const tierPool = all.filter((s) => (wantSoft ? s.vel === 'soft' : s.vel === 'med'));
-    const pool = tierPool.length > 0 ? tierPool : all;
-
-    let nearest = pool[0];
-    let minDiff = Math.abs(midi - nearest.midi);
-    for (let i = 1; i < pool.length; i++) {
-      const diff = Math.abs(midi - pool[i].midi);
+  private pickInstrumentSample(instrument: SampleInstrument, midi: number, vel: number): InstrumentSample | undefined {
+    const samples = this.instruments.get(instrument);
+    if (!samples) return;
+    const preferred = vel < (instrument === 'piano' ? 0.44 : 0.54) ? samples.soft : samples.med;
+    const pool = preferred.length > 0 ? preferred : samples.all;
+    let nearest: InstrumentSample | undefined;
+    let minDiff = Infinity;
+    for (const entry of pool) {
+      const diff = Math.abs(midi - entry.midi);
       if (diff < minDiff) {
         minDiff = diff;
-        nearest = pool[i];
+        nearest = entry;
       }
     }
     return nearest;
+  }
+
+  private trackVoice(bank: Bank, source: AudioBufferSourceNode, cleanup: () => void): void {
+    bank.voices++;
+    const release = () => {
+      source.onended = null;
+      this.liveVoices.delete(source);
+      cleanup();
+      bank.voices--;
+      this.evictWhenQuiet(bank);
+    };
+    this.liveVoices.set(source, release);
+    source.onended = release;
   }
 
   /**
@@ -309,7 +453,7 @@ export class SampleLoader {
     if (this.disposed) return false;
     const vel = Math.min(1, Math.max(0.1, Number.isFinite(velocityNorm) ? velocityNorm : 0.72));
     const nearest = this.pickInstrumentSample(instrument, midi, vel);
-    if (!nearest) return false;
+    if (!nearest?.buffer) return false;
 
     const startTime = Math.max(this.ctx.currentTime, time);
     const playbackRate = Math.pow(2, (midi - nearest.midi) / 12);
@@ -385,11 +529,11 @@ export class SampleLoader {
 
     src.start(startTime);
     src.stop(Math.max(releaseStart + 0.05, noteEnd + 0.04));
-    src.onended = () => {
+    this.trackVoice(this.banks.get(instrument)!, src, () => {
       src.disconnect();
       softLp?.disconnect();
       env.disconnect();
-    };
+    });
 
     return true;
   }
@@ -407,15 +551,13 @@ export class SampleLoader {
     velocityNorm = 0.72
   ): boolean {
     if (this.disposed) return false;
-    const all = this.drums[kind];
-    if (all.length === 0) return false;
+    const samples = this.drums.get(kind);
+    if (!samples || samples.all.length === 0) return false;
+    const tier = velocityNorm < 0.45 ? 'soft' : 'med';
+    const pool = samples[tier].length > 0 ? samples[tier] : samples.all;
 
-    const wantSoft = velocityNorm < 0.45;
-    const tierPool = all.filter((d) => (wantSoft ? d.vel === 'soft' : d.vel === 'med'));
-    const pool = tierPool.length > 0 ? tierPool : all;
-
-    // Non-repeating round-robin index selection
-    const rrKey = `${kind}:${wantSoft ? 'soft' : 'med'}`;
+    // Choose against the full manifest even while a velocity layer is decoding.
+    const rrKey = `${kind}:${tier}`;
     const prevIdx = this.lastDrumIndex[rrKey] ?? -1;
     let nextIdx = 0;
     if (pool.length === 2) {
@@ -423,8 +565,9 @@ export class SampleLoader {
     } else if (pool.length > 2) {
       nextIdx = (prevIdx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
     }
-    this.lastDrumIndex[rrKey] = nextIdx;
     const chosen = pool[nextIdx];
+    if (!chosen.buffer) return false;
+    this.lastDrumIndex[rrKey] = nextIdx;
 
     const startTime = Math.max(this.ctx.currentTime, time);
     const src = this.ctx.createBufferSource();
@@ -453,11 +596,11 @@ export class SampleLoader {
     env.connect(dest);
 
     src.start(startTime);
-    src.onended = () => {
+    this.trackVoice(this.banks.get('drums')!, src, () => {
       src.disconnect();
       lp?.disconnect();
       env.disconnect();
-    };
+    });
 
     return true;
   }
@@ -465,24 +608,21 @@ export class SampleLoader {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.loaded = false;
-
-    if (this.abortController) {
-      this.abortController.abort();
-      this.abortController = null;
+    this.manifestController?.abort();
+    for (const bank of this.banks.values()) {
+      this.abortBank(bank);
+      this.cancelEviction(bank);
+      for (const entry of bank.entries) entry.buffer = null;
+      bank.decoded = 0;
     }
+    this.stopVoices();
+  }
 
-    this.instruments.rhodes.length = 0;
-    this.instruments.piano.length = 0;
-    this.instruments.bass.length = 0;
-    this.instruments.shimmer.length = 0;
-    this.instruments.cello.length = 0;
-    this.instruments.guitar.length = 0;
-    this.drums.kick.length = 0;
-    this.drums.snare.length = 0;
-    this.drums.rim.length = 0;
-    this.drums.hatClosed.length = 0;
-    this.drums.hatOpen.length = 0;
-    this.drums.shaker.length = 0;
+  /** Immediately release scheduled voices after the mix has faded or been muted. */
+  stopVoices(): void {
+    for (const [source, release] of this.liveVoices) {
+      source.stop();
+      release();
+    }
   }
 }

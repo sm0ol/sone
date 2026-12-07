@@ -1,4 +1,5 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { memo, useEffect, useRef, type MutableRefObject } from 'react';
+import { isHostHidden, subscribeHostVisibility } from '../native/macBridge';
 import {
   DEFAULT_NOISE_TONE,
   type AudioMixConfig,
@@ -14,6 +15,8 @@ interface BinauralVisualizerProps {
   variant?: 'sanctuary' | 'lab';
   onTogglePlay?: () => void;
   waveSnapshotRef?: MutableRefObject<(() => number[]) | null>;
+  /** True while another surface covers the wave. */
+  occluded?: boolean;
 }
 
 interface FrozenWaveSnapshot {
@@ -27,6 +30,13 @@ interface FrozenWaveSnapshot {
 const WAVE_SAMPLES = 160;
 const PAUSE_BLEED_MS = 4000;
 const PLAY_WICK_MS = 440;
+// Settled waves draw at 30 fps. Bleed and wick transitions use the display rate.
+const SETTLED_FRAME_INTERVAL_MS = 1000 / 30;
+// Allows for rAF timestamp jitter, so 60 Hz does not fall to 20 fps.
+const FRAME_JITTER_TOLERANCE_MS = 2;
+// Per-second smoothing rates (equal to 0.08 and 0.06 per frame at 60 Hz).
+const PURE_ENERGY_LIVE_RATE = 5;
+const PURE_ENERGY_REST_RATE = 3.71;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -283,7 +293,7 @@ function strokeGaussianWaveLine(
   ctx.restore();
 }
 
-export function BinauralVisualizer({
+export const BinauralVisualizer = memo(function BinauralVisualizer({
   config,
   telemetry,
   isPlaying,
@@ -291,6 +301,7 @@ export function BinauralVisualizer({
   variant = 'lab',
   onTogglePlay,
   waveSnapshotRef,
+  occluded = false,
 }: BinauralVisualizerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const configRef = useRef(config);
@@ -301,6 +312,9 @@ export function BinauralVisualizer({
   const frozenRef = useRef<FrozenWaveSnapshot | null>(null);
   const latestWaveNormRef = useRef<Float32Array>(new Float32Array(24));
   const wakeCanvasRef = useRef<(() => void) | null>(null);
+  const occludedRef = useRef(occluded);
+  const syncGateRef = useRef<(() => void) | null>(null);
+  const sampleWaveRef = useRef<(() => void) | null>(null);
 
   if (frozenRef.current === null) {
     // Pre-seed a graceful unique ghost wave already soaked into cotton paper on initial load
@@ -330,6 +344,11 @@ export function BinauralVisualizer({
   playingRef.current = isPlaying;
   bypassRef.current = neuralBypass;
   variantRef.current = variant;
+  occludedRef.current = occluded;
+
+  useEffect(() => {
+    syncGateRef.current?.();
+  }, [occluded]);
 
   useEffect(() => {
     wakeCanvasRef.current?.();
@@ -346,6 +365,8 @@ export function BinauralVisualizer({
   useEffect(() => {
     if (!waveSnapshotRef) return;
     waveSnapshotRef.current = () => {
+      // A gated loop does not refresh the buffer, so sample the wave on demand.
+      sampleWaveRef.current?.();
       const src = latestWaveNormRef.current;
       const out: number[] = new Array(24);
       for (let i = 0; i < 24; i++) {
@@ -423,16 +444,32 @@ export function BinauralVisualizer({
       isRunningLoop = false;
     }
 
+    let offscreen = false;
+    let forceDraw = true;
+
+    function isStalled() {
+      return offscreen || occludedRef.current;
+    }
+
     function queueNextFrame() {
-      if (isRunningLoop || document.hidden) return;
+      if (isRunningLoop || isHostHidden() || isStalled()) return;
+      isRunningLoop = true;
+      rafId = window.requestAnimationFrame(draw);
+    }
+
+    // Draws the next frame immediately. A stalled (covered or off-screen) wave
+    // draws that one frame only, so a resize or theme change never leaves it blank.
+    function repaint() {
+      forceDraw = true;
+      if (isRunningLoop || isHostHidden()) return;
+      lastTimeMs = performance.now();
       isRunningLoop = true;
       rafId = window.requestAnimationFrame(draw);
     }
 
     function wakeLoop() {
-      if (isRunningLoop || document.hidden) return;
-      lastTimeMs = performance.now();
-      queueNextFrame();
+      if (isStalled()) return;
+      repaint();
     }
 
     const resize = () => {
@@ -443,20 +480,37 @@ export function BinauralVisualizer({
       if (canvas.width !== nextWidth || canvas.height !== nextHeight) {
         canvas.width = nextWidth;
         canvas.height = nextHeight;
-        wakeLoop();
+        repaint();
       }
     };
 
-    const draw = (nowMs: number) => {
-      isRunningLoop = false;
-      rafId = 0;
+    // `sampleOnly` refreshes the 24-point stamp buffer without drawing.
+    const draw = (nowMs: number, sampleOnly = false) => {
+      if (!sampleOnly) {
+        isRunningLoop = false;
+        rafId = 0;
 
-      if (document.hidden) {
-        return;
+        if (isHostHidden()) {
+          return;
+        }
+
+        const settled =
+          playingRef.current === prevActive &&
+          linearSoak === (prevActive ? 0 : 1);
+        if (
+          !forceDraw &&
+          settled &&
+          nowMs - lastTimeMs <
+            SETTLED_FRAME_INTERVAL_MS - FRAME_JITTER_TOLERANCE_MS
+        ) {
+          queueNextFrame();
+          return;
+        }
+        forceDraw = false;
       }
 
       const dtMs = Math.min(50, Math.max(1, nowMs - lastTimeMs));
-      lastTimeMs = nowMs;
+      if (!sampleOnly) lastTimeMs = nowMs;
 
       const width = canvas.width;
       const height = canvas.height;
@@ -491,9 +545,13 @@ export function BinauralVisualizer({
         }
         const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
         const targetEnergy = clamp(rms * 5.2, 0.08, 1);
-        smoothedPureEnergy += (targetEnergy - smoothedPureEnergy) * 0.08;
+        smoothedPureEnergy +=
+          (targetEnergy - smoothedPureEnergy) *
+          (1 - Math.exp((-dtMs / 1000) * PURE_ENERGY_LIVE_RATE));
       } else if (isPureMode) {
-        smoothedPureEnergy += (0.22 - smoothedPureEnergy) * 0.06;
+        smoothedPureEnergy +=
+          (0.22 - smoothedPureEnergy) *
+          (1 - Math.exp((-dtMs / 1000) * PURE_ENERGY_REST_RATE));
       }
 
       if (!isPureMode && leftAnalyser && rightAnalyser && (active || prevActive)) {
@@ -590,7 +648,7 @@ export function BinauralVisualizer({
       };
 
       // Handle Play <-> Pause state transitions
-      if (active !== prevActive) {
+      if (!sampleOnly && active !== prevActive) {
         prevActive = active;
         if (active) {
           soakDirection = 'wick';
@@ -621,6 +679,8 @@ export function BinauralVisualizer({
           snapshotBuf[i] = clamp(frozenPrimary[idx] / 0.27, -1, 1);
         }
       }
+
+      if (sampleOnly) return;
 
       // Advance soak scalar: slow poetic ~4.0s capillary bleed on Pause, snappy ~440ms wick-back on Play
       if (soakDirection === 'bleed') {
@@ -1009,7 +1069,21 @@ export function BinauralVisualizer({
       queueNextFrame();
     };
 
+    const syncGate = () => {
+      if (isHostHidden() || isStalled()) {
+        stopLoop();
+      } else {
+        wakeLoop();
+      }
+    };
+
     wakeCanvasRef.current = wakeLoop;
+    syncGateRef.current = syncGate;
+    sampleWaveRef.current = () => {
+      if (!isRunningLoop && playingRef.current) {
+        draw(performance.now(), true);
+      }
+    };
     resize();
 
     const observer = new ResizeObserver(resize);
@@ -1017,7 +1091,7 @@ export function BinauralVisualizer({
 
     const themeObserver = new MutationObserver(() => {
       if (syncThemeInkColors()) {
-        wakeLoop();
+        repaint();
       }
     });
     themeObserver.observe(document.documentElement, {
@@ -1025,23 +1099,30 @@ export function BinauralVisualizer({
       attributeFilter: ['style'],
     });
 
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        stopLoop();
-      } else {
-        wakeLoop();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const unsubscribeVisibility = subscribeHostVisibility(syncGate);
 
-    wakeLoop();
+    const intersectionObserver =
+      typeof IntersectionObserver === 'undefined'
+        ? null
+        : new IntersectionObserver((entries) => {
+            const entry = entries[entries.length - 1];
+            if (!entry || offscreen === !entry.isIntersecting) return;
+            offscreen = !entry.isIntersecting;
+            syncGate();
+          });
+    intersectionObserver?.observe(canvas);
+
+    repaint();
 
     return () => {
       wakeCanvasRef.current = null;
+      syncGateRef.current = null;
+      sampleWaveRef.current = null;
       stopLoop();
       observer.disconnect();
       themeObserver.disconnect();
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      intersectionObserver?.disconnect();
+      unsubscribeVisibility();
     };
   }, []);
 
@@ -1165,4 +1246,4 @@ export function BinauralVisualizer({
       </div>
     </section>
   );
-}
+});

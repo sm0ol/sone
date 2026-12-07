@@ -7,6 +7,7 @@ import MediaPlayer
 final class NowPlayingController {
     private weak var engine: SoneWebEngine?
     private weak var state: SoneState?
+    private var lastMetadata: (String, String, Bool)?
 
     init(state: SoneState, engine: SoneWebEngine) {
         self.state = state
@@ -57,17 +58,19 @@ final class NowPlayingController {
 
     func syncMetadata() {
         guard let state else { return }
+        let title = state.isTimedActive ? "\(state.modeName) — \(state.formattedTime)" : state.modeName
+        let albumTitle = state.mode == .pure ? "Atmosphere Only" : state.modeCue
+        let metadata = (title, albumTitle, state.isPlaying)
+        if let lastMetadata, metadata == lastMetadata { return }
+        lastMetadata = metadata
+
         let center = MPNowPlayingInfoCenter.default()
-        var info: [String: Any] = [
-            MPMediaItemPropertyTitle: state.modeName,
+        center.nowPlayingInfo = [
+            MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyArtist: "Sone",
-            MPMediaItemPropertyAlbumTitle: state.mode == .pure ? "Atmosphere Only" : state.modeCue,
+            MPMediaItemPropertyAlbumTitle: albumTitle,
             MPNowPlayingInfoPropertyPlaybackRate: state.isPlaying ? 1.0 : 0.0,
         ]
-        if state.isTimedActive {
-            info[MPMediaItemPropertyTitle] = "\(state.modeName) — \(state.formattedTime)"
-        }
-        center.nowPlayingInfo = info
         center.playbackState = state.isPlaying ? .playing : .paused
     }
 }

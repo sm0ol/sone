@@ -4,25 +4,15 @@
  */
 
 const WORKER_SOURCE = `
-let timerId = null;
-
+let started = false;
 self.onmessage = function(e) {
   const data = e.data;
-  if (!data || typeof data !== 'object') return;
-  if (data.type === 'start') {
-    if (timerId !== null) {
-      clearInterval(timerId);
-    }
-    const intervalMs = typeof data.intervalMs === 'number' && data.intervalMs >= 10 ? data.intervalMs : 25;
-    timerId = setInterval(function() {
-      self.postMessage('tick');
-    }, intervalMs);
-  } else if (data.type === 'stop') {
-    if (timerId !== null) {
-      clearInterval(timerId);
-      timerId = null;
-    }
-  }
+  if (started || !data || data.type !== 'start') return;
+  started = true;
+  const intervalMs = typeof data.intervalMs === 'number' && data.intervalMs >= 10 ? data.intervalMs : 25;
+  setInterval(function() {
+    self.postMessage('tick');
+  }, intervalMs);
 };
 `;
 
@@ -33,14 +23,15 @@ export class SchedulerClock {
   private fallbackTimer: ReturnType<typeof setInterval> | null = null;
   private tickCallback: (() => void) | null = null;
   private running = false;
+  private workerUnavailable = false;
 
   constructor(intervalMs = 25) {
     this.intervalMs = Math.max(10, intervalMs);
-    this.initWorker();
   }
 
   private initWorker(): void {
     if (
+      this.workerUnavailable ||
       typeof Worker === 'undefined' ||
       typeof Blob === 'undefined' ||
       typeof URL === 'undefined' ||
@@ -59,6 +50,7 @@ export class SchedulerClock {
         }
       };
       worker.onerror = () => {
+        this.workerUnavailable = true;
         // Gracefully degrade to main-thread interval if worker errors out
         this.teardownWorker();
         if (this.running) {
@@ -67,6 +59,7 @@ export class SchedulerClock {
       };
       this.worker = worker;
     } catch {
+      this.workerUnavailable = true;
       this.teardownWorker();
     }
   }
@@ -102,7 +95,9 @@ export class SchedulerClock {
 
   start(onTick: () => void): void {
     this.tickCallback = onTick;
+    if (this.running) return;
     this.running = true;
+    this.initWorker();
 
     if (this.worker) {
       this.worker.postMessage({ type: 'start', intervalMs: this.intervalMs });
@@ -113,15 +108,12 @@ export class SchedulerClock {
 
   stop(): void {
     this.running = false;
-    if (this.worker) {
-      this.worker.postMessage({ type: 'stop' });
-    }
+    this.teardownWorker();
     this.stopFallback();
   }
 
   dispose(): void {
     this.stop();
     this.tickCallback = null;
-    this.teardownWorker();
   }
 }

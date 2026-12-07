@@ -1,23 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  Suspense,
+  createElement,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { audioEngine } from './audio/engine';
-import { AboutView } from './components/AboutView';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
 import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
-import { EmbedSlipView } from './components/EmbedSlipView';
 import { FieldNoteFooter } from './components/FieldNoteFooter';
-import { LabModal } from './components/LabModal';
-import { LedgerSheet } from './components/LedgerSheet';
-import { MiniSlipPiP } from './components/MiniSlipPiP';
 import { NeuralDspPanel } from './components/NeuralDspPanel';
 import {
   SanctuaryView,
   type IntensityLevel,
 } from './components/SanctuaryView';
-import { SettingsDialog } from './components/SettingsDialog';
-import { SoneHeader, TimerBar } from './components/TimerBar';
-import { VaultDialog } from './components/VaultDialog';
+import { SoneHeader } from './components/SoneHeader';
+import { TimerBar } from './components/TimerBar';
 import { useAudioEngine } from './hooks/useAudioEngine';
 import { useDocumentPiP } from './hooks/useDocumentPiP';
 import { usePersistence } from './hooks/usePersistence';
@@ -32,6 +39,7 @@ import {
   getCurrentLocalMinutes,
 } from './lighting/celestial';
 import {
+  isHostHidden,
   isIOSNativeApp,
   isNativeApp,
   postMacState,
@@ -41,6 +49,7 @@ import {
   postNativeNotificationPermissionRequest,
   postNativeToast,
   registerMacBridgeActions,
+  subscribeHostVisibility,
   type NativeIOSTab,
 } from './native/macBridge';
 import {
@@ -52,6 +61,7 @@ import { encodeMixToHash } from './storage/durability';
 import {
   areSyncSnapshotsEquivalent,
   generateSyncPhrase,
+  getSyncSlotId,
   mergeSyncSnapshots,
   normalizeSyncPhrase,
   parseSyncSnapshotJson,
@@ -142,6 +152,188 @@ const INTENSITY_MAP: Record<
 
 /** Flip to `true` to re-enable the Audio Lab view, Library modal, and Share controls. */
 const SHOW_EXTENDED_UI: boolean = false;
+
+/**
+ * `React.lazy` with an explicit preload. A preloaded chunk renders synchronously,
+ * so `flushSync` inside a view transition never captures the Suspense fallback.
+ */
+function lazyWithPreload<P extends object>(
+  load: () => Promise<ComponentType<P>>,
+) {
+  type Loaded = { default: ComponentType<P> };
+  let loaded: Loaded | null = null;
+  let pending: Promise<Loaded> | null = null;
+
+  const preload = (): Promise<Loaded> => {
+    pending ??= load().then(
+      (view) => (loaded = { default: view }),
+      (error: unknown) => {
+        pending = null;
+        throw error;
+      },
+    );
+    return pending;
+  };
+  const createLazy = () =>
+    lazy(() => {
+      const ready = loaded;
+      if (!ready) return preload();
+      // A synchronous thenable: React reads the module without suspending.
+      return {
+        then: (resolve: (module: Loaded) => void) => resolve(ready),
+      } as unknown as Promise<Loaded>;
+    });
+  let Inner = createLazy();
+
+  return {
+    View: (props: P) =>
+      createElement(Inner as unknown as ComponentType<P>, props),
+    isLoaded: () => loaded !== null,
+    preload,
+    // `lazy` caches a rejection. Call this after the error reaches a boundary,
+    // never before: React would retry a fresh instance without end.
+    reset: () => {
+      if (!loaded) Inner = createLazy();
+    },
+  };
+}
+
+/** Keeps a failed chunk load (offline, replaced deploy) from unmounting the app. */
+class ChunkBoundary extends Component<
+  { children: ReactNode; fallback?: ReactNode; onError?: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.props.onError?.();
+  }
+
+  render() {
+    return this.state.failed
+      ? (this.props.fallback ?? null)
+      : this.props.children;
+  }
+}
+
+function LazySlot({
+  chunk,
+  children,
+  fallback,
+  onError,
+}: {
+  chunk: { reset: () => void };
+  children: ReactNode;
+  fallback?: ReactNode;
+  onError?: () => void;
+}) {
+  return (
+    <ChunkBoundary
+      fallback={fallback}
+      onError={() => {
+        chunk.reset();
+        onError?.();
+      }}
+    >
+      <Suspense fallback={null}>{children}</Suspense>
+    </ChunkBoundary>
+  );
+}
+
+/**
+ * Mounts a dialog closed, then opens it. @ui-sdk dialogs that mount already open
+ * skip the initial focus move. Must sit inside the same Suspense boundary.
+ */
+function OpenAfterMount({
+  open,
+  children,
+}: {
+  open: boolean;
+  children: (open: boolean) => ReactNode;
+}) {
+  const [mounted, setMounted] = useState(false);
+  useLayoutEffect(() => setMounted(true), []);
+  return children(mounted && open);
+}
+
+function scheduleIdle(task: () => void): () => void {
+  if (typeof window.requestIdleCallback === 'function') {
+    const idleId = window.requestIdleCallback(task, { timeout: 4000 });
+    return () => window.cancelIdleCallback(idleId);
+  }
+  // Safari and WKWebView have no requestIdleCallback.
+  const timeoutId = window.setTimeout(task, 1200);
+  return () => window.clearTimeout(timeoutId);
+}
+
+function preloadQuietly(chunk: { preload: () => Promise<unknown> }): void {
+  void chunk.preload().catch(() => {
+    // The open path reports the failure.
+  });
+}
+
+const AboutChunk = lazyWithPreload(() =>
+  import('./components/AboutView').then((m) => m.AboutView),
+);
+const EmbedChunk = lazyWithPreload(() =>
+  import('./components/EmbedSlipView').then((m) => m.EmbedSlipView),
+);
+const LabChunk = lazyWithPreload(() =>
+  import('./components/LabModal').then((m) => m.LabModal),
+);
+const LedgerChunk = lazyWithPreload(() =>
+  import('./components/LedgerSheet').then((m) => m.LedgerSheet),
+);
+const MiniSlipChunk = lazyWithPreload(() =>
+  import('./components/MiniSlipPiP').then((m) => m.MiniSlipPiP),
+);
+const SettingsChunk = lazyWithPreload(() =>
+  import('./components/SettingsDialog').then((m) => m.SettingsDialog),
+);
+const VaultChunk = SHOW_EXTENDED_UI
+  ? lazyWithPreload(() =>
+      import('./components/VaultDialog').then((m) => m.VaultDialog),
+    )
+  : null;
+
+const IOS_TAB_CHUNKS: Partial<
+  Record<NativeIOSTab, { isLoaded: () => boolean; preload: () => Promise<unknown> }>
+> = {
+  lab: LabChunk,
+  seals: LedgerChunk,
+  settings: SettingsChunk,
+};
+
+// Standalone routes: request the view chunk before the first render.
+if (typeof window !== 'undefined' && !isNativeApp()) {
+  const initialPath = normalizePathname(window.location.pathname);
+  if (initialPath === '/embed') preloadQuietly(EmbedChunk);
+  if (initialPath === '/about') preloadQuietly(AboutChunk);
+}
+
+const routeLoadErrorFallback = (
+  <button
+    type="button"
+    onClick={() => window.location.reload()}
+    className="relative z-10 m-auto paper-toast cursor-pointer"
+  >
+    Could not load — Tap to reload
+  </button>
+);
+
+function currentSkyState(
+  rendered: ReturnType<typeof computeCelestialState>,
+  liveClock: boolean,
+): ReturnType<typeof computeCelestialState> {
+  // The live clock pauses while hidden, so read wall-clock time then.
+  return liveClock && isHostHidden()
+    ? computeCelestialState(getCurrentLocalMinutes())
+    : rendered;
+}
 
 const IOS_TAB_ORDER: readonly NativeIOSTab[] = [
   'home',
@@ -308,10 +500,18 @@ export function App() {
   const isApplyingRemoteSyncRef = useRef<boolean>(false);
   const phraseSyncInFlightRef = useRef<boolean>(false);
   const phraseSyncQueuedRef = useRef<boolean>(false);
+  const urgentSyncPendingRef = useRef<boolean>(false);
   const lastPassiveSyncAtRef = useRef<number>(0);
+  const lastBroadcastSyncAtRef = useRef<number>(0);
   const phraseDirtyRef = useRef<boolean>(false);
+  const phraseDirtyGenRef = useRef<number>(0);
+  const hideFlushInFlightRef = useRef<boolean>(false);
   const lastPhrasePushAtRef = useRef<number>(0);
   const lastICloudPassivePushAtRef = useRef<number>(0);
+  const lastSyncedIvRef = useRef<string | null>(null);
+  const lastSyncedPhraseRef = useRef<string | null>(null);
+  const lastRemoteSnapshotRef = useRef<SoneSyncSnapshot | null>(null);
+  const syncChannelRef = useRef<BroadcastChannel | null>(null);
   const prevSyncPlayingRef = useRef<boolean>(false);
   const pendingCloudJsonRef = useRef<string | null>(null);
   const syncPhraseRef = useRef<string | null>(syncPhrase);
@@ -324,7 +524,9 @@ export function App() {
   use24HourClockRef.current = use24HourClock;
   masterWarmthRef.current = masterWarmth;
   sleepFadeEnabledRef.current = sleepFadeEnabled;
-  const [standardBuildSec, setStandardBuildSec] = useState<number>(() => {
+  // The ref is the source of truth for the Standard Seal build. A change re-renders
+  // the app only while the Ledger is on screen; opening it reads the live ref.
+  const [initialStandardBuildSec] = useState<number>(() => {
     try {
       const raw = Number(localStorage.getItem('sone:standard-seal-build-sec') ?? '0');
       return Number.isFinite(raw) && raw >= 0 && raw < 1500 ? Math.floor(raw) : 0;
@@ -334,9 +536,17 @@ export function App() {
   });
   const [standardChainCount, setStandardChainCount] = useState<number>(0);
   const currentStretchSecRef = useRef<number>(0);
-  const standardBuildSecRef = useRef<number>(standardBuildSec);
+  const standardBuildSecRef = useRef<number>(initialStandardBuildSec);
   const standardChainCountRef = useRef<number>(0);
-  standardBuildSecRef.current = standardBuildSec;
+  const ledgerVisibleRef = useRef<boolean>(false);
+  ledgerVisibleRef.current = ledgerOpen || (isIOSNative && iosTab === 'seals');
+  const [, setStandardBuildRevision] = useState<number>(0);
+  const setStandardBuildSec = useCallback((next: number) => {
+    standardBuildSecRef.current = next;
+    if (ledgerVisibleRef.current) {
+      setStandardBuildRevision((revision) => revision + 1);
+    }
+  }, []);
   standardChainCountRef.current = standardChainCount;
   const [minutesOfDay, setMinutesOfDay] = useState<number>(
     () => initialPinnedMinutes ?? getCurrentLocalMinutes(),
@@ -379,17 +589,40 @@ export function App() {
 
   useEffect(() => {
     if (!liveClock) return;
-    setMinutesOfDay(getCurrentLocalMinutes());
-    const id = window.setInterval(() => {
-      setMinutesOfDay(getCurrentLocalMinutes());
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, [liveClock]);
+    let intervalId: number | null = null;
+    const refresh = () => setMinutesOfDay(getCurrentLocalMinutes());
+    const stop = () => {
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+    const sync = () => {
+      // A floating PiP slip stays on screen while the main tab is hidden.
+      if (isHostHidden() && !pip.isOpen) {
+        stop();
+        return;
+      }
+      if (intervalId !== null) return;
+      refresh();
+      intervalId = window.setInterval(refresh, 30_000);
+    };
+    const unsubscribe = subscribeHostVisibility(sync);
+    sync();
+    return () => {
+      unsubscribe();
+      stop();
+    };
+  }, [liveClock, pip.isOpen]);
 
   const celestial = useMemo(
     () => computeCelestialState(minutesOfDay),
     [minutesOfDay],
   );
+  const celestialRef = useRef(celestial);
+  celestialRef.current = celestial;
+  const liveClockRef = useRef(liveClock);
+  liveClockRef.current = liveClock;
 
   const audio = useAudioEngine(
     persistence.lastConfig,
@@ -602,9 +835,6 @@ export function App() {
   // Passive Listening Archive tracker & Continuous Standard Seal Builder (ticks every 5s while playing)
   const recordListeningTick = persistence.recordListeningTick;
   const recordStretchStarted = persistence.recordStretchStarted;
-  const skyPhaseRef = useRef<string>(celestial.phaseLabel);
-  skyPhaseRef.current = celestial.phaseLabel;
-
   useEffect(() => {
     if (!audio.isPlaying) {
       currentStretchSecRef.current = 0;
@@ -627,7 +857,7 @@ export function App() {
       recordListeningTick(
         deltaSec,
         cfg.mode,
-        skyPhaseRef.current,
+        currentSkyState(celestialRef.current, liveClockRef.current).phaseLabel,
         currentStretchSecRef.current,
       );
 
@@ -1073,6 +1303,64 @@ export function App() {
     [persistence.ready, mergeAndApplyRemoteSnapshot],
   );
 
+  // Multi-tab sync coordination: share synced remote snapshot/IV across open tabs so N tabs do 1 KV pull instead of N
+  useEffect(() => {
+    if (!syncPhrase || typeof BroadcastChannel === 'undefined') {
+      syncChannelRef.current?.close();
+      syncChannelRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    let channel: BroadcastChannel | null = null;
+    void getSyncSlotId(syncPhrase).then((slotId) => {
+      if (cancelled) return;
+      try {
+        channel = new BroadcastChannel(`sone-sync-${slotId}`);
+        syncChannelRef.current = channel;
+        channel.onmessage = (event: MessageEvent) => {
+          const msg = event.data as {
+            type?: string;
+            at?: number;
+            iv?: string | null;
+            remoteSnapshot?: SoneSyncSnapshot | null;
+          } | null;
+          if (!msg || msg.type !== 'synced') return;
+          const activePhrase = syncPhraseRef.current;
+          if (!activePhrase) return;
+          if (typeof msg.at === 'number') {
+            lastBroadcastSyncAtRef.current = Math.max(
+              lastBroadcastSyncAtRef.current,
+              msg.at,
+            );
+            lastPassiveSyncAtRef.current = Math.max(
+              lastPassiveSyncAtRef.current,
+              msg.at,
+            );
+            setLastSyncedAt(msg.at);
+          }
+          // Only cache the confirmed remote snapshot + IV; never run clear/reinsert out-of-lock
+          // so another tab's unsynced IndexedDB writes are never overwritten.
+          if (msg.remoteSnapshot && msg.iv) {
+            lastSyncedPhraseRef.current = activePhrase;
+            lastSyncedIvRef.current = msg.iv;
+            lastRemoteSnapshotRef.current = msg.remoteSnapshot;
+          }
+        };
+      } catch {
+        // Ignore restricted BroadcastChannel environments
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (channel) {
+        channel.close();
+        if (syncChannelRef.current === channel) {
+          syncChannelRef.current = null;
+        }
+      }
+    };
+  }, [syncPhrase]);
+
   const runPhraseSync = useCallback(
     async (
       phrase: string,
@@ -1100,49 +1388,146 @@ export function App() {
       phraseSyncInFlightRef.current = true;
       setSyncBusy(true);
       setSyncError(null);
-      try {
-        const pulled = await pullEncryptedSyncSnapshot(phrase);
+
+      const executeSync = async (isConflictRetry = false): Promise<boolean> => {
+        // If ANOTHER tab broadcast a fresh sync while we waited on the cross-tab lock, skip redundant pull
+        if (
+          pullOnly &&
+          !forcePush &&
+          !isConflictRetry &&
+          lastSyncedPhraseRef.current === phrase &&
+          Date.now() - lastBroadcastSyncAtRef.current < 5_000
+        ) {
+          return true;
+        }
+
+        const capturedDirtyGen = phraseDirtyGenRef.current;
+        const hasCachedBase =
+          !isConflictRetry &&
+          lastSyncedPhraseRef.current === phrase &&
+          Boolean(lastSyncedIvRef.current) &&
+          lastRemoteSnapshotRef.current !== null;
+        const haveIv = hasCachedBase
+          ? (lastSyncedIvRef.current ?? undefined)
+          : undefined;
+
+        const pulled = await pullEncryptedSyncSnapshot(phrase, { haveIv });
         if (pulled.error) {
           setSyncError(pulled.error);
           if (!silent) showToast(pulled.error);
           return false;
         }
+
+        let remoteBaseline: SoneSyncSnapshot | null = null;
         let toPush: SoneSyncSnapshot;
         let localChanged = false;
-        if (pulled.snapshot) {
+
+        if (pulled.notModified) {
+          // 304 Not Modified: remote still matches lastRemoteSnapshotRef — NEVER treat as missing!
+          remoteBaseline =
+            lastSyncedPhraseRef.current === phrase
+              ? lastRemoteSnapshotRef.current
+              : null;
+          if (pulled.iv) {
+            lastSyncedPhraseRef.current = phrase;
+            lastSyncedIvRef.current = pulled.iv;
+          }
+          const local = buildLocalSyncSnapshot();
+          toPush = remoteBaseline
+            ? mergeSyncSnapshots(local, remoteBaseline)
+            : local;
+        } else if (pulled.snapshot) {
+          remoteBaseline = pulled.snapshot;
           const res = await mergeAndApplyRemoteSnapshot(pulled.snapshot);
           toPush = res.merged;
           localChanged = res.localChanged;
+          lastSyncedPhraseRef.current = phrase;
+          lastSyncedIvRef.current = pulled.iv ?? null;
+          lastRemoteSnapshotRef.current = pulled.snapshot;
         } else {
+          // Genuinely empty remote slot (404)
+          lastSyncedPhraseRef.current = phrase;
+          lastSyncedIvRef.current = null;
+          lastRemoteSnapshotRef.current = null;
           toPush = buildLocalSyncSnapshot();
         }
 
         const differsFromRemote =
-          !pulled.snapshot || !areSyncSnapshotsEquivalent(pulled.snapshot, toPush);
+          !remoteBaseline || !areSyncSnapshotsEquivalent(remoteBaseline, toPush);
         const remoteNeedsUpdate =
-          forcePush || !pulled.snapshot || (!pullOnly && differsFromRemote);
+          forcePush || !remoteBaseline || (!pullOnly && differsFromRemote);
 
         if (remoteNeedsUpdate) {
+          const baseIv =
+            lastSyncedPhraseRef.current === phrase && lastSyncedIvRef.current
+              ? lastSyncedIvRef.current
+              : undefined;
           const pushed = await pushEncryptedSyncSnapshot(toPush, phrase, {
             keepalive,
+            baseIv,
           });
+          if (pushed.conflict) {
+            lastSyncedIvRef.current = null;
+            if (!keepalive && !isConflictRetry) {
+              return executeSync(true);
+            }
+            return false;
+          }
           if (!pushed.ok) {
             setSyncError(pushed.error ?? 'Sync upload failed');
             if (!silent) showToast(pushed.error ?? 'Sync upload failed');
             return false;
           }
+          lastSyncedPhraseRef.current = phrase;
+          lastSyncedIvRef.current = pushed.iv ?? null;
+          lastRemoteSnapshotRef.current = toPush;
           lastPhrasePushAtRef.current = Date.now();
-          phraseDirtyRef.current = false;
-        } else if (!differsFromRemote) {
+          if (phraseDirtyGenRef.current === capturedDirtyGen) {
+            phraseDirtyRef.current = false;
+          }
+        } else if (!differsFromRemote && phraseDirtyGenRef.current === capturedDirtyGen) {
           phraseDirtyRef.current = false;
         }
+
         const now = Date.now();
         lastPassiveSyncAtRef.current = now;
         setLastSyncedAt(now);
+        // Broadcast only the confirmed remote snapshot matching lastSyncedIvRef (never an unpushed local merge)
+        if (
+          syncChannelRef.current &&
+          syncPhraseRef.current === phrase &&
+          lastSyncedIvRef.current &&
+          lastRemoteSnapshotRef.current
+        ) {
+          try {
+            syncChannelRef.current.postMessage({
+              type: 'synced',
+              at: now,
+              iv: lastSyncedIvRef.current,
+              remoteSnapshot: lastRemoteSnapshotRef.current,
+            });
+          } catch {
+            // Ignore closed/unsupported BroadcastChannel
+          }
+        }
         if (iCloudAvailableRef.current && (localChanged || remoteNeedsUpdate)) {
           postNativeCloudPush(JSON.stringify(toPush));
         }
         return true;
+      };
+
+      try {
+        if (
+          !keepalive &&
+          typeof navigator !== 'undefined' &&
+          navigator.locks?.request
+        ) {
+          const slotId = await getSyncSlotId(phrase);
+          return await navigator.locks.request(`sone-sync-${slotId}`, () =>
+            executeSync(false),
+          );
+        }
+        return await executeSync(false);
       } finally {
         phraseSyncInFlightRef.current = false;
         setSyncBusy(false);
@@ -1176,6 +1561,9 @@ export function App() {
       writeSyncPhrase(fresh);
       setSyncPhrase(fresh);
       const now = Date.now();
+      lastSyncedPhraseRef.current = fresh;
+      lastSyncedIvRef.current = pushed.iv ?? null;
+      lastRemoteSnapshotRef.current = snapshot;
       lastPassiveSyncAtRef.current = now;
       lastPhrasePushAtRef.current = now;
       phraseDirtyRef.current = false;
@@ -1194,6 +1582,11 @@ export function App() {
         return;
       }
       postNativeHaptic('tap');
+      if (lastSyncedPhraseRef.current !== normalized) {
+        lastSyncedPhraseRef.current = null;
+        lastSyncedIvRef.current = null;
+        lastRemoteSnapshotRef.current = null;
+      }
       const ok = await runPhraseSync(normalized, {
         silent: false,
         forcePush: true,
@@ -1212,6 +1605,9 @@ export function App() {
     writeSyncPhrase(null);
     setSyncPhrase(null);
     setSyncError(null);
+    lastSyncedPhraseRef.current = null;
+    lastSyncedIvRef.current = null;
+    lastRemoteSnapshotRef.current = null;
     showToast('Sync phrase disconnected');
   }, [showToast]);
 
@@ -1279,9 +1675,68 @@ export function App() {
       const phrase = syncPhraseRef.current;
       const now = Date.now();
       // Keep >= 2 min between passive background KV writes so rapid window switching never spams KV
-      if (phrase && now - lastPhrasePushAtRef.current >= 120_000) {
-        void runPhraseSync(phrase, { silent: true, keepalive: true });
+      if (!phrase || now - lastPhrasePushAtRef.current < 120_000) return;
+      if (phraseSyncInFlightRef.current || hideFlushInFlightRef.current) return;
+
+      // Skip the KV GET on hide when we have a known base IV + snapshot: merge locally and send an
+      // optimistic ?base= keepalive PUT (409 on conflict leaves data dirty for the next visible pull).
+      if (
+        lastSyncedPhraseRef.current === phrase &&
+        lastSyncedIvRef.current &&
+        lastRemoteSnapshotRef.current
+      ) {
+        const baseIv = lastSyncedIvRef.current;
+        const capturedDirtyGen = phraseDirtyGenRef.current;
+        const merged = mergeSyncSnapshots(
+          buildLocalSyncSnapshot(),
+          lastRemoteSnapshotRef.current,
+        );
+        if (areSyncSnapshotsEquivalent(lastRemoteSnapshotRef.current, merged)) {
+          if (phraseDirtyGenRef.current === capturedDirtyGen) {
+            phraseDirtyRef.current = false;
+          }
+          return;
+        }
+        hideFlushInFlightRef.current = true;
+        void pushEncryptedSyncSnapshot(merged, phrase, {
+          keepalive: true,
+          baseIv,
+        })
+          .then((pushed) => {
+            if (pushed.ok && syncPhraseRef.current === phrase) {
+              const doneAt = Date.now();
+              lastPhrasePushAtRef.current = doneAt;
+              lastSyncedPhraseRef.current = phrase;
+              lastSyncedIvRef.current = pushed.iv ?? null;
+              lastRemoteSnapshotRef.current = merged;
+              if (phraseDirtyGenRef.current === capturedDirtyGen) {
+                phraseDirtyRef.current = false;
+              }
+              lastPassiveSyncAtRef.current = doneAt;
+              setLastSyncedAt(doneAt);
+              if (lastSyncedIvRef.current) {
+                try {
+                  syncChannelRef.current?.postMessage({
+                    type: 'synced',
+                    at: doneAt,
+                    iv: lastSyncedIvRef.current,
+                    remoteSnapshot: merged,
+                  });
+                } catch {
+                  // Ignore
+                }
+              }
+            } else if (pushed.conflict && syncPhraseRef.current === phrase) {
+              lastSyncedIvRef.current = null;
+            }
+          })
+          .finally(() => {
+            hideFlushInFlightRef.current = false;
+          });
+        return;
       }
+
+      void runPhraseSync(phrase, { silent: true, keepalive: true });
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -1328,8 +1783,18 @@ export function App() {
     if (persistence.syncRevision === 0 && prefsSyncTick === 0) return;
     if (!iCloudAvailable && !syncPhrase) return;
 
+    if (syncPhrase) {
+      phraseDirtyGenRef.current += 1;
+      phraseDirtyRef.current = true;
+      urgentSyncPendingRef.current = true;
+    }
     const timerId = window.setTimeout(() => {
-      if (isApplyingRemoteSyncRef.current) return;
+      urgentSyncPendingRef.current = false;
+      if (isApplyingRemoteSyncRef.current) {
+        phraseDirtyGenRef.current += 1;
+        phraseDirtyRef.current = true;
+        return;
+      }
       if (iCloudAvailableRef.current) {
         postNativeCloudPush(JSON.stringify(buildLocalSyncSnapshot()));
         setLastSyncedAt(Date.now());
@@ -1342,7 +1807,10 @@ export function App() {
       }
     }, 4000);
 
-    return () => window.clearTimeout(timerId);
+    return () => {
+      urgentSyncPendingRef.current = false;
+      window.clearTimeout(timerId);
+    };
   }, [
     persistence.ready,
     persistence.syncRevision,
@@ -1359,6 +1827,7 @@ export function App() {
   useEffect(() => {
     if (!persistence.ready || isApplyingRemoteSyncRef.current) return;
     if (persistence.passiveSyncRevision === 0) return;
+    phraseDirtyGenRef.current += 1;
     phraseDirtyRef.current = true;
     const now = Date.now();
     if (
@@ -1385,7 +1854,12 @@ export function App() {
       lastICloudPassivePushAtRef.current = Date.now();
     }
     const phrase = syncPhraseRef.current;
-    if (phrase && Date.now() - lastPhrasePushAtRef.current >= 30_000) {
+    // Skip duplicate pause write if an urgent sync (e.g. seal completion) is already armed for <= 4s
+    if (
+      phrase &&
+      !urgentSyncPendingRef.current &&
+      Date.now() - lastPhrasePushAtRef.current >= 30_000
+    ) {
       void runPhraseSync(phrase, { silent: true });
     }
   }, [audio.isPlaying, persistence.ready, buildLocalSyncSnapshot, runPhraseSync]);
@@ -1489,14 +1963,18 @@ export function App() {
   // Update dynamic cotton-paper favicon & MediaSession album artwork on meaningful state changes
   const setMediaArtwork = audio.setMediaArtwork;
   useEffect(() => {
-    updateDynamicFavicon({
-      isPlaying: audio.isPlaying,
-      celestial,
-    });
+    const sky = currentSkyState(celestial, liveClockRef.current);
+    // Native shells have no tab icon.
+    if (!isNative) {
+      updateDynamicFavicon({
+        isPlaying: audio.isPlaying,
+        celestial: sky,
+      });
+    }
     const artworkDataUrl = generateMediaArtworkDataUrl({
       mode: audio.config.mode,
       isPlaying: audio.isPlaying,
-      celestial,
+      celestial: sky,
     });
     if (artworkDataUrl) {
       latestArtworkUrlRef.current = artworkDataUrl;
@@ -1508,6 +1986,7 @@ export function App() {
     celestial.phaseLabel,
     celestial.paperBase,
     fontsReady,
+    isNative,
     setMediaArtwork,
   ]);
 
@@ -1925,8 +2404,9 @@ export function App() {
   );
 
   const handleShareMoment = useCallback(async () => {
-    const mins = ((Math.round(celestial.minutesOfDay) % 1440) + 1440) % 1440;
-    const mode = audio.config.mode;
+    const sky = celestialRef.current;
+    const mins = ((Math.round(sky.minutesOfDay) % 1440) + 1440) % 1440;
+    const mode = configRef.current.mode;
     const waveCode = encodeWaveParam(waveSnapshotRef.current?.());
     const url = `${window.location.origin}${window.location.pathname}?m=${mins}&mode=${mode}${
       waveCode ? `&w=${waveCode}` : ''
@@ -1938,7 +2418,7 @@ export function App() {
     ) {
       try {
         await navigator.share({
-          title: `Sone — ${formatMinutesHHMM(mins)} ${celestial.phaseLabel}`,
+          title: `Sone — ${formatMinutesHHMM(mins)} ${sky.phaseLabel}`,
           text: `${MODE_META[mode].name} — ${MODE_META[mode].cue}`,
           url,
         });
@@ -1966,15 +2446,10 @@ export function App() {
       setMomentCopied(false);
       momentCopiedTimerRef.current = null;
     }, 2200);
-  }, [
-    celestial.minutesOfDay,
-    celestial.phaseLabel,
-    audio.config.mode,
-    showToast,
-  ]);
+  }, [showToast]);
 
   const handleShareUrl = useCallback(async () => {
-    const hash = encodeMixToHash(audio.config);
+    const hash = encodeMixToHash(configRef.current);
     const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
     try {
       window.history.replaceState(null, '', hash);
@@ -1985,7 +2460,27 @@ export function App() {
     setShareCopied(true);
     showToast('Shareable mix URL copied to clipboard');
     window.setTimeout(() => setShareCopied(false), 2000);
-  }, [audio.config, showToast]);
+  }, [showToast]);
+
+  // Stable callbacks so the memoized header skips timer-tick renders.
+  const pipToggle = pip.togglePiP;
+  const handleOpenVault = useCallback(() => setVaultOpen(true), []);
+  const handleToggleLab = useCallback(() => setLabOpen((prev) => !prev), []);
+  const handleToggleSettings = useCallback(() => {
+    postNativeHaptic('tap');
+    setSettingsOpen((prev) => !prev);
+  }, []);
+  const handleHeaderShareUrl = useCallback(() => {
+    void handleShareUrl();
+  }, [handleShareUrl]);
+  const handleHeaderShareMoment = useCallback(() => {
+    void handleShareMoment();
+  }, [handleShareMoment]);
+  const handleTogglePiP = useCallback(() => {
+    preloadQuietly(MiniSlipChunk);
+    // Do not await the chunk: requestWindow needs the live user gesture.
+    void pipToggle({ width: 364, height: 116 });
+  }, [pipToggle]);
 
   // Register native macOS & iOS WKWebView bridge actions (window.__soneBridge)
   const macActionsRef = useRef<{
@@ -2024,7 +2519,7 @@ export function App() {
     setAudioOutputRoute: () => {},
   });
 
-  const transitionToIosTab = useCallback((nextTab: NativeIOSTab) => {
+  const performIosTabTransition = useCallback((nextTab: NativeIOSTab) => {
     const prevTab = iosTabRef.current;
     if (prevTab === nextTab) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2083,6 +2578,28 @@ export function App() {
       }
     });
   }, []);
+
+  const requestedIosTabRef = useRef<NativeIOSTab>('home');
+  const transitionToIosTab = useCallback(
+    (nextTab: NativeIOSTab) => {
+      requestedIosTabRef.current = nextTab;
+      const chunk = IOS_TAB_CHUNKS[nextTab];
+      if (!chunk || chunk.isLoaded()) {
+        performIosTabTransition(nextTab);
+        return;
+      }
+      // Load first, so the view transition captures the finished page.
+      void chunk.preload().then(
+        () => {
+          if (requestedIosTabRef.current === nextTab) {
+            performIosTabTransition(nextTab);
+          }
+        },
+        () => showToast('Could not open that tab'),
+      );
+    },
+    [performIosTabTransition, showToast],
+  );
 
   macActionsRef.current = {
     togglePlay: handleTogglePlay,
@@ -2188,6 +2705,7 @@ export function App() {
   // Sync live playback, mode, timer & circadian palette snapshot to Swift native shell (macOS & iOS)
   useEffect(() => {
     const modeMeta = MODE_META[audio.config.mode];
+    const sky = currentSkyState(celestial, liveClockRef.current);
     postMacState({
       isPlaying: audio.isPlaying,
       mode: audio.config.mode,
@@ -2200,12 +2718,12 @@ export function App() {
       formattedTime: timer.state.formattedTime,
       timerTotalSec: timer.state.totalSec,
       timerRemainingSec: timer.state.remainingSec,
-      skyPhase: celestial.phaseLabel,
-      isDarkSky: celestial.body === 'moon',
-      paperBase: celestial.paperBase,
-      inkHex: celestial.ink,
-      accentHex: celestial.accent,
-      rustHex: celestial.rust,
+      skyPhase: sky.phaseLabel,
+      isDarkSky: sky.body === 'moon',
+      paperBase: sky.paperBase,
+      inkHex: sky.ink,
+      accentHex: sky.accent,
+      rustHex: sky.rust,
       liveActivitiesEnabled,
     });
   }, [
@@ -2269,22 +2787,58 @@ export function App() {
     return count;
   }, [audio.config, persistence.pinnedAtmospheres]);
 
+  // Lazy dialogs mount on first open, then stay mounted to keep their state.
+  const hasOpenedLabRef = useRef(false);
+  const hasOpenedLedgerRef = useRef(false);
+  const hasOpenedSettingsRef = useRef(false);
+  const hasOpenedVaultRef = useRef(false);
+  if (labOpen) hasOpenedLabRef.current = true;
+  if (ledgerOpen) hasOpenedLedgerRef.current = true;
+  if (settingsOpen) hasOpenedSettingsRef.current = true;
+  if (vaultOpen) hasOpenedVaultRef.current = true;
+
+  // Fetch secondary chunks once idle: first open is instant, and a later deploy
+  // or lost network cannot strand this session without them.
+  const pipSupported = !isNative && pip.isSupported;
+  useEffect(() => {
+    if (isEmbedRoute || isAboutRoute) return;
+    return scheduleIdle(() => {
+      preloadQuietly(LabChunk);
+      preloadQuietly(LedgerChunk);
+      preloadQuietly(SettingsChunk);
+      if (!isNative) preloadQuietly(AboutChunk);
+      if (pipSupported) preloadQuietly(MiniSlipChunk);
+      if (VaultChunk) preloadQuietly(VaultChunk);
+    });
+  }, [isEmbedRoute, isAboutRoute, isNative, pipSupported]);
+
+  const reportLoadFailure = () => {
+    showToast('Could not load that view — reload and try again');
+  };
+  const handleIosPageLoadFailure = () => {
+    reportLoadFailure();
+    transitionToIosTab('home');
+  };
+  const mainViewOccluded = !isIOSNative && labOpen;
+
   if (isEmbedRoute) {
     return (
       <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
         <CottonPaperCanvas celestial={celestial} />
-        <EmbedSlipView
-          config={audio.config}
-          telemetry={audio.telemetry}
-          isPlaying={audio.isPlaying}
-          onTogglePlay={handleTogglePlay}
-          onSelectMode={handleSelectMode}
-          onMasterVolumeChange={handleMasterVolumeChange}
-          onNoiseChange={handleNoiseChange}
-          timerState={timer.state}
-          onTimerToggle={handleTimerToggle}
-          onCycleTimerPreset={handleCycleEmbedTimer}
-        />
+        <LazySlot chunk={EmbedChunk} fallback={routeLoadErrorFallback}>
+          <EmbedChunk.View
+            config={audio.config}
+            telemetry={audio.telemetry}
+            isPlaying={audio.isPlaying}
+            onTogglePlay={handleTogglePlay}
+            onSelectMode={handleSelectMode}
+            onMasterVolumeChange={handleMasterVolumeChange}
+            onNoiseChange={handleNoiseChange}
+            timerState={timer.state}
+            onTimerToggle={handleTimerToggle}
+            onCycleTimerPreset={handleCycleEmbedTimer}
+          />
+        </LazySlot>
       </div>
     );
   }
@@ -2294,13 +2848,15 @@ export function App() {
       <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
         <CottonPaperCanvas celestial={celestial} />
         <div className="pwa-safe-frame relative z-10 min-h-svh flex flex-col">
-          <AboutView
-            onNavigate={navigateToPath}
-            onSelectModeAndPlay={(mode) => {
-              handleSelectMode(mode);
-              navigateToPath('/');
-            }}
-          />
+          <LazySlot chunk={AboutChunk} fallback={routeLoadErrorFallback}>
+            <AboutChunk.View
+              onNavigate={navigateToPath}
+              onSelectModeAndPlay={(mode) => {
+                handleSelectMode(mode);
+                navigateToPath('/');
+              }}
+            />
+          </LazySlot>
         </div>
       </div>
     );
@@ -2316,119 +2872,116 @@ export function App() {
           viewMode={activeView}
           onViewModeChange={persistence.setViewMode}
           presetCount={persistence.presets.length}
-          onOpenVault={() => setVaultOpen(true)}
-          onOpenLab={() => setLabOpen((prev) => !prev)}
+          onOpenVault={handleOpenVault}
+          onOpenLab={handleToggleLab}
           hideLabTrigger={isIOSNative}
           labOpen={labOpen}
           activeLabCustomCount={activeLabCustomCount}
-          onOpenSettings={() => {
-            postNativeHaptic('tap');
-            setSettingsOpen((prev) => !prev);
-          }}
+          onOpenSettings={handleToggleSettings}
           hideSettingsTrigger={isIOSNative}
           settingsOpen={settingsOpen}
-          onShareUrl={() => {
-            void handleShareUrl();
-          }}
+          onShareUrl={handleHeaderShareUrl}
           shareCopied={shareCopied}
           showExtendedControls={SHOW_EXTENDED_UI}
           celestial={celestial}
           liveClock={liveClock}
           onLiveClockChange={setLiveClock}
           onMinutesChange={setMinutesOfDay}
-          pipSupported={!isNative && pip.isSupported}
+          pipSupported={pipSupported}
           pipOpen={pip.isOpen}
-          onTogglePiP={() => {
-            void pip.togglePiP({ width: 364, height: 116 });
-          }}
-          onShareMoment={() => {
-            void handleShareMoment();
-          }}
+          onTogglePiP={handleTogglePiP}
+          onShareMoment={handleHeaderShareMoment}
           momentCopied={momentCopied}
           use24HourClock={use24HourClock}
         />
 
       {isIOSNative && iosTab === 'lab' ? (
-        <LabModal
-          open={true}
-          inlinePage={true}
-          onOpenChange={() => transitionToIosTab('home')}
-          config={audio.config}
-          telemetry={audio.telemetry}
-          isPlaying={audio.isPlaying}
-          onTogglePlay={handleTogglePlay}
-          onSelectMode={handleSelectMode}
-          onResetCurrentMode={handleResetCurrentMode}
-          onNoiseChange={handleNoiseChange}
-          onNoiseWarmthChange={handleNoiseWarmthChange}
-          onNoiseMotionChange={handleNoiseMotionChange}
-          onNoiseMeanderChange={handleNoiseMeanderChange}
-          onPerSoundSculptChange={handlePerSoundSculptChange}
-          onResetPerSoundSculpt={handleResetPerSoundSculpt}
-          onMusicChange={handleMusicChange}
-          onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
-          onBinauralChange={handleBinauralChange}
-          onNeuralChange={handleNeuralChange}
-          autoRelaxOnBreak={autoRelaxOnBreak}
-          onToggleAutoRelax={() => handleSetAutoRelaxOnBreak(!autoRelaxOnBreak)}
-          pinnedAtmospheres={persistence.pinnedAtmospheres}
-          onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
-          presets={persistence.presets}
-          onLoadPreset={(cfg, name) => {
-            audio.setConfig(cfg);
-            showToast(`Loaded "${name}"`);
-          }}
-          onSavePreset={persistence.savePreset}
-          onToggleFavorite={persistence.toggleFavorite}
-          onDeletePreset={persistence.deletePreset}
-          onShareUrl={() => {
-            void handleShareUrl();
-          }}
-          shareCopied={shareCopied}
-          onNotify={showToast}
-          onTriggerFoley={triggerUiFoley}
-        />
+        <LazySlot chunk={LabChunk} key="ios-lab" onError={handleIosPageLoadFailure}>
+          <LabChunk.View
+            open={true}
+            inlinePage={true}
+            onOpenChange={() => transitionToIosTab('home')}
+            config={audio.config}
+            telemetry={audio.telemetry}
+            isPlaying={audio.isPlaying}
+            onTogglePlay={handleTogglePlay}
+            onSelectMode={handleSelectMode}
+            onResetCurrentMode={handleResetCurrentMode}
+            onNoiseChange={handleNoiseChange}
+            onNoiseWarmthChange={handleNoiseWarmthChange}
+            onNoiseMotionChange={handleNoiseMotionChange}
+            onNoiseMeanderChange={handleNoiseMeanderChange}
+            onPerSoundSculptChange={handlePerSoundSculptChange}
+            onResetPerSoundSculpt={handleResetPerSoundSculpt}
+            onMusicChange={handleMusicChange}
+            onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
+            onBinauralChange={handleBinauralChange}
+            onNeuralChange={handleNeuralChange}
+            autoRelaxOnBreak={autoRelaxOnBreak}
+            onToggleAutoRelax={() => handleSetAutoRelaxOnBreak(!autoRelaxOnBreak)}
+            pinnedAtmospheres={persistence.pinnedAtmospheres}
+            onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
+            presets={persistence.presets}
+            onLoadPreset={(cfg, name) => {
+              audio.setConfig(cfg);
+              showToast(`Loaded "${name}"`);
+            }}
+            onSavePreset={persistence.savePreset}
+            onToggleFavorite={persistence.toggleFavorite}
+            onDeletePreset={persistence.deletePreset}
+            onShareUrl={() => {
+              void handleShareUrl();
+            }}
+            shareCopied={shareCopied}
+            onNotify={showToast}
+            onTriggerFoley={triggerUiFoley}
+          />
+        </LazySlot>
       ) : isIOSNative && iosTab === 'seals' ? (
-        <LedgerSheet
-          open={true}
-          inlinePage={true}
-          onOpenChange={() => transitionToIosTab('home')}
-          stats={persistence.stats}
-          standardBuildSec={standardBuildSec}
-          standardBuildGoalSec={1500}
-          standardChainCount={standardChainCount}
-        />
+        <LazySlot chunk={LedgerChunk} key="ios-seals" onError={handleIosPageLoadFailure}>
+          <LedgerChunk.View
+            open={true}
+            inlinePage={true}
+            onOpenChange={() => transitionToIosTab('home')}
+            stats={persistence.stats}
+            standardBuildSec={standardBuildSecRef.current}
+            standardBuildGoalSec={1500}
+            standardChainCount={standardChainCount}
+          />
+        </LazySlot>
       ) : isIOSNative && iosTab === 'settings' ? (
-        <SettingsDialog
-          open={true}
-          inlinePage={true}
-          onOpenChange={() => transitionToIosTab('home')}
-          isIOSNative={isIOSNative}
-          isNative={isNative}
-          notificationsSupported={notificationsSupported}
-          notificationsDenied={notificationsDenied}
-          notificationsEnabled={notificationsEnabled}
-          onToggleNotifications={() => {
-            void handleToggleNotifications();
-          }}
-          liveActivitiesEnabled={liveActivitiesEnabled}
-          onToggleLiveActivities={handleToggleLiveActivities}
-          masterWarmth={masterWarmth}
-          onMasterWarmthChange={handleMasterWarmthChange}
-          autoRelaxOnBreak={autoRelaxOnBreak}
-          onToggleAutoRelax={handleSetAutoRelaxOnBreak}
-          use24HourClock={use24HourClock}
-          onToggleUse24HourClock={handleSetUse24HourClock}
-          iCloudAvailable={iCloudAvailable}
-          syncPhrase={syncPhrase}
-          syncBusy={syncBusy}
-          syncError={syncError}
-          lastSyncedAt={lastSyncedAt}
-          onCreateSyncPhrase={handleCreateSyncPhrase}
-          onConnectSyncPhrase={handleConnectSyncPhrase}
-          onDisconnectSyncPhrase={handleDisconnectSyncPhrase}
-          onManualSync={handleManualSync}
-        />
+        <LazySlot chunk={SettingsChunk} key="ios-settings" onError={handleIosPageLoadFailure}>
+          <SettingsChunk.View
+            open={true}
+            inlinePage={true}
+            onOpenChange={() => transitionToIosTab('home')}
+            isIOSNative={isIOSNative}
+            isNative={isNative}
+            notificationsSupported={notificationsSupported}
+            notificationsDenied={notificationsDenied}
+            notificationsEnabled={notificationsEnabled}
+            onToggleNotifications={() => {
+              void handleToggleNotifications();
+            }}
+            liveActivitiesEnabled={liveActivitiesEnabled}
+            onToggleLiveActivities={handleToggleLiveActivities}
+            masterWarmth={masterWarmth}
+            onMasterWarmthChange={handleMasterWarmthChange}
+            autoRelaxOnBreak={autoRelaxOnBreak}
+            onToggleAutoRelax={handleSetAutoRelaxOnBreak}
+            use24HourClock={use24HourClock}
+            onToggleUse24HourClock={handleSetUse24HourClock}
+            iCloudAvailable={iCloudAvailable}
+            syncPhrase={syncPhrase}
+            syncBusy={syncBusy}
+            syncError={syncError}
+            lastSyncedAt={lastSyncedAt}
+            onCreateSyncPhrase={handleCreateSyncPhrase}
+            onConnectSyncPhrase={handleConnectSyncPhrase}
+            onDisconnectSyncPhrase={handleDisconnectSyncPhrase}
+            onManualSync={handleManualSync}
+          />
+        </LazySlot>
       ) : activeView === 'sanctuary' ? (
         <>
           <SanctuaryView
@@ -2470,6 +3023,7 @@ export function App() {
             onOpenLedger={() => setLedgerOpen(true)}
             onOpenAbout={!isNative ? () => navigateToPath('/about') : undefined}
             waveSnapshotRef={waveSnapshotRef}
+            waveOccluded={mainViewOccluded}
           />
           {activeSeoRoute ? (
             <FieldNoteFooter
@@ -2505,6 +3059,7 @@ export function App() {
                   isPlaying={audio.isPlaying}
                   neuralBypass={audio.neuralBypass}
                   variant="lab"
+                  occluded={mainViewOccluded}
                 />
                 <BinauralPanel
                   binaural={audio.config.binaural}
@@ -2579,121 +3134,183 @@ export function App() {
 
       {!isIOSNative ? (
         <>
-          <LabModal
-            open={labOpen}
-            onOpenChange={setLabOpen}
-            config={audio.config}
-            telemetry={audio.telemetry}
-            isPlaying={audio.isPlaying}
-            onTogglePlay={handleTogglePlay}
-            onSelectMode={handleSelectMode}
-            onResetCurrentMode={handleResetCurrentMode}
-            onNoiseChange={handleNoiseChange}
-            onNoiseWarmthChange={handleNoiseWarmthChange}
-            onNoiseMotionChange={handleNoiseMotionChange}
-            onNoiseMeanderChange={handleNoiseMeanderChange}
-            onPerSoundSculptChange={handlePerSoundSculptChange}
-            onResetPerSoundSculpt={handleResetPerSoundSculpt}
-            onMusicChange={handleMusicChange}
-            onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
-            onBinauralChange={handleBinauralChange}
-            onNeuralChange={handleNeuralChange}
-            autoRelaxOnBreak={autoRelaxOnBreak}
-            onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
-            pinnedAtmospheres={persistence.pinnedAtmospheres}
-            onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
-            presets={persistence.presets}
-            onLoadPreset={(cfg, name) => {
-              audio.setConfig(cfg);
-              showToast(`Loaded "${name}"`);
-            }}
-            onSavePreset={persistence.savePreset}
-            onToggleFavorite={persistence.toggleFavorite}
-            onDeletePreset={persistence.deletePreset}
-            onShareUrl={() => {
-              void handleShareUrl();
-            }}
-            shareCopied={shareCopied}
-            onNotify={showToast}
-            onTriggerFoley={triggerUiFoley}
-          />
+          {hasOpenedLabRef.current ? (
+            <LazySlot
+              chunk={LabChunk}
+              onError={() => {
+                hasOpenedLabRef.current = false;
+                setLabOpen(false);
+                reportLoadFailure();
+              }}
+            >
+              <OpenAfterMount open={labOpen}>
+                {(open) => (
+                  <LabChunk.View
+                    open={open}
+                    onOpenChange={setLabOpen}
+                    config={audio.config}
+                    telemetry={audio.telemetry}
+                    isPlaying={audio.isPlaying}
+                    onTogglePlay={handleTogglePlay}
+                    onSelectMode={handleSelectMode}
+                    onResetCurrentMode={handleResetCurrentMode}
+                    onNoiseChange={handleNoiseChange}
+                    onNoiseWarmthChange={handleNoiseWarmthChange}
+                    onNoiseMotionChange={handleNoiseMotionChange}
+                    onNoiseMeanderChange={handleNoiseMeanderChange}
+                    onPerSoundSculptChange={handlePerSoundSculptChange}
+                    onResetPerSoundSculpt={handleResetPerSoundSculpt}
+                    onMusicChange={handleMusicChange}
+                    onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
+                    onBinauralChange={handleBinauralChange}
+                    onNeuralChange={handleNeuralChange}
+                    autoRelaxOnBreak={autoRelaxOnBreak}
+                    onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
+                    pinnedAtmospheres={persistence.pinnedAtmospheres}
+                    onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
+                    presets={persistence.presets}
+                    onLoadPreset={(cfg, name) => {
+                      audio.setConfig(cfg);
+                      showToast(`Loaded "${name}"`);
+                    }}
+                    onSavePreset={persistence.savePreset}
+                    onToggleFavorite={persistence.toggleFavorite}
+                    onDeletePreset={persistence.deletePreset}
+                    onShareUrl={() => {
+                      void handleShareUrl();
+                    }}
+                    shareCopied={shareCopied}
+                    onNotify={showToast}
+                    onTriggerFoley={triggerUiFoley}
+                  />
+                )}
+              </OpenAfterMount>
+            </LazySlot>
+          ) : null}
 
-          <LedgerSheet
-            open={ledgerOpen}
-            onOpenChange={setLedgerOpen}
-            stats={persistence.stats}
-            standardBuildSec={standardBuildSec}
-            standardBuildGoalSec={1500}
-            standardChainCount={standardChainCount}
-          />
+          {hasOpenedLedgerRef.current ? (
+            <LazySlot
+              chunk={LedgerChunk}
+              onError={() => {
+                hasOpenedLedgerRef.current = false;
+                setLedgerOpen(false);
+                reportLoadFailure();
+              }}
+            >
+              <OpenAfterMount open={ledgerOpen}>
+                {(open) => (
+                  <LedgerChunk.View
+                    open={open}
+                    onOpenChange={setLedgerOpen}
+                    stats={persistence.stats}
+                    standardBuildSec={standardBuildSecRef.current}
+                    standardBuildGoalSec={1500}
+                    standardChainCount={standardChainCount}
+                  />
+                )}
+              </OpenAfterMount>
+            </LazySlot>
+          ) : null}
 
-          <SettingsDialog
-            open={settingsOpen}
-            onOpenChange={setSettingsOpen}
-            isIOSNative={isIOSNative}
-            isNative={isNative}
-            notificationsSupported={notificationsSupported}
-            notificationsDenied={notificationsDenied}
-            notificationsEnabled={notificationsEnabled}
-            onToggleNotifications={() => {
-              void handleToggleNotifications();
-            }}
-            liveActivitiesEnabled={liveActivitiesEnabled}
-            onToggleLiveActivities={handleToggleLiveActivities}
-            masterWarmth={masterWarmth}
-            onMasterWarmthChange={handleMasterWarmthChange}
-            autoRelaxOnBreak={autoRelaxOnBreak}
-            onToggleAutoRelax={handleSetAutoRelaxOnBreak}
-            use24HourClock={use24HourClock}
-            onToggleUse24HourClock={handleSetUse24HourClock}
-            iCloudAvailable={iCloudAvailable}
-            syncPhrase={syncPhrase}
-            syncBusy={syncBusy}
-            syncError={syncError}
-            lastSyncedAt={lastSyncedAt}
-            onCreateSyncPhrase={handleCreateSyncPhrase}
-            onConnectSyncPhrase={handleConnectSyncPhrase}
-            onDisconnectSyncPhrase={handleDisconnectSyncPhrase}
-            onManualSync={handleManualSync}
-          />
+          {hasOpenedSettingsRef.current ? (
+            <LazySlot
+              chunk={SettingsChunk}
+              onError={() => {
+                hasOpenedSettingsRef.current = false;
+                setSettingsOpen(false);
+                reportLoadFailure();
+              }}
+            >
+              <OpenAfterMount open={settingsOpen}>
+                {(open) => (
+                  <SettingsChunk.View
+                    open={open}
+                    onOpenChange={setSettingsOpen}
+                    isIOSNative={isIOSNative}
+                    isNative={isNative}
+                    notificationsSupported={notificationsSupported}
+                    notificationsDenied={notificationsDenied}
+                    notificationsEnabled={notificationsEnabled}
+                    onToggleNotifications={() => {
+                      void handleToggleNotifications();
+                    }}
+                    liveActivitiesEnabled={liveActivitiesEnabled}
+                    onToggleLiveActivities={handleToggleLiveActivities}
+                    masterWarmth={masterWarmth}
+                    onMasterWarmthChange={handleMasterWarmthChange}
+                    autoRelaxOnBreak={autoRelaxOnBreak}
+                    onToggleAutoRelax={handleSetAutoRelaxOnBreak}
+                    use24HourClock={use24HourClock}
+                    onToggleUse24HourClock={handleSetUse24HourClock}
+                    iCloudAvailable={iCloudAvailable}
+                    syncPhrase={syncPhrase}
+                    syncBusy={syncBusy}
+                    syncError={syncError}
+                    lastSyncedAt={lastSyncedAt}
+                    onCreateSyncPhrase={handleCreateSyncPhrase}
+                    onConnectSyncPhrase={handleConnectSyncPhrase}
+                    onDisconnectSyncPhrase={handleDisconnectSyncPhrase}
+                    onManualSync={handleManualSync}
+                  />
+                )}
+              </OpenAfterMount>
+            </LazySlot>
+          ) : null}
         </>
       ) : null}
 
       {pip.isOpen && pip.container
         ? createPortal(
-            <MiniSlipPiP
-              config={audio.config}
-              telemetry={audio.telemetry}
-              isPlaying={audio.isPlaying}
-              onTogglePlay={handleTogglePlay}
-              onNextVariation={handleNextVariation}
-              timerState={timer.state}
-              onTimerToggle={handleTimerToggle}
-              celestial={celestial}
-            />,
+            <LazySlot chunk={MiniSlipChunk} onError={reportLoadFailure}>
+              <MiniSlipChunk.View
+                config={audio.config}
+                telemetry={audio.telemetry}
+                isPlaying={audio.isPlaying}
+                onTogglePlay={handleTogglePlay}
+                onNextVariation={handleNextVariation}
+                timerState={timer.state}
+                onTimerToggle={handleTimerToggle}
+                celestial={celestial}
+              />
+            </LazySlot>,
             pip.container,
           )
         : null}
 
-      <VaultDialog
-        open={SHOW_EXTENDED_UI && vaultOpen}
-        onOpenChange={setVaultOpen}
-        currentConfig={audio.config}
-        presets={persistence.presets}
-        onLoadPreset={(cfg) => {
-          audio.setConfig(cfg);
-          showToast('Loaded mix from Library');
-        }}
-        onSavePreset={persistence.savePreset}
-        onToggleFavorite={persistence.toggleFavorite}
-        onDeletePreset={persistence.deletePreset}
-        stats={persistence.stats}
-        storageStatus={persistence.storageStatus}
-        onRequestPersistence={persistence.requestPersistence}
-        onExportJson={persistence.exportJson}
-        onImportJson={persistence.importJson}
-        onNotify={showToast}
-      />
+      {VaultChunk && hasOpenedVaultRef.current ? (
+        <LazySlot
+          chunk={VaultChunk}
+          onError={() => {
+            hasOpenedVaultRef.current = false;
+            setVaultOpen(false);
+            reportLoadFailure();
+          }}
+        >
+          <OpenAfterMount open={vaultOpen}>
+            {(open) => (
+              <VaultChunk.View
+                open={open}
+                onOpenChange={setVaultOpen}
+                currentConfig={audio.config}
+                presets={persistence.presets}
+                onLoadPreset={(cfg) => {
+                  audio.setConfig(cfg);
+                  showToast('Loaded mix from Library');
+                }}
+                onSavePreset={persistence.savePreset}
+                onToggleFavorite={persistence.toggleFavorite}
+                onDeletePreset={persistence.deletePreset}
+                stats={persistence.stats}
+                storageStatus={persistence.storageStatus}
+                onRequestPersistence={persistence.requestPersistence}
+                onExportJson={persistence.exportJson}
+                onImportJson={persistence.importJson}
+                onNotify={showToast}
+              />
+            )}
+          </OpenAfterMount>
+        </LazySlot>
+      ) : null}
     </div>
   );
 }

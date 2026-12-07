@@ -1,5 +1,5 @@
 import type { UiFoleyKind } from '../types/audio';
-import { clamp } from './utils';
+import { clamp, type ScheduledVoices } from './utils';
 
 export type { UiFoleyKind };
 
@@ -32,7 +32,8 @@ export function playUiFoley(
   ctx: AudioContext,
   dest: AudioNode,
   kind: UiFoleyKind,
-  masterVolume: number
+  masterVolume: number,
+  voices?: ScheduledVoices
 ): void {
   if (ctx.state !== 'running') return;
   const vol = clamp(masterVolume, 0, 1);
@@ -64,11 +65,13 @@ export function playUiFoley(
       env.connect(dest);
 
       noise.start(now, 0, 0.04);
-      noise.onended = () => {
+      const cleanup = () => {
         noise.disconnect();
         bp.disconnect();
         env.disconnect();
       };
+      if (voices) voices.track(noise, cleanup);
+      else noise.onended = cleanup;
       break;
     }
 
@@ -107,13 +110,15 @@ export function playUiFoley(
       osc.stop(now + 0.016);
       tick.start(now, 0, 0.01);
 
-      osc.onended = () => {
+      const cleanup = () => {
         osc.disconnect();
         oscEnv.disconnect();
         tick.disconnect();
         hp.disconnect();
         tickEnv.disconnect();
       };
+      if (voices) voices.track(osc, cleanup, tick);
+      else osc.onended = cleanup;
       break;
     }
 
@@ -139,11 +144,13 @@ export function playUiFoley(
       env.connect(dest);
 
       noise.start(now, 0, 0.034);
-      noise.onended = () => {
+      const cleanup = () => {
         noise.disconnect();
         bp.disconnect();
         env.disconnect();
       };
+      if (voices) voices.track(noise, cleanup);
+      else noise.onended = cleanup;
       break;
     }
 
@@ -189,7 +196,7 @@ export function playUiFoley(
       osc.stop(now + 0.072);
       press.start(now, 0, 0.03);
 
-      osc.onended = () => {
+      const cleanup = () => {
         osc.disconnect();
         lp.disconnect();
         thumpEnv.disconnect();
@@ -197,6 +204,8 @@ export function playUiFoley(
         bp.disconnect();
         pressEnv.disconnect();
       };
+      if (voices) voices.track(osc, cleanup, press);
+      else osc.onended = cleanup;
       break;
     }
   }

@@ -142,6 +142,7 @@ struct SonePopoverView: View {
                         LivingCapillaryWaveView(
                             mode: state.mode,
                             playing: state.isPlaying,
+                            visible: state.isPopoverVisible,
                             primaryColor: activeTint,
                             secondaryColor: state.inkColor
                         )
@@ -322,7 +323,7 @@ private func modeWaveCycles(_ mode: SoneMode) -> Double {
 
 /// Stateful 1:1 capillary wave simulation matching BinauralVisualizer.tsx:
 /// - Flows left -> right (`- phase`) with exact binaural beat envelope & harmonic ghost strand.
-/// - Freezes in place on Pause (zero snap!) and slowly bleeds into cotton paper over ~2.4s, then sleeps at 0% CPU.
+/// - Holds the current phase as a static ink impression on pause.
 /// - Wicks cleanly back into a razor-sharp 1px living wave over ~440ms on Play right from the frozen phase.
 /// - Smoothly morphs wave density when switching modes.
 @MainActor
@@ -337,8 +338,6 @@ private final class PopoverWaveController: ObservableObject {
     var bleedMod: [Double] = []
     var driftY: [Double] = []
     private var lastFrameTime: TimeInterval?
-
-    @Published var isAnimating: Bool = false
 
     init() {
         regeneratePaperGrain()
@@ -378,51 +377,24 @@ private final class PopoverWaveController: ObservableObject {
         driftY = drifts
     }
 
-    func configureInitial(mode: SoneMode, playing: Bool) {
-        currentCycles = Self.targetCycles(for: mode)
-        currentBeatCycles = Self.targetBeatCycles(for: mode)
-        currentPureBlend = mode == .pure ? 1.0 : 0.0
-        linearSoak = playing ? 0.0 : 1.0
-        isAnimating = playing
-        lastFrameTime = nil
-    }
-
-    func wakeIfNeeded(mode: SoneMode, playing: Bool, justPaused: Bool = false) {
-        if justPaused {
-            regeneratePaperGrain()
-        }
-        let needsSoak = playing ? (linearSoak > 0.002) : (linearSoak < 0.998)
-        let needsMorph = abs(currentCycles - Self.targetCycles(for: mode)) > 0.015
-            || abs(currentPureBlend - (mode == .pure ? 1.0 : 0.0)) > 0.01
-        let shouldRun = playing || needsSoak || needsMorph
-        if shouldRun != isAnimating {
-            if shouldRun {
-                lastFrameTime = nil
-            }
-            isAnimating = shouldRun
-        }
-    }
-
     func step(now: TimeInterval, mode: SoneMode, playing: Bool) {
+        guard playing else {
+            currentCycles = Self.targetCycles(for: mode)
+            currentBeatCycles = Self.targetBeatCycles(for: mode)
+            currentPureBlend = mode == .pure ? 1.0 : 0.0
+            linearSoak = 1.0
+            lastFrameTime = nil
+            return
+        }
         let dt: Double
         if let prev = lastFrameTime {
             dt = min(0.05, max(0.001, now - prev))
         } else {
-            dt = 1.0 / 60.0
+            dt = 1.0 / 30.0
         }
         lastFrameTime = now
 
-        // 1. Advance phase left -> right ONLY while playing (and gradually decelerate to 0 while bleeding out)
-        let speed = Self.targetSpeed(for: mode)
-        if playing {
-            phase += dt * speed
-        } else if linearSoak < 0.35 {
-            // Gentle inertial coast into stillness on pause instead of a brick-wall freeze
-            let coast = max(0.0, 1.0 - linearSoak / 0.35)
-            phase += dt * speed * coast * coast * 0.45
-        }
-
-        // 2. Smooth mode frequency & Pure horizon morph
+        phase += dt * Self.targetSpeed(for: mode)
         let lerpAlpha = 1.0 - pow(0.0015, dt)
         let tgtCycles = Self.targetCycles(for: mode)
         let tgtBeat = Self.targetBeatCycles(for: mode)
@@ -431,28 +403,7 @@ private final class PopoverWaveController: ObservableObject {
         currentBeatCycles += (tgtBeat - currentBeatCycles) * lerpAlpha
         currentPureBlend += (tgtPure - currentPureBlend) * lerpAlpha
 
-        // 3. Poetic ~2.4s capillary bleed on Pause, crisp ~0.44s wick-back on Play (matches BinauralVisualizer!)
-        if playing {
-            linearSoak = max(0.0, linearSoak - dt / 0.44)
-        } else {
-            linearSoak = min(1.0, linearSoak + dt / 2.4)
-        }
-
-        // Sleep at 0% idle CPU once paused bleed & mode morph have completely settled
-        let settled = !playing
-            && linearSoak >= 0.999
-            && abs(currentCycles - tgtCycles) < 0.015
-            && abs(currentPureBlend - tgtPure) < 0.01
-        if settled && isAnimating {
-            linearSoak = 1.0
-            currentCycles = tgtCycles
-            currentBeatCycles = tgtBeat
-            currentPureBlend = tgtPure
-            lastFrameTime = nil
-            DispatchQueue.main.async { [weak self] in
-                self?.isAnimating = false
-            }
-        }
+        linearSoak = max(0.0, linearSoak - dt / 0.44)
     }
 
     static func targetCycles(for mode: SoneMode) -> Double {
@@ -486,18 +437,15 @@ private final class PopoverWaveController: ObservableObject {
     }
 }
 
-/// Living 60fps dual-strand capillary ink wave for the macOS Menu Bar popover.
-/// 1:1 visual twin of Sone's Sanctuary BinauralVisualizer: flows left -> right,
-/// fades cleanly into cotton paper on all 4 edges (zero hard box cutoff), and freezes
-/// in place on Pause to bleed softly into paper before sleeping at 0% CPU.
+/// Animates the capillary wave only while the popover is visible and playback is active.
 private struct LivingCapillaryWaveView: View {
     let mode: SoneMode
     let playing: Bool
+    let visible: Bool
     let primaryColor: Color
     let secondaryColor: Color
 
     @StateObject private var controller = PopoverWaveController()
-    @State private var initialized = false
 
     private static let horizontalFeather = Gradient(stops: [
         .init(color: .clear, location: 0.00),
@@ -524,15 +472,10 @@ private struct LivingCapillaryWaveView: View {
     ])
 
     var body: some View {
-        TimelineView(.animation(paused: !controller.isAnimating)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !playing || !visible)) { timeline in
             Canvas { ctx, size in
-                if controller.isAnimating {
-                    controller.step(
-                        now: timeline.date.timeIntervalSinceReferenceDate,
-                        mode: mode,
-                        playing: playing
-                    )
-                }
+                guard visible else { return }
+                controller.step(now: timeline.date.timeIntervalSinceReferenceDate, mode: mode, playing: playing)
 
                 let w = size.width
                 let h = size.height
@@ -700,19 +643,8 @@ private struct LivingCapillaryWaveView: View {
                 }
             }
         }
-        .onAppear {
-            if !initialized {
-                initialized = true
-                controller.configureInitial(mode: mode, playing: playing)
-            } else {
-                controller.wakeIfNeeded(mode: mode, playing: playing)
-            }
-        }
-        .onChange(of: playing) { wasPlaying, nextPlaying in
-            controller.wakeIfNeeded(mode: mode, playing: nextPlaying, justPaused: wasPlaying && !nextPlaying)
-        }
-        .onChange(of: mode) { _, nextMode in
-            controller.wakeIfNeeded(mode: nextMode, playing: playing)
+        .onChange(of: playing) { _, playing in
+            if !playing { controller.regeneratePaperGrain() }
         }
     }
 

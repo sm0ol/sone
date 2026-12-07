@@ -21,8 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         windowController = SoneWindowController(
             webView: engine.webView,
-            initialPaperColor: state.paperNSColor
+            paperBase: state.paperBase
         )
+
+        windowController.onVisibilityChanged = { [weak engine] hidden in
+            engine?.setHostHidden(hidden)
+        }
 
         statusBarController = StatusBarController(
             state: state,
@@ -36,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         engine.onStateUpdated = { [weak self] in
             guard let self else { return }
-            self.windowController.updatePaperColor(self.state.paperNSColor)
+            self.windowController.updatePaperColor(self.state.paperBase)
             self.statusBarController.refreshAppearance()
             self.nowPlaying.syncMetadata()
         }
@@ -84,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        statusBarController?.shutdown()
         callMonitor?.stop()
         hotkeyManager?.unregister()
         engine?.shutdown()

@@ -57,6 +57,7 @@ final class SoneState: ObservableObject {
     @Published var rustHex: String = "#9E4428"
 
     // Native Mac features
+    @Published var isPopoverVisible: Bool = false
     @Published var pausedForCall: Bool = false
     @Published var autoPauseOnCalls: Bool {
         didSet {
@@ -87,58 +88,60 @@ final class SoneState: ObservableObject {
     var inkColor: Color { Color(hex: inkHex) }
     var accentColor: Color { Color(hex: accentHex) }
     var rustColor: Color { Color(hex: rustHex) }
-    var paperNSColor: NSColor { NSColor(hex: paperBase) }
 
     func applySnapshot(_ payload: [String: Any]) {
-        if let playing = payload["isPlaying"] as? Bool {
+        if let playing = payload["isPlaying"] as? Bool, playing != isPlaying {
             isPlaying = playing
         }
-        if let rawMode = payload["mode"] as? String, let parsed = SoneMode(rawValue: rawMode) {
+        if let rawMode = payload["mode"] as? String, let parsed = SoneMode(rawValue: rawMode), parsed != mode {
             mode = parsed
         }
-        if let name = payload["modeName"] as? String {
+        if let name = payload["modeName"] as? String, name != modeName {
             modeName = name
         }
-        if let cue = payload["modeCue"] as? String {
+        if let cue = payload["modeCue"] as? String, cue != modeCue {
             modeCue = cue
         }
         if let vol = payload["masterVolume"] as? Double {
-            masterVolume = max(0, min(1, vol))
+            let clamped = max(0, min(1, vol))
+            if clamped != masterVolume { masterVolume = clamped }
         }
-        if let tMode = payload["timerMode"] as? String {
+        if let tMode = payload["timerMode"] as? String, tMode != timerMode {
             timerMode = tMode
         }
-        if let tPhase = payload["timerPhase"] as? String {
+        if let tPhase = payload["timerPhase"] as? String, tPhase != timerPhase {
             timerPhase = tPhase
         }
-        if let tRunning = payload["timerRunning"] as? Bool {
+        if let tRunning = payload["timerRunning"] as? Bool, tRunning != timerRunning {
             timerRunning = tRunning
         }
         if let total = payload["timerTotalSec"] as? Double {
-            timerTotalSec = max(0, total)
+            let clamped = max(0, total)
+            if clamped != timerTotalSec { timerTotalSec = clamped }
         }
         if let rem = payload["timerRemainingSec"] as? Double {
-            timerRemainingSec = max(0, rem)
+            let clamped = max(0, rem)
+            if clamped != timerRemainingSec { timerRemainingSec = clamped }
         }
-        if let formatted = payload["formattedTime"] as? String {
+        if let formatted = payload["formattedTime"] as? String, formatted != formattedTime {
             formattedTime = formatted
         }
-        if let sky = payload["skyPhase"] as? String {
+        if let sky = payload["skyPhase"] as? String, sky != skyPhase {
             skyPhase = sky
         }
-        if let dark = payload["isDarkSky"] as? Bool {
+        if let dark = payload["isDarkSky"] as? Bool, dark != isDarkSky {
             isDarkSky = dark
         }
-        if let paper = payload["paperBase"] as? String, paper.hasPrefix("#") {
+        if let paper = payload["paperBase"] as? String, paper.hasPrefix("#"), paper != paperBase {
             paperBase = paper
         }
-        if let ink = payload["inkHex"] as? String, ink.hasPrefix("#") {
+        if let ink = payload["inkHex"] as? String, ink.hasPrefix("#"), ink != inkHex {
             inkHex = ink
         }
-        if let accent = payload["accentHex"] as? String, accent.hasPrefix("#") {
+        if let accent = payload["accentHex"] as? String, accent.hasPrefix("#"), accent != accentHex {
             accentHex = accent
         }
-        if let rust = payload["rustHex"] as? String, rust.hasPrefix("#") {
+        if let rust = payload["rustHex"] as? String, rust.hasPrefix("#"), rust != rustHex {
             rustHex = rust
         }
     }

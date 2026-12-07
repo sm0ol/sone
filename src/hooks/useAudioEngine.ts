@@ -158,8 +158,11 @@ export function useAudioEngine(
   );
   const [neuralBypass, setNeuralBypassState] = useState<boolean>(false);
   const [manualArtworkUrl, setManualArtworkUrl] = useState<string | null>(null);
-  const [mediaTimer, setMediaTimerStateInternal] =
-    useState<MediaTimerSnapshot | null>(null);
+  // The timer snapshot lives in a ref so the 1 Hz tick does not re-render the app.
+  // Only the Pomodoro phase is state, because MediaMetadata reads it.
+  const [activePomodoroPhase, setActivePomodoroPhase] = useState<
+    'work' | 'break' | null
+  >(null);
 
   const configRef = useRef<AudioMixConfig>(config);
   const onConfigChangeRef = useRef(onConfigChange);
@@ -173,6 +176,15 @@ export function useAudioEngine(
   const neuralBypassRef = useRef<boolean>(false);
   const startingRef = useRef<boolean>(false);
   const mediaTimerRef = useRef<MediaTimerSnapshot | null>(null);
+  const pomodoroPhaseRef = useRef<'work' | 'break' | null>(null);
+  const suppressMediaSessionRef = useRef<boolean>(suppressMediaSession);
+  suppressMediaSessionRef.current = suppressMediaSession;
+  const appliedConfigRef = useRef<AudioMixConfig | null>(null);
+
+  const applyEngineConfig = useCallback((next: AudioMixConfig) => {
+    appliedConfigRef.current = next;
+    audioEngine.updateConfig(next);
+  }, []);
 
   useEffect(() => {
     onConfigChangeRef.current = onConfigChange;
@@ -214,8 +226,8 @@ export function useAudioEngine(
     configRef.current = cloned;
     sessionModeCacheRef.current[cloned.mode] = cloned;
     setConfigState(cloned);
-    audioEngine.updateConfig(cloned);
-  }, [initialConfig]);
+    applyEngineConfig(cloned);
+  }, [initialConfig, applyEngineConfig]);
 
   // Subscribe to live engine telemetry
   useEffect(() => {
@@ -229,11 +241,13 @@ export function useAudioEngine(
     return unsubscribe;
   }, []);
 
-  // Sync engine configuration smoothly on every config change
+  // Push any config the engine does not have yet (initial mount). `setConfig` and
+  // hydration apply synchronously, so their commits are skipped here.
   useEffect(() => {
     configRef.current = config;
-    audioEngine.updateConfig(config);
-  }, [config]);
+    if (appliedConfigRef.current === config) return;
+    applyEngineConfig(config);
+  }, [config, applyEngineConfig]);
 
   const setConfig = useCallback((next: SetStateAction<AudioMixConfig>) => {
     const resolved =
@@ -244,9 +258,9 @@ export function useAudioEngine(
     sessionModeCacheRef.current[cloned.mode] = cloned;
     lastInitialJsonRef.current = JSON.stringify(cloned);
     setConfigState(cloned);
-    audioEngine.updateConfig(cloned);
+    applyEngineConfig(cloned);
     onConfigChangeRef.current?.(cloned);
-  }, []);
+  }, [applyEngineConfig]);
 
   const applyMode = useCallback(
     (mode: MentalMode) => {
@@ -315,7 +329,15 @@ export function useAudioEngine(
       }
       const next = snapshot ? { ...snapshot } : null;
       mediaTimerRef.current = next;
-      setMediaTimerStateInternal(next);
+      const phase =
+        next?.isRunning && next.mode === 'pomodoro' ? next.phase : null;
+      if (phase !== pomodoroPhaseRef.current) {
+        pomodoroPhaseRef.current = phase;
+        setActivePomodoroPhase(phase);
+      }
+      if (!suppressMediaSessionRef.current) {
+        syncMediaPositionState(next, isPlayingRef.current);
+      }
     },
     [],
   );
@@ -434,10 +456,6 @@ export function useAudioEngine(
   }, [start, stop, nextVariation, applyMode, suppressMediaSession]);
 
   const activeArtworkUrl = artworkUrl ?? manualArtworkUrl;
-  const activePomodoroPhase: 'work' | 'break' | null =
-    mediaTimer?.isRunning && mediaTimer.mode === 'pomodoro'
-      ? mediaTimer.phase
-      : null;
 
   // Keep MediaMetadata calm & stable (skipped when mixing under other apps on iOS so Spotify stays in control)
   useEffect(() => {
@@ -485,8 +503,13 @@ export function useAudioEngine(
   // Sync Lock Screen timer scrubber / LIVE state right after playbackState & metadata updates
   useEffect(() => {
     if (suppressMediaSession) return;
-    syncMediaPositionState(mediaTimer, telemetry.isPlaying);
-  }, [suppressMediaSession, mediaTimer, telemetry.isPlaying, config.mode]);
+    syncMediaPositionState(mediaTimerRef.current, telemetry.isPlaying);
+  }, [
+    suppressMediaSession,
+    activePomodoroPhase,
+    telemetry.isPlaying,
+    config.mode,
+  ]);
 
   // Re-assert LIVE / timer MediaSession position whenever keep-alive clip wraps or app returns to foreground
   useEffect(() => {

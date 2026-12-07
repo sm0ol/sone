@@ -15,7 +15,14 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let onQuit: () -> Void
 
     private var animTimer: Timer?
-    private var phase: Double = 0
+    private static let frameCount = 26
+    private var frameIndex = 0
+    private lazy var standardFrames = makePlayingFrames(pure: false)
+    private lazy var pureFrames = makePlayingFrames(pure: true)
+    private lazy var pausedStandard = renderWaveIcon(playing: false, phase: 0, pure: false)
+    private lazy var pausedPure = renderWaveIcon(playing: false, phase: 0, pure: true)
+    private var lastIcon: (Bool, Bool, Int)?
+    private var screensAsleep = false
     private var lastTitle: String = ""
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
@@ -72,6 +79,25 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             button.toolTip = "Sone — Click for quick controls, right-click for preferences"
         }
 
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(screensDidSleep(_:)), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(screensDidWake(_:)), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        refreshAppearance()
+    }
+
+    func shutdown() {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        stopAnimation()
+        closePopover()
+    }
+
+    @objc private func screensDidSleep(_ notification: Notification) {
+        screensAsleep = true
+        stopAnimation()
+    }
+
+    @objc private func screensDidWake(_ notification: Notification) {
+        screensAsleep = false
         refreshAppearance()
     }
 
@@ -82,6 +108,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     func closePopover() {
+        if state.isPopoverVisible { state.isPopoverVisible = false }
         removeDismissMonitors()
         if popover.isShown {
             popover.performClose(nil)
@@ -89,6 +116,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        if state.isPopoverVisible { state.isPopoverVisible = false }
         removeDismissMonitors()
     }
 
@@ -135,31 +163,48 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func syncAnimationLoop() {
-        if state.isPlaying {
-            if animTimer == nil {
-                let timer = Timer(timeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self else { return }
-                        self.phase += 0.24
-                        if self.phase > Double.pi * 200 {
-                            self.phase = 0
-                        }
-                        self.updateButtonImage()
-                    }
-                }
-                RunLoop.main.add(timer, forMode: .common)
-                animTimer = timer
+        guard state.isPlaying, !screensAsleep else {
+            stopAnimation()
+            if !state.isPlaying { frameIndex = 0 }
+            return
+        }
+        guard animTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 15.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.frameIndex = (self.frameIndex + 1) % Self.frameCount
+                self.updateButtonImage()
             }
-        } else {
-            animTimer?.invalidate()
-            animTimer = nil
-            phase = 0
+        }
+        timer.tolerance = 0.02
+        RunLoop.main.add(timer, forMode: .common)
+        animTimer = timer
+    }
+
+    private func stopAnimation() {
+        animTimer?.invalidate()
+        animTimer = nil
+    }
+
+    private func makePlayingFrames(pure: Bool) -> [NSImage] {
+        (0..<Self.frameCount).map { index in
+            let phase = Double(index) * 2 * .pi / Double(Self.frameCount)
+            return renderWaveIcon(playing: true, phase: phase, pure: pure)
         }
     }
 
     private func updateButtonImage() {
         guard let button = statusItem.button else { return }
-        button.image = renderWaveIcon(playing: state.isPlaying, phase: phase, pure: state.mode == .pure)
+        let playing = state.isPlaying
+        let pure = state.mode == .pure
+        let icon = (playing, pure, frameIndex)
+        if let lastIcon, icon == lastIcon { return }
+        if playing {
+            button.image = pure ? pureFrames[frameIndex] : standardFrames[frameIndex]
+        } else {
+            button.image = pure ? pausedPure : pausedStandard
+        }
+        lastIcon = icon
     }
 
     private func updateButtonTitle() {
@@ -187,51 +232,56 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         }
     }
 
-    /// Crisp vector CoreGraphics template wave (22x16 pt) — auto-adapts to Light/Dark menu bars.
+    /// Retina-resolution CoreGraphics template wave (22x16 pt) — auto-adapts to Light/Dark menu bars.
     private func renderWaveIcon(playing: Bool, phase: Double, pure: Bool) -> NSImage {
         let size = NSSize(width: 22, height: 16)
-        let img = NSImage(size: size, flipped: false) { rect in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            ctx.setStrokeColor(NSColor.black.cgColor)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            ctx.setLineWidth(playing ? 1.55 : 1.25)
+        let scale: CGFloat = 2
+        guard let ctx = CGContext(
+            data: nil, width: Int(size.width * scale), height: Int(size.height * scale),
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return NSImage(size: size) }
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.setStrokeColor(NSColor.black.cgColor)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.setLineWidth(playing ? 1.55 : 1.25)
 
-            let path = CGMutablePath()
-            let left: CGFloat = 1.5
-            let right: CGFloat = rect.width - 1.5
-            let span = right - left
-            let midY = rect.height * 0.5
-            let steps = 44
+        let path = CGMutablePath()
+        let left: CGFloat = 1.5
+        let right: CGFloat = size.width - 1.5
+        let span = right - left
+        let midY = size.height * 0.5
+        let steps = 44
 
-            for i in 0...steps {
-                let u = Double(i) / Double(steps)
-                let x = left + CGFloat(u) * span
-                let env = sin(u * .pi)
-                let amp: Double
-                let freq: Double
+        for i in 0...steps {
+            let u = Double(i) / Double(steps)
+            let x = left + CGFloat(u) * span
+            let env = sin(u * .pi)
+            let amp: Double
+            let freq: Double
 
-                if pure {
-                    amp = playing ? 1.8 : 0.9
-                    freq = 1.0
-                } else {
-                    let damp = exp(-u * 0.65)
-                    amp = (playing ? 5.2 : 4.2) * damp
-                    freq = 2.15
-                }
-
-                let y = midY + CGFloat(sin(u * freq * .pi * 2.0 - phase) * env * amp)
-                if i == 0 {
-                    path.move(to: CGPoint(x: x, y: y))
-                } else {
-                    path.addLine(to: CGPoint(x: x, y: y))
-                }
+            if pure {
+                amp = playing ? 1.8 : 0.9
+                freq = 1.0
+            } else {
+                let damp = exp(-u * 0.65)
+                amp = (playing ? 5.2 : 4.2) * damp
+                freq = 2.15
             }
 
-            ctx.addPath(path)
-            ctx.strokePath()
-            return true
+            let y = midY + CGFloat(sin(u * freq * .pi * 2.0 - phase) * env * amp)
+            if i == 0 {
+                path.move(to: CGPoint(x: x, y: y))
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
         }
+
+        ctx.addPath(path)
+        ctx.strokePath()
+        guard let bitmap = ctx.makeImage() else { return NSImage(size: size) }
+        let img = NSImage(cgImage: bitmap, size: size)
         img.isTemplate = true
         return img
     }
@@ -254,6 +304,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         } else {
             // Do NOT call NSApp.activate here — keeps the main Sone window undisturbed until "Open" is clicked!
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            state.isPopoverVisible = popover.isShown
             installDismissMonitors()
         }
     }

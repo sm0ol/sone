@@ -11,6 +11,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: false,
+      // Manifest icons are fetched on demand; do not add the PNGs to the precache manifest.
+      includeManifestIcons: false,
       manifest: {
         id: '/',
         name: 'Sone',
@@ -81,28 +83,62 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Eagerly precache core app shell + lightweight instrument micro-samples (~730 KB).
-        // Larger atmosphere beds and pressings runtime-cache on first play via CacheFirst
-        // so Phase 2 sample packs (8–12 MB+) never bloat SW install time or precache limits.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,mp3,m4a,ogg,wav,json}'],
-        globIgnores: ['og/**', 'samples/atmosphere/**', 'pressings/**/*.{mp3,m4a,ogg,wav}'],
+        // Precache only the app shell (JS, CSS, HTML, SVG, fonts, JSON manifests).
+        // PNG icons, OG cards, and every audio file are fetched on demand and runtime-cached
+        // below, so a new deploy never re-downloads megabytes of unchanged audio at SW install.
+        globPatterns: ['**/*.{js,css,html,svg,woff2,json}'],
+        globIgnores: [
+          '_routes.json',
+          'og/**',
+          'samples/**/*.{mp3,m4a,ogg,wav}',
+          'pressings/**/*.{mp3,m4a,ogg,wav}',
+        ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        // Inline the Workbox runtime into sw.js so no separate workbox-*.js file is deployed.
+        inlineWorkboxRuntime: true,
         cleanupOutdatedCaches: true,
         skipWaiting: true,
         clientsClaim: true,
+        // An installed PWA must never answer these paths with the index.html app shell.
+        navigateFallbackDenylist: [
+          /^\/api\//,
+          /^\/og\//,
+          /^\/samples\//,
+          /^\/pressings\//,
+          /^\/assets\//,
+          /^\/(?:sitemap\.xml|robots\.txt|llms\.txt|sw\.js|manifest\.webmanifest|favicon\.ico|icon\.svg|apple-touch-icon\.png|pwa-192\.png|pwa-512\.png)(?:\?|$)/,
+        ],
         runtimeCaching: [
           {
-            urlPattern: /\/(?:samples|pressings)\/.*\.(?:mp3|m4a|ogg|wav)$/i,
+            // Short instrument micro-samples: whole-file fetches, no Range support needed.
+            // Workbox matches a RegExp against a cross-origin URL only when the match
+            // starts at index 0, so these path-only patterns match same-origin requests only.
+            urlPattern: /\/samples\/(?!atmosphere\/)[^?#]+\.(?:mp3|m4a|ogg|wav)(?:\?.*)?$/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'sone-audio-samples-v1',
-              rangeRequests: true,
+              cacheName: 'sone-instrument-samples-v2',
               cacheableResponse: {
-                statuses: [0, 200],
+                statuses: [200],
               },
               expiration: {
-                maxEntries: 128,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
+                maxEntries: 400,
+                purgeOnQuotaError: true,
+              },
+            },
+          },
+          {
+            // Long atmosphere beds and pressings: media elements may send Range requests.
+            urlPattern: /\/(?:samples\/atmosphere|pressings)\/[^?#]+\.(?:mp3|m4a|ogg|wav)(?:\?.*)?$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'sone-atmosphere-v2',
+              rangeRequests: true,
+              cacheableResponse: {
+                statuses: [200],
+              },
+              expiration: {
+                maxEntries: 64,
+                purgeOnQuotaError: true,
               },
             },
           },

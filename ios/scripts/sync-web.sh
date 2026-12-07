@@ -41,9 +41,9 @@ rm -rf "$WEB_DIST"
 mkdir -p "$WEB_DIST"
 cp -R "$ROOT_DIR/dist/." "$WEB_DIST/"
 
-# Remove browser-only service worker & OG share cards from native iOS bundle
+# Remove browser-only service worker, Cloudflare Pages config & OG share cards from native iOS bundle
 rm -rf "$WEB_DIST/og"
-rm -f "$WEB_DIST/sw.js" "$WEB_DIST/workbox-"*.js
+rm -f "$WEB_DIST/sw.js" "$WEB_DIST/workbox-"*.js "$WEB_DIST/_routes.json" "$WEB_DIST/_headers"
 
 echo "3/3 Ensuring 1024x1024 Sone AppIcon.png..."
 if [[ ! -f "$ICON_DST" ]]; then

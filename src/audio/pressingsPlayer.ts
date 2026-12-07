@@ -92,6 +92,7 @@ export class PressingsPlayer {
   private abortController: AbortController | null = null;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
   private playSeq = 0;
+  private playRequested = false;
   private disposed = false;
 
   constructor(ctx: AudioContext) {
@@ -197,17 +198,18 @@ export class PressingsPlayer {
 
     const audio = this.ensureMediaElement();
     if (!audio) return false;
+    this.playRequested = true;
 
     const resolvedUrl = resolvePressingUrl(track.url);
     try {
-      if (audio.src !== resolvedUrl) {
+      if (audio.getAttribute('src') !== resolvedUrl) {
         audio.src = resolvedUrl;
         audio.load();
       }
       await audio.play();
 
       if (seq !== this.playSeq || this.disposed) {
-        audio.pause();
+        if (!this.playRequested) audio.pause();
         return false;
       }
 
@@ -219,6 +221,7 @@ export class PressingsPlayer {
     } catch {
       // Graceful offline/CORS fallback so built-in generative synth stays seamless
       if (seq === this.playSeq) {
+        this.playRequested = false;
         this.activeTrack = null;
         this.streaming = false;
         smoothParam(this.outputNode.gain, 0, this.ctx.currentTime, 0.05);
@@ -230,6 +233,7 @@ export class PressingsPlayer {
   stop(fadeSec = 0.35): void {
     if (this.disposed) return;
     this.playSeq++;
+    this.playRequested = false;
     this.streaming = false;
     this.activeTrack = null;
     this.clearStopTimer();
@@ -237,6 +241,11 @@ export class PressingsPlayer {
     const tau = clamp(fadeSec / 3, 0.03, 0.4);
     smoothParam(this.outputNode.gain, 0, this.ctx.currentTime, tau);
 
+    if (!this.audioEl) return;
+    if (fadeSec <= 0) {
+      this.audioEl.pause();
+      return;
+    }
     const delayMs = Math.max(80, Math.round(fadeSec * 1000) + 60);
     this.stopTimer = setTimeout(() => {
       this.stopTimer = null;
@@ -254,6 +263,7 @@ export class PressingsPlayer {
     if (this.disposed) return;
     this.disposed = true;
     this.playSeq++;
+    this.playRequested = false;
     this.streaming = false;
     this.activeTrack = null;
     this.clearStopTimer();

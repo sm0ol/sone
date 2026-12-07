@@ -4,7 +4,7 @@ import type {
   BinauralDeliveryMode,
   BinauralToneStyle,
 } from '../types/audio';
-import { clamp, computeHarmonicCarrierHz, smoothParam } from './utils';
+import { clamp, computeHarmonicCarrierHz, FadeRetirement, smoothParam, startSine, stopSource } from './utils';
 
 export interface BinauralStateSnapshot {
   leftEarHz: number;
@@ -134,18 +134,12 @@ export class BinauralEngine {
   private readonly ctx: AudioContext;
 
   // Primary pure sine oscillators (strictly isolated L/R)
-  private readonly leftOsc: OscillatorNode;
-  private readonly rightOsc: OscillatorNode;
 
   // Velvet sub-octave harmonic bed oscillators (strictly isolated L/2 and R/2)
-  private readonly leftSubOsc: OscillatorNode;
-  private readonly rightSubOsc: OscillatorNode;
   private readonly leftSubGain: GainNode;
   private readonly rightSubGain: GainNode;
 
   // Strictly isolated uncorrelated L/R pink-velvet warmth cushion (300-540 Hz)
-  private readonly leftMaskSrc: AudioBufferSourceNode;
-  private readonly rightMaskSrc: AudioBufferSourceNode;
   private readonly leftMaskHp1: BiquadFilterNode;
   private readonly leftMaskHp2: BiquadFilterNode;
   private readonly rightMaskHp1: BiquadFilterNode;
@@ -164,20 +158,22 @@ export class BinauralEngine {
 
   // Dual-irrational organic velvet breathing drift (applied equally to L & R without mixing)
   private readonly breathGain: GainNode;
-  private readonly breathLfoA: OscillatorNode;
   private readonly breathLfoADepth: GainNode;
-  private readonly breathLfoB: OscillatorNode;
   private readonly breathLfoBDepth: GainNode;
 
   // Speaker-safe Isochronic pulse VCA (transparent 1.0 in binaural mode; velvety sine pulse on speakers)
   private readonly isoGain: GainNode;
-  private readonly isoLfo: OscillatorNode;
   private readonly isoLfoDepth: GainNode;
 
   // Master binaural output gain
   private readonly outputGain: GainNode;
 
-  private started = false;
+  private carriers: [OscillatorNode, OscillatorNode] | null = null;
+  private velvet: [OscillatorNode, OscillatorNode, ...AudioScheduledSourceNode[]] | null = null;
+  private isoLfo: OscillatorNode | null = null;
+  private readonly carrierRetirement = new FadeRetirement(() => this.retireSources());
+  private readonly velvetRetirement = new FadeRetirement(() => this.retireVelvet());
+  private readonly isoRetirement = new FadeRetirement(() => this.retireIso());
   private disposed = false;
   private active = false;
   private autoTuck = false;
@@ -207,18 +203,6 @@ export class BinauralEngine {
   constructor(ctx: AudioContext) {
     this.ctx = ctx;
 
-    this.leftOsc = ctx.createOscillator();
-    this.leftOsc.type = 'sine';
-
-    this.rightOsc = ctx.createOscillator();
-    this.rightOsc.type = 'sine';
-
-    this.leftSubOsc = ctx.createOscillator();
-    this.leftSubOsc.type = 'sine';
-
-    this.rightSubOsc = ctx.createOscillator();
-    this.rightSubOsc.type = 'sine';
-
     this.leftSubGain = ctx.createGain();
     this.leftSubGain.gain.value = VELVET_SUB_GAIN;
     this.leftSubGain.channelCount = 1;
@@ -228,15 +212,6 @@ export class BinauralEngine {
     this.rightSubGain.gain.value = VELVET_SUB_GAIN;
     this.rightSubGain.channelCount = 1;
     this.rightSubGain.channelCountMode = 'explicit';
-
-    // Independent mutually-prime pink-velvet cushions (7.1s L, 8.3s R)
-    this.leftMaskSrc = ctx.createBufferSource();
-    this.leftMaskSrc.buffer = createIndependentPinkBuffer(ctx, 7.1, 0x31415926);
-    this.leftMaskSrc.loop = true;
-
-    this.rightMaskSrc = ctx.createBufferSource();
-    this.rightMaskSrc.buffer = createIndependentPinkBuffer(ctx, 8.3, 0x27182818);
-    this.rightMaskSrc.loop = true;
 
     const makeMaskHp = (): BiquadFilterNode => {
       const f = ctx.createBiquadFilter();
@@ -301,23 +276,13 @@ export class BinauralEngine {
     this.breathGain.channelCountMode = 'explicit';
     this.breathGain.channelInterpretation = 'speakers';
 
-    this.breathLfoA = ctx.createOscillator();
-    this.breathLfoA.type = 'sine';
-    this.breathLfoA.frequency.value = 0.043;
-
     this.breathLfoADepth = ctx.createGain();
     this.breathLfoADepth.gain.value = VELVET_BREATH_DEPTH_A;
-
-    this.breathLfoB = ctx.createOscillator();
-    this.breathLfoB.type = 'sine';
-    this.breathLfoB.frequency.value = 0.067;
 
     this.breathLfoBDepth = ctx.createGain();
     this.breathLfoBDepth.gain.value = VELVET_BREATH_DEPTH_B;
 
-    this.breathLfoA.connect(this.breathLfoADepth);
     this.breathLfoADepth.connect(this.breathGain.gain);
-    this.breathLfoB.connect(this.breathLfoBDepth);
     this.breathLfoBDepth.connect(this.breathGain.gain);
 
     // Speaker-safe Isochronic pulse VCA
@@ -327,14 +292,9 @@ export class BinauralEngine {
     this.isoGain.channelCountMode = 'explicit';
     this.isoGain.channelInterpretation = 'speakers';
 
-    this.isoLfo = ctx.createOscillator();
-    this.isoLfo.type = 'sine';
-    this.isoLfo.frequency.value = 14;
-
     this.isoLfoDepth = ctx.createGain();
     this.isoLfoDepth.gain.value = 0;
 
-    this.isoLfo.connect(this.isoLfoDepth);
     this.isoLfoDepth.connect(this.isoGain.gain);
 
     // Master stereo output gain
@@ -345,10 +305,7 @@ export class BinauralEngine {
     this.outputGain.channelInterpretation = 'speakers';
 
     // Wire strictly isolated Left channel -> merger input 0
-    this.leftOsc.connect(this.leftChannelGain);
-    this.leftSubOsc.connect(this.leftSubGain);
     this.leftSubGain.connect(this.leftChannelGain);
-    this.leftMaskSrc.connect(this.leftMaskHp1);
     this.leftMaskHp1.connect(this.leftMaskHp2);
     this.leftMaskHp2.connect(this.leftMaskGain);
     this.leftMaskGain.connect(this.leftChannelGain);
@@ -356,10 +313,7 @@ export class BinauralEngine {
     this.leftFilter.connect(this.merger, 0, 0);
 
     // Wire strictly isolated Right channel -> merger input 1
-    this.rightOsc.connect(this.rightChannelGain);
-    this.rightSubOsc.connect(this.rightSubGain);
     this.rightSubGain.connect(this.rightChannelGain);
-    this.rightMaskSrc.connect(this.rightMaskHp1);
     this.rightMaskHp1.connect(this.rightMaskHp2);
     this.rightMaskHp2.connect(this.rightMaskGain);
     this.rightMaskGain.connect(this.rightChannelGain);
@@ -392,36 +346,40 @@ export class BinauralEngine {
     this.autoTuck = autoTuck;
     this.active = true;
 
-    const { leftEarHz, rightEarHz } = this.computeFrequencies();
-    const now = this.ctx.currentTime;
-
-    if (!this.started) {
-      this.leftOsc.frequency.setValueAtTime(leftEarHz, now);
-      this.rightOsc.frequency.setValueAtTime(rightEarHz, now);
-      this.leftSubOsc.frequency.setValueAtTime(leftEarHz * 0.5, now);
-      this.rightSubOsc.frequency.setValueAtTime(rightEarHz * 0.5, now);
-      this.outputGain.gain.setValueAtTime(0, now);
-
-      this.leftOsc.start(now);
-      this.rightOsc.start(now);
-      this.leftSubOsc.start(now);
-      this.rightSubOsc.start(now);
-      this.leftMaskSrc.start(now);
-      this.rightMaskSrc.start(now);
-      this.breathLfoA.start(now);
-      this.breathLfoB.start(now);
-      this.isoLfo.start(now);
-      this.started = true;
-    }
-
     this.applyParameters(0.06);
   }
 
-  stop(): void {
+  stop(immediate = false): void {
     if (this.disposed) return;
     this.active = false;
-    const now = this.ctx.currentTime;
-    smoothParam(this.outputGain.gain, 0, now, 0.045);
+    this.applyParameters(0.045);
+    if (immediate) this.carrierRetirement.finish();
+  }
+
+  private retireVelvet(): void {
+    this.velvet?.forEach(stopSource);
+    this.velvet = null;
+  }
+
+  private retireIso(): void {
+    if (this.isoLfo) stopSource(this.isoLfo);
+    this.isoLfo = null;
+  }
+
+  private retireSources(): void {
+    this.carriers?.forEach(stopSource);
+    this.carriers = null;
+    this.velvetRetirement.finish();
+    this.isoRetirement.finish();
+  }
+
+  private startMask(duration: number, seed: number, dest: AudioNode, now: number): AudioBufferSourceNode {
+    const source = this.ctx.createBufferSource();
+    source.buffer = createIndependentPinkBuffer(this.ctx, duration, seed);
+    source.loop = true;
+    source.connect(dest);
+    source.start(now);
+    return source;
   }
 
   update(config: BinauralConfig, musicalRootHz?: number, autoTuck?: boolean): void {
@@ -461,7 +419,7 @@ export class BinauralEngine {
    * while preserving exact beatHz.
    */
   stepEvolution(elapsedSec: number): void {
-    if (this.disposed || !this.active || !this.started) return;
+    if (this.disposed || !this.active || !this.carriers) return;
     const safeSec = Math.max(0, Number.isFinite(elapsedSec) ? elapsedSec : 0);
     const nextSlot = Math.floor(safeSec / CARRIER_DRIFT_INTERVAL_SEC);
     if (nextSlot === this.carrierDriftSlot) return;
@@ -526,11 +484,47 @@ export class BinauralEngine {
     const isVelvet = style === 'velvet';
     const isIsochronic = activeDeliveryMode === 'isochronic';
 
-    // Smoothly ramp primary and sub-octave oscillators (strictly L/2 and R/2)
-    smoothParam(this.leftOsc.frequency, leftEarHz, now, timeConstant);
-    smoothParam(this.rightOsc.frequency, rightEarHz, now, timeConstant);
-    smoothParam(this.leftSubOsc.frequency, leftEarHz * 0.5, now, timeConstant);
-    smoothParam(this.rightSubOsc.frequency, rightEarHz * 0.5, now, timeConstant);
+    const normVol = clamp(this.config.volume, 0, 1);
+    if (!this.active || !this.config.enabled || normVol <= 0.001) {
+      if (this.carriers) {
+        smoothParam(this.outputGain.gain, 0, now, 0.045);
+        this.carrierRetirement.schedule(300);
+      }
+      return;
+    }
+
+    this.carrierRetirement.cancel();
+    this.carriers ??= [
+      startSine(this.ctx, leftEarHz, this.leftChannelGain, now),
+      startSine(this.ctx, rightEarHz, this.rightChannelGain, now),
+    ];
+    smoothParam(this.carriers[0].frequency, leftEarHz, now, timeConstant);
+    smoothParam(this.carriers[1].frequency, rightEarHz, now, timeConstant);
+
+    if (isVelvet) {
+      this.velvetRetirement.cancel();
+      this.velvet ??= [
+        startSine(this.ctx, leftEarHz * 0.5, this.leftSubGain, now),
+        startSine(this.ctx, rightEarHz * 0.5, this.rightSubGain, now),
+        this.startMask(7.1, 0x31415926, this.leftMaskHp1, now),
+        this.startMask(8.3, 0x27182818, this.rightMaskHp1, now),
+        startSine(this.ctx, 0.043, this.breathLfoADepth, now),
+        startSine(this.ctx, 0.067, this.breathLfoBDepth, now),
+      ];
+    } else if (this.velvet) {
+      this.velvetRetirement.schedule(530);
+    }
+    if (this.velvet) {
+      smoothParam(this.velvet[0].frequency, leftEarHz * 0.5, now, timeConstant);
+      smoothParam(this.velvet[1].frequency, rightEarHz * 0.5, now, timeConstant);
+    }
+
+    if (isIsochronic) {
+      this.isoRetirement.cancel();
+      this.isoLfo ??= startSine(this.ctx, activeBeatHz, this.isoLfoDepth, now);
+    } else if (this.isoLfo) {
+      this.isoRetirement.schedule(460);
+    }
 
     // Speaker-safe Isochronic pulse envelope (transparent 1.0 when in true binaural mode)
     const isoDepth = isIsochronic
@@ -539,7 +533,7 @@ export class BinauralEngine {
         : ISO_PURE_DEPTH
       : 0;
     const isoBase = 1 - isoDepth;
-    smoothParam(this.isoLfo.frequency, activeBeatHz, now, timeConstant);
+    if (this.isoLfo) smoothParam(this.isoLfo.frequency, activeBeatHz, now, timeConstant);
     smoothParam(this.isoGain.gain, isoBase, now, 0.08);
     smoothParam(this.isoLfoDepth.gain, isoDepth, now, 0.08);
 
@@ -560,14 +554,10 @@ export class BinauralEngine {
     smoothParam(this.breathLfoBDepth.gain, breathB, now, 0.08);
 
     // Silkier logarithmic gain curve (normVol^1.85) so low settings tuck delicately beneath music
-    const normVol = clamp(this.config.volume, 0, 1);
     const tuckMul = this.autoTuck ? AUTO_TUCK_GAIN : 1;
     const styleNorm = isVelvet ? 0.96 : 1.0;
     const isoNorm = isIsochronic ? 1.12 : 1.0;
-    const targetGain =
-      this.active && this.config.enabled
-        ? 0.2 * Math.pow(normVol, 1.85) * tuckMul * styleNorm * isoNorm
-        : 0;
+    const targetGain = 0.2 * Math.pow(normVol, 1.85) * tuckMul * styleNorm * isoNorm;
 
     smoothParam(this.outputGain.gain, targetGain, now, timeConstant);
   }
@@ -577,30 +567,10 @@ export class BinauralEngine {
     this.disposed = true;
     this.active = false;
 
-    if (this.started) {
-      try {
-        this.leftOsc.stop();
-        this.rightOsc.stop();
-        this.leftSubOsc.stop();
-        this.rightSubOsc.stop();
-        this.leftMaskSrc.stop();
-        this.rightMaskSrc.stop();
-        this.breathLfoA.stop();
-        this.breathLfoB.stop();
-        this.isoLfo.stop();
-      } catch {
-        // Oscillators may already be stopped
-      }
-    }
+    this.carrierRetirement.finish();
 
-    this.leftOsc.disconnect();
-    this.rightOsc.disconnect();
-    this.leftSubOsc.disconnect();
-    this.rightSubOsc.disconnect();
     this.leftSubGain.disconnect();
     this.rightSubGain.disconnect();
-    this.leftMaskSrc.disconnect();
-    this.rightMaskSrc.disconnect();
     this.leftMaskHp1.disconnect();
     this.leftMaskHp2.disconnect();
     this.rightMaskHp1.disconnect();
@@ -612,12 +582,9 @@ export class BinauralEngine {
     this.leftFilter.disconnect();
     this.rightFilter.disconnect();
     this.merger.disconnect();
-    this.breathLfoA.disconnect();
     this.breathLfoADepth.disconnect();
-    this.breathLfoB.disconnect();
     this.breathLfoBDepth.disconnect();
     this.breathGain.disconnect();
-    this.isoLfo.disconnect();
     this.isoLfoDepth.disconnect();
     this.isoGain.disconnect();
     this.outputGain.disconnect();

@@ -10,6 +10,10 @@ import {
   createSeamlessStereoBuffer,
   createStereoPannerPool,
   smoothParam,
+  FadeRetirement,
+  ScheduledVoices,
+  startSine,
+  stopSource,
   type StereoPannerPool,
 } from './utils';
 
@@ -17,8 +21,11 @@ interface BufferNoiseChannel {
   key: Exclude<AtmosphereKey, 'bowl'>;
   sourceA: AudioBufferSourceNode | null;
   sourceB: AudioBufferSourceNode | null;
-  layerAGain: GainNode;
-  layerBGain: GainNode;
+  layerAGain: GainNode | null;
+  layerBGain: GainNode | null;
+  layerTargetA: AudioNode;
+  layerTargetB: AudioNode;
+  lfos?: OscillatorNode[];
   gain: GainNode;
   bufferA: AudioBuffer | null;
   bufferB: AudioBuffer | null;
@@ -29,7 +36,7 @@ interface BufferNoiseChannel {
   activeLayer: 'A' | 'B';
   nextHopTime: number;
   fadeEndTime: number;
-  onStartExtra?: (now: number) => void;
+  startLfos?: (now: number) => OscillatorNode[];
 }
 
 // Precomputed 64-point equal-power crossfade curves (cos² + sin² === 1.000 at every sample)
@@ -305,7 +312,9 @@ export class NoiseMixer {
 
   private readonly channels: Record<Exclude<AtmosphereKey, 'bowl'>, BufferNoiseChannel>;
   private readonly extraNodes: AudioNode[] = [];
-  private readonly lfos: OscillatorNode[] = [];
+  private readonly retirements = new Map<AtmosphereKey, FadeRetirement>();
+  private readonly inactiveBuffers = new Set<BufferNoiseChannel>();
+  private readonly events = new ScheduledVoices();
 
   // Shared zero-allocation spatial panner pool & micro-noise burst buffer for Poisson nature events
   private readonly eventBus: GainNode;
@@ -317,13 +326,6 @@ export class NoiseMixer {
   private nextThunderRollTime = 0;
 
   // Lazy start flags for channel-specific LFOs & real CC0 atmosphere recording states
-  private brownLfosStarted = false;
-  private pinkLfosStarted = false;
-  private whiteLfosStarted = false;
-  private rainLfosStarted = false;
-  private vinylLfosStarted = false;
-  private windLfosStarted = false;
-  private wavesLfosStarted = false;
   private readonly sampleStates: Record<SampledAtmosphereKey, AtmosphereSampleState> = {
     fire: 'idle',
     rain: 'idle',
@@ -386,11 +388,10 @@ export class NoiseMixer {
   private readonly bowlGain: GainNode;
   private readonly bowlSwellGain: GainNode;
   private readonly bowlFilter: BiquadFilterNode;
-  private readonly bowlSwellLfo: OscillatorNode;
   private readonly bowlSwellDepth: GainNode;
-  private readonly bowlSwellLfoB: OscillatorNode;
   private readonly bowlSwellDepthB: GainNode;
   private readonly bowlVoices: BowlOscVoice[] = [];
+  private bowlLfos: OscillatorNode[] = [];
   private bowlStarted = false;
 
   private running = false;
@@ -416,30 +417,21 @@ export class NoiseMixer {
     this.eventPannerPool = createStereoPannerPool(ctx, this.eventBus, 0.58, 9);
     this.eventNoiseBuffer = this.buildEventNoiseBuffer();
 
-    const makeLayerPair = (
-      target: AudioNode,
-      panSpread = 0
-    ): { layerAGain: GainNode; layerBGain: GainNode } => {
-      const layerAGain = ctx.createGain();
-      layerAGain.gain.value = 1;
-      const layerBGain = ctx.createGain();
-      layerBGain.gain.value = 0;
+    const makeLayerPair = (target: AudioNode, panSpread = 0) => {
+      let layerTargetA = target;
+      let layerTargetB = target;
       if (panSpread > 0.001) {
         const panA = ctx.createStereoPanner();
         panA.pan.value = -panSpread;
         const panB = ctx.createStereoPanner();
         panB.pan.value = panSpread;
-        layerAGain.connect(panA);
         panA.connect(target);
-        layerBGain.connect(panB);
         panB.connect(target);
-        this.extraNodes.push(layerAGain, layerBGain, panA, panB);
-      } else {
-        layerAGain.connect(target);
-        layerBGain.connect(target);
-        this.extraNodes.push(layerAGain, layerBGain);
+        this.extraNodes.push(panA, panB);
+        layerTargetA = panA;
+        layerTargetB = panB;
       }
-      return { layerAGain, layerBGain };
+      return { layerAGain: null, layerBGain: null, layerTargetA, layerTargetB };
     };
 
     // 1. Brown Noise: warm low-shelf tilt + silky 24 dB/oct dual-LP + irrational dual-LFO cabin breath/pan
@@ -460,27 +452,15 @@ export class NoiseMixer {
     brownFilter2.Q.value = 0.58;
     const brownSwellGain = ctx.createGain();
     brownSwellGain.gain.value = 0.97;
-    const brownSwellLfo = ctx.createOscillator();
-    brownSwellLfo.type = 'sine';
-    brownSwellLfo.frequency.value = 0.059;
     const brownSwellDepth = ctx.createGain();
     brownSwellDepth.gain.value = 0.04;
-    brownSwellLfo.connect(brownSwellDepth);
     brownSwellDepth.connect(brownSwellGain.gain);
-    const brownSwellLfo2 = ctx.createOscillator();
-    brownSwellLfo2.type = 'sine';
-    brownSwellLfo2.frequency.value = 0.097; // Mutually irrational companion
     const brownSwellDepth2 = ctx.createGain();
     brownSwellDepth2.gain.value = 0.025;
-    brownSwellLfo2.connect(brownSwellDepth2);
     brownSwellDepth2.connect(brownSwellGain.gain);
     const brownPanner = ctx.createStereoPanner();
-    const brownPanLfo = ctx.createOscillator();
-    brownPanLfo.type = 'sine';
-    brownPanLfo.frequency.value = 0.041;
     const brownPanDepth = ctx.createGain();
     brownPanDepth.gain.value = 0.09;
-    brownPanLfo.connect(brownPanDepth);
     brownPanDepth.connect(brownPanner.pan);
     brownGain.connect(brownTiltShelf);
     brownTiltShelf.connect(brownFilter);
@@ -505,7 +485,6 @@ export class NoiseMixer {
       brownPanner,
       brownPanDepth
     );
-    this.lfos.push(brownSwellLfo, brownSwellLfo2, brownPanLfo);
 
     // 2. Pink Noise: dedicated sweepable velvet LP + slow breath/pan
     const pinkGain = ctx.createGain();
@@ -517,20 +496,12 @@ export class NoiseMixer {
     pinkLp.Q.value = 0.55;
     const pinkSwellGain = ctx.createGain();
     pinkSwellGain.gain.value = 0.97;
-    const pinkSwellLfo = ctx.createOscillator();
-    pinkSwellLfo.type = 'sine';
-    pinkSwellLfo.frequency.value = 0.067;
     const pinkSwellDepth = ctx.createGain();
     pinkSwellDepth.gain.value = 0.05;
-    pinkSwellLfo.connect(pinkSwellDepth);
     pinkSwellDepth.connect(pinkSwellGain.gain);
     const pinkPanner = ctx.createStereoPanner();
-    const pinkPanLfo = ctx.createOscillator();
-    pinkPanLfo.type = 'sine';
-    pinkPanLfo.frequency.value = 0.047;
     const pinkPanDepth = ctx.createGain();
     pinkPanDepth.gain.value = 0.09;
-    pinkPanLfo.connect(pinkPanDepth);
     pinkPanDepth.connect(pinkPanner.pan);
     pinkGain.connect(pinkLp);
     pinkLp.connect(pinkSwellGain);
@@ -547,7 +518,6 @@ export class NoiseMixer {
       pinkPanner,
       pinkPanDepth
     );
-    this.lfos.push(pinkSwellLfo, pinkPanLfo);
 
     // 3. White Noise: silky soft air masking (220 Hz HP + sweepable LP + slow breath/pan)
     const whiteGain = ctx.createGain();
@@ -563,20 +533,12 @@ export class NoiseMixer {
     whiteLp.Q.value = 0.55;
     const whiteSwellGain = ctx.createGain();
     whiteSwellGain.gain.value = 0.97;
-    const whiteSwellLfo = ctx.createOscillator();
-    whiteSwellLfo.type = 'sine';
-    whiteSwellLfo.frequency.value = 0.073;
     const whiteSwellDepth = ctx.createGain();
     whiteSwellDepth.gain.value = 0.05;
-    whiteSwellLfo.connect(whiteSwellDepth);
     whiteSwellDepth.connect(whiteSwellGain.gain);
     const whitePanner = ctx.createStereoPanner();
-    const whitePanLfo = ctx.createOscillator();
-    whitePanLfo.type = 'sine';
-    whitePanLfo.frequency.value = 0.043;
     const whitePanDepth = ctx.createGain();
     whitePanDepth.gain.value = 0.09;
-    whitePanLfo.connect(whitePanDepth);
     whitePanDepth.connect(whitePanner.pan);
     whiteGain.connect(whiteHp);
     whiteHp.connect(whiteLp);
@@ -595,7 +557,6 @@ export class NoiseMixer {
       whitePanner,
       whitePanDepth
     );
-    this.lfos.push(whiteSwellLfo, whitePanLfo);
 
     // 4. Rain: warm 62 Hz HP -> 3.8 kHz ear-comfort dip -> sweepable LP + dual-LFO 1/f gust swell
     const rainGain = ctx.createGain();
@@ -616,27 +577,15 @@ export class NoiseMixer {
     rainLp.Q.value = 0.52;
     const rainSwellGain = ctx.createGain();
     rainSwellGain.gain.value = 0.9;
-    const rainSwellLfo = ctx.createOscillator();
-    rainSwellLfo.type = 'sine';
-    rainSwellLfo.frequency.value = 0.061;
     const rainSwellDepth = ctx.createGain();
     rainSwellDepth.gain.value = 0.11;
-    rainSwellLfo.connect(rainSwellDepth);
     rainSwellDepth.connect(rainSwellGain.gain);
-    const rainSwellLfo2 = ctx.createOscillator();
-    rainSwellLfo2.type = 'sine';
-    rainSwellLfo2.frequency.value = 0.099; // Golden-ratio companion for non-periodic rain gusts
     const rainSwellDepth2 = ctx.createGain();
     rainSwellDepth2.gain.value = 0.07;
-    rainSwellLfo2.connect(rainSwellDepth2);
     rainSwellDepth2.connect(rainSwellGain.gain);
     const rainPanner = ctx.createStereoPanner();
-    const rainPanLfo = ctx.createOscillator();
-    rainPanLfo.type = 'sine';
-    rainPanLfo.frequency.value = 0.083;
     const rainPanDepth = ctx.createGain();
     rainPanDepth.gain.value = 0.16;
-    rainPanLfo.connect(rainPanDepth);
     rainPanDepth.connect(rainPanner.pan);
     rainGain.connect(rainHp);
     rainHp.connect(rainComfortDip);
@@ -659,7 +608,6 @@ export class NoiseMixer {
       rainPanner,
       rainPanDepth
     );
-    this.lfos.push(rainSwellLfo, rainSwellLfo2, rainPanLfo);
 
     // 5. Vinyl: warm analog needle shelf + gentle transient soft-clipper + slow organic drift
     const vinylGain = ctx.createGain();
@@ -681,21 +629,13 @@ export class NoiseMixer {
     vinylLp.type = 'lowpass';
     vinylLp.frequency.value = 3400;
     vinylLp.Q.value = 0.5;
-    const vinylToneLfo = ctx.createOscillator();
-    vinylToneLfo.type = 'sine';
-    vinylToneLfo.frequency.value = 0.043;
     const vinylToneDepth = ctx.createGain();
     vinylToneDepth.gain.value = 520;
-    vinylToneLfo.connect(vinylToneDepth);
     vinylToneDepth.connect(vinylLp.frequency);
     const vinylSwellGain = ctx.createGain();
     vinylSwellGain.gain.value = 0.91;
-    const vinylSwellLfo = ctx.createOscillator();
-    vinylSwellLfo.type = 'sine';
-    vinylSwellLfo.frequency.value = 0.029;
     const vinylSwellDepth = ctx.createGain();
     vinylSwellDepth.gain.value = 0.14;
-    vinylSwellLfo.connect(vinylSwellDepth);
     vinylSwellDepth.connect(vinylSwellGain.gain);
     vinylGain.connect(vinylSoftClip);
     vinylSoftClip.connect(vinylLp);
@@ -706,7 +646,6 @@ export class NoiseMixer {
     this.vinylSwellGain = vinylSwellGain;
     this.vinylSwellDepth = vinylSwellDepth;
     this.extraNodes.push(vinylSoftClip, vinylLp, vinylToneDepth, vinylSwellGain, vinylSwellDepth);
-    this.lfos.push(vinylToneLfo, vinylSwellLfo);
 
     // 6. Fire: warm 56 Hz HP -> gentle 4 kHz ember comfort cushion -> sweepable LP
     const fireGain = ctx.createGain();
@@ -749,19 +688,11 @@ export class NoiseMixer {
     windFilterR.type = 'bandpass';
     windFilterR.frequency.value = 660;
     windFilterR.Q.value = 0.65;
-    const windLfoL = ctx.createOscillator();
-    windLfoL.type = 'sine';
-    windLfoL.frequency.value = 0.047;
     const windDepthL = ctx.createGain();
     windDepthL.gain.value = 290;
-    windLfoL.connect(windDepthL);
     windDepthL.connect(windFilterL.frequency);
-    const windLfoR = ctx.createOscillator();
-    windLfoR.type = 'sine';
-    windLfoR.frequency.value = 0.073;
     const windDepthR = ctx.createGain();
     windDepthR.gain.value = 310;
-    windLfoR.connect(windDepthR);
     windDepthR.connect(windFilterR.frequency);
     const windMerger = ctx.createChannelMerger(2);
     const windAirHp = ctx.createBiquadFilter();
@@ -773,12 +704,8 @@ export class NoiseMixer {
     const windAirGain = ctx.createGain();
     windAirGain.gain.value = 0.24;
     const windPanner = ctx.createStereoPanner();
-    const windPanLfo = ctx.createOscillator();
-    windPanLfo.type = 'sine';
-    windPanLfo.frequency.value = 0.059;
     const windPanDepth = ctx.createGain();
     windPanDepth.gain.value = 0.22;
-    windPanLfo.connect(windPanDepth);
     windPanDepth.connect(windPanner.pan);
     windGain.connect(windWarmShelf);
     windWarmShelf.connect(windSplitter);
@@ -812,7 +739,6 @@ export class NoiseMixer {
       windPanner,
       windPanDepth
     );
-    this.lfos.push(windLfoL, windLfoR, windPanLfo);
 
     // 8. Waves: open-air shoreline surf (natural coastal foam & sand wash — sitting on the beach, not underwater!)
     const wavesGain = ctx.createGain();
@@ -833,27 +759,15 @@ export class NoiseMixer {
     wavesLp.Q.value = 0.5;
     const wavesSwellGain = ctx.createGain();
     wavesSwellGain.gain.value = 0.96;
-    const wavesSwellLfo = ctx.createOscillator();
-    wavesSwellLfo.type = 'sine';
-    wavesSwellLfo.frequency.value = 0.053;
     const wavesSwellDepth = ctx.createGain();
     wavesSwellDepth.gain.value = 0.05;
-    wavesSwellLfo.connect(wavesSwellDepth);
     wavesSwellDepth.connect(wavesSwellGain.gain);
-    const wavesSwellLfo2 = ctx.createOscillator();
-    wavesSwellLfo2.type = 'sine';
-    wavesSwellLfo2.frequency.value = 0.086;
     const wavesSwellDepth2 = ctx.createGain();
     wavesSwellDepth2.gain.value = 0.035;
-    wavesSwellLfo2.connect(wavesSwellDepth2);
     wavesSwellDepth2.connect(wavesSwellGain.gain);
     const wavesPanner = ctx.createStereoPanner();
-    const wavesPanLfo = ctx.createOscillator();
-    wavesPanLfo.type = 'sine';
-    wavesPanLfo.frequency.value = 0.071;
     const wavesPanDepth = ctx.createGain();
     wavesPanDepth.gain.value = 0.18;
-    wavesPanLfo.connect(wavesPanDepth);
     wavesPanDepth.connect(wavesPanner.pan);
     wavesGain.connect(wavesWarmShelf);
     wavesWarmShelf.connect(wavesComfortDip);
@@ -876,7 +790,6 @@ export class NoiseMixer {
       wavesPanner,
       wavesPanDepth
     );
-    this.lfos.push(wavesSwellLfo, wavesSwellLfo2, wavesPanLfo);
 
     // 9. Thunder: distant 32–240 Hz low-passed storm roll
     const thunderGain = ctx.createGain();
@@ -901,20 +814,12 @@ export class NoiseMixer {
     this.bowlGain.gain.value = 0;
     this.bowlSwellGain = ctx.createGain();
     this.bowlSwellGain.gain.value = 0.9;
-    this.bowlSwellLfo = ctx.createOscillator();
-    this.bowlSwellLfo.type = 'sine';
-    this.bowlSwellLfo.frequency.value = 0.073;
     this.bowlSwellDepth = ctx.createGain();
     this.bowlSwellDepth.gain.value = 0.08;
-    this.bowlSwellLfo.connect(this.bowlSwellDepth);
     this.bowlSwellDepth.connect(this.bowlSwellGain.gain);
 
-    this.bowlSwellLfoB = ctx.createOscillator();
-    this.bowlSwellLfoB.type = 'sine';
-    this.bowlSwellLfoB.frequency.value = 0.047;
     this.bowlSwellDepthB = ctx.createGain();
     this.bowlSwellDepthB.gain.value = 0.06;
-    this.bowlSwellLfoB.connect(this.bowlSwellDepthB);
     this.bowlSwellDepthB.connect(this.bowlSwellGain.gain);
     this.bowlFilter = ctx.createBiquadFilter();
     this.bowlFilter.type = 'lowpass';
@@ -929,8 +834,7 @@ export class NoiseMixer {
         key: 'brown',
         sourceA: null,
         sourceB: null,
-        layerAGain: brownLayers.layerAGain,
-        layerBGain: brownLayers.layerBGain,
+        ...brownLayers,
         gain: brownGain,
         bufferA: null,
         bufferB: null,
@@ -941,21 +845,17 @@ export class NoiseMixer {
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
-        onStartExtra: (now) => {
-          if (!this.brownLfosStarted) {
-            brownSwellLfo.start(now);
-            brownSwellLfo2.start(now);
-            brownPanLfo.start(now);
-            this.brownLfosStarted = true;
-          }
-        },
+        startLfos: (now) => [
+          startSine(ctx, 0.059, brownSwellDepth, now),
+          startSine(ctx, 0.097, brownSwellDepth2, now),
+          startSine(ctx, 0.041, brownPanDepth, now),
+        ],
       },
       pink: {
         key: 'pink',
         sourceA: null,
         sourceB: null,
-        layerAGain: pinkLayers.layerAGain,
-        layerBGain: pinkLayers.layerBGain,
+        ...pinkLayers,
         gain: pinkGain,
         bufferA: null,
         bufferB: null,
@@ -966,20 +866,16 @@ export class NoiseMixer {
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
-        onStartExtra: (now) => {
-          if (!this.pinkLfosStarted) {
-            pinkSwellLfo.start(now);
-            pinkPanLfo.start(now);
-            this.pinkLfosStarted = true;
-          }
-        },
+        startLfos: (now) => [
+          startSine(ctx, 0.067, pinkSwellDepth, now),
+          startSine(ctx, 0.047, pinkPanDepth, now),
+        ],
       },
       white: {
         key: 'white',
         sourceA: null,
         sourceB: null,
-        layerAGain: whiteLayers.layerAGain,
-        layerBGain: whiteLayers.layerBGain,
+        ...whiteLayers,
         gain: whiteGain,
         bufferA: null,
         bufferB: null,
@@ -990,20 +886,16 @@ export class NoiseMixer {
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
-        onStartExtra: (now) => {
-          if (!this.whiteLfosStarted) {
-            whiteSwellLfo.start(now);
-            whitePanLfo.start(now);
-            this.whiteLfosStarted = true;
-          }
-        },
+        startLfos: (now) => [
+          startSine(ctx, 0.073, whiteSwellDepth, now),
+          startSine(ctx, 0.043, whitePanDepth, now),
+        ],
       },
       rain: {
         key: 'rain',
         sourceA: null,
         sourceB: null,
-        layerAGain: rainLayers.layerAGain,
-        layerBGain: rainLayers.layerBGain,
+        ...rainLayers,
         gain: rainGain,
         bufferA: null,
         bufferB: null,
@@ -1014,21 +906,17 @@ export class NoiseMixer {
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
-        onStartExtra: (now) => {
-          if (!this.rainLfosStarted) {
-            rainSwellLfo.start(now);
-            rainSwellLfo2.start(now);
-            rainPanLfo.start(now);
-            this.rainLfosStarted = true;
-          }
-        },
+        startLfos: (now) => [
+          startSine(ctx, 0.061, rainSwellDepth, now),
+          startSine(ctx, 0.099, rainSwellDepth2, now),
+          startSine(ctx, 0.083, rainPanDepth, now),
+        ],
       },
       vinyl: {
         key: 'vinyl',
         sourceA: null,
         sourceB: null,
-        layerAGain: vinylLayers.layerAGain,
-        layerBGain: vinylLayers.layerBGain,
+        ...vinylLayers,
         gain: vinylGain,
         bufferA: null,
         bufferB: null,
@@ -1039,20 +927,16 @@ export class NoiseMixer {
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
-        onStartExtra: (now) => {
-          if (!this.vinylLfosStarted) {
-            vinylToneLfo.start(now);
-            vinylSwellLfo.start(now);
-            this.vinylLfosStarted = true;
-          }
-        },
+        startLfos: (now) => [
+          startSine(ctx, 0.043, vinylToneDepth, now),
+          startSine(ctx, 0.029, vinylSwellDepth, now),
+        ],
       },
       fire: {
         key: 'fire',
         sourceA: null,
         sourceB: null,
-        layerAGain: fireLayers.layerAGain,
-        layerBGain: fireLayers.layerBGain,
+        ...fireLayers,
         gain: fireGain,
         bufferA: null,
         bufferB: null,
@@ -1068,8 +952,7 @@ export class NoiseMixer {
         key: 'wind',
         sourceA: null,
         sourceB: null,
-        layerAGain: windLayers.layerAGain,
-        layerBGain: windLayers.layerBGain,
+        ...windLayers,
         gain: windGain,
         bufferA: null,
         bufferB: null,
@@ -1080,21 +963,17 @@ export class NoiseMixer {
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
-        onStartExtra: (now) => {
-          if (!this.windLfosStarted) {
-            windLfoL.start(now);
-            windLfoR.start(now);
-            windPanLfo.start(now);
-            this.windLfosStarted = true;
-          }
-        },
+        startLfos: (now) => [
+          startSine(ctx, 0.047, windDepthL, now),
+          startSine(ctx, 0.073, windDepthR, now),
+          startSine(ctx, 0.059, windPanDepth, now),
+        ],
       },
       waves: {
         key: 'waves',
         sourceA: null,
         sourceB: null,
-        layerAGain: wavesLayers.layerAGain,
-        layerBGain: wavesLayers.layerBGain,
+        ...wavesLayers,
         gain: wavesGain,
         bufferA: null,
         bufferB: null,
@@ -1105,21 +984,17 @@ export class NoiseMixer {
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
-        onStartExtra: (now) => {
-          if (!this.wavesLfosStarted) {
-            wavesSwellLfo.start(now);
-            wavesSwellLfo2.start(now);
-            wavesPanLfo.start(now);
-            this.wavesLfosStarted = true;
-          }
-        },
+        startLfos: (now) => [
+          startSine(ctx, 0.053, wavesSwellDepth, now),
+          startSine(ctx, 0.086, wavesSwellDepth2, now),
+          startSine(ctx, 0.071, wavesPanDepth, now),
+        ],
       },
       thunder: {
         key: 'thunder',
         sourceA: null,
         sourceB: null,
-        layerAGain: thunderLayers.layerAGain,
-        layerBGain: thunderLayers.layerBGain,
+        ...thunderLayers,
         gain: thunderGain,
         bufferA: null,
         bufferB: null,
@@ -1153,22 +1028,17 @@ export class NoiseMixer {
     this.nextVinylTickTime = now + 1.0 + Math.random() * 1.8;
     this.nextThunderRollTime = now + 8.0 + Math.random() * 14.0;
 
-    this.ensureActiveChannelsStarted(now);
+    this.reconcileChannels(now);
     this.applyToneAndMotion(0.08);
     this.applyGains(0.06);
   }
 
-  stop(): void {
+  stop(immediate = false): void {
     if (this.disposed) return;
     this.running = false;
-    const now = this.ctx.currentTime;
-    for (const key of ATMOSPHERE_KEYS) {
-      if (key === 'bowl') {
-        smoothParam(this.bowlGain.gain, 0, now, 0.045);
-      } else {
-        smoothParam(this.channels[key].gain.gain, 0, now, 0.045);
-      }
-    }
+    this.reconcileChannels(this.ctx.currentTime, immediate);
+    this.applyGains(0.045);
+    if (immediate) this.events.stop();
   }
 
   update(
@@ -1179,10 +1049,10 @@ export class NoiseMixer {
     if (this.disposed) return;
     this.config = sanitizeNoiseConfig(config);
     this.toneConfig = sanitizeNoiseTone(toneConfig);
-    this.applyToneAndMotion(0.08);
     if (isPlaying) {
       this.running = true;
-      this.ensureActiveChannelsStarted(this.ctx.currentTime);
+      this.reconcileChannels(this.ctx.currentTime);
+      this.applyToneAndMotion(0.08);
       this.applyGains(0.055);
     }
   }
@@ -1204,126 +1074,197 @@ export class NoiseMixer {
   private applyToneAndMotion(tau = 0.08): void {
     const now = this.ctx.currentTime;
 
-    // 1. Brown: 175 Hz -> 480 Hz -> 1450 Hz silky 24 dB/oct dual-LP + gentle warm lowshelf tilt
-    const brown = this.getEffectiveSculpt('brown');
-    const brownCutoff = expLerp3(175, 480, 1450, brown.effTone);
-    const brownShelfDb =
-      brown.effTone <= 0.5
-        ? 1.6 * (1 - brown.effTone * 2)
-        : -1.2 * ((brown.effTone - 0.5) * 2);
-    const brownSwell = motionScale(brown.effMotion, 0.05, 0.14);
-    const brownPan = motionScale(brown.effMotion, 0.09, 0.26);
-    smoothParam(this.brownFilter.frequency, brownCutoff, now, tau);
-    smoothParam(this.brownFilter2.frequency, brownCutoff, now, tau);
-    smoothParam(this.brownTiltShelf.gain, brownShelfDb, now, tau);
-    smoothParam(this.brownSwellGain.gain, 1 - brownSwell * 0.45, now, tau);
-    smoothParam(this.brownSwellDepth.gain, brownSwell * 0.65, now, tau);
-    smoothParam(this.brownSwellDepth2.gain, brownSwell * 0.35, now, tau);
-    smoothParam(this.brownPanDepth.gain, brownPan, now, tau);
+    if (this.channels.brown.sourceA || this.channels.brown.sourceB) {
+      // 1. Brown: 175 Hz -> 480 Hz -> 1450 Hz silky 24 dB/oct dual-LP + gentle warm lowshelf tilt
+      const brown = this.getEffectiveSculpt('brown');
+      const brownCutoff = expLerp3(175, 480, 1450, brown.effTone);
+      const brownShelfDb =
+        brown.effTone <= 0.5
+          ? 1.6 * (1 - brown.effTone * 2)
+          : -1.2 * ((brown.effTone - 0.5) * 2);
+      const brownSwell = motionScale(brown.effMotion, 0.05, 0.14);
+      const brownPan = motionScale(brown.effMotion, 0.09, 0.26);
+      smoothParam(this.brownFilter.frequency, brownCutoff, now, tau);
+      smoothParam(this.brownFilter2.frequency, brownCutoff, now, tau);
+      smoothParam(this.brownTiltShelf.gain, brownShelfDb, now, tau);
+      smoothParam(this.brownSwellGain.gain, 1 - brownSwell * 0.45, now, tau);
+      smoothParam(this.brownSwellDepth.gain, brownSwell * 0.65, now, tau);
+      smoothParam(this.brownSwellDepth2.gain, brownSwell * 0.35, now, tau);
+      smoothParam(this.brownPanDepth.gain, brownPan, now, tau);
+    }
 
-    // 2. Pink: 750 Hz -> 4800 Hz -> 13000 Hz
-    const pink = this.getEffectiveSculpt('pink');
-    const pinkSwell = motionScale(pink.effMotion, 0.05, 0.15);
-    const pinkPan = motionScale(pink.effMotion, 0.09, 0.26);
-    smoothParam(this.pinkLp.frequency, expLerp3(750, 4800, 13000, pink.effTone), now, tau);
-    smoothParam(this.pinkSwellGain.gain, 1 - pinkSwell * 0.45, now, tau);
-    smoothParam(this.pinkSwellDepth.gain, pinkSwell, now, tau);
-    smoothParam(this.pinkPanDepth.gain, pinkPan, now, tau);
+    if (this.channels.pink.sourceA || this.channels.pink.sourceB) {
+      // 2. Pink: 750 Hz -> 4800 Hz -> 13000 Hz
+      const pink = this.getEffectiveSculpt('pink');
+      const pinkSwell = motionScale(pink.effMotion, 0.05, 0.15);
+      const pinkPan = motionScale(pink.effMotion, 0.09, 0.26);
+      smoothParam(this.pinkLp.frequency, expLerp3(750, 4800, 13000, pink.effTone), now, tau);
+      smoothParam(this.pinkSwellGain.gain, 1 - pinkSwell * 0.45, now, tau);
+      smoothParam(this.pinkSwellDepth.gain, pinkSwell, now, tau);
+      smoothParam(this.pinkPanDepth.gain, pinkPan, now, tau);
+    }
 
-    // 3. White: 1400 Hz -> 6400 Hz -> 14500 Hz
-    const white = this.getEffectiveSculpt('white');
-    const whiteSwell = motionScale(white.effMotion, 0.05, 0.15);
-    const whitePan = motionScale(white.effMotion, 0.09, 0.26);
-    smoothParam(this.whiteLp.frequency, expLerp3(1400, 6400, 14500, white.effTone), now, tau);
-    smoothParam(this.whiteSwellGain.gain, 1 - whiteSwell * 0.45, now, tau);
-    smoothParam(this.whiteSwellDepth.gain, whiteSwell, now, tau);
-    smoothParam(this.whitePanDepth.gain, whitePan, now, tau);
+    if (this.channels.white.sourceA || this.channels.white.sourceB) {
+      // 3. White: 1400 Hz -> 6400 Hz -> 14500 Hz
+      const white = this.getEffectiveSculpt('white');
+      const whiteSwell = motionScale(white.effMotion, 0.05, 0.15);
+      const whitePan = motionScale(white.effMotion, 0.09, 0.26);
+      smoothParam(this.whiteLp.frequency, expLerp3(1400, 6400, 14500, white.effTone), now, tau);
+      smoothParam(this.whiteSwellGain.gain, 1 - whiteSwell * 0.45, now, tau);
+      smoothParam(this.whiteSwellDepth.gain, whiteSwell, now, tau);
+      smoothParam(this.whitePanDepth.gain, whitePan, now, tau);
+    }
 
-    // 4. Rain: 1800 Hz -> 6400 Hz -> 13000 Hz (open crisp rainfall with surgical 3.9 kHz cushion)
-    const rain = this.getEffectiveSculpt('rain');
-    const rainSwell = motionScale(rain.effMotion, 0.16, 0.26);
-    const rainPan = motionScale(rain.effMotion, 0.16, 0.32);
-    smoothParam(this.rainLp.frequency, expLerp3(1800, 6400, 13000, rain.effTone), now, tau);
-    smoothParam(this.rainSwellGain.gain, 0.96 - rainSwell * 0.4, now, tau);
-    smoothParam(this.rainSwellDepth.gain, rainSwell * 0.62, now, tau);
-    smoothParam(this.rainSwellDepth2.gain, rainSwell * 0.38, now, tau);
-    smoothParam(this.rainPanDepth.gain, rainPan, now, tau);
+    if (this.channels.rain.sourceA || this.channels.rain.sourceB) {
+      // 4. Rain: 1800 Hz -> 6400 Hz -> 13000 Hz (open crisp rainfall with surgical 3.9 kHz cushion)
+      const rain = this.getEffectiveSculpt('rain');
+      const rainSwell = motionScale(rain.effMotion, 0.16, 0.26);
+      const rainPan = motionScale(rain.effMotion, 0.16, 0.32);
+      smoothParam(this.rainLp.frequency, expLerp3(1800, 6400, 13000, rain.effTone), now, tau);
+      smoothParam(this.rainSwellGain.gain, 0.96 - rainSwell * 0.4, now, tau);
+      smoothParam(this.rainSwellDepth.gain, rainSwell * 0.62, now, tau);
+      smoothParam(this.rainSwellDepth2.gain, rainSwell * 0.38, now, tau);
+      smoothParam(this.rainPanDepth.gain, rainPan, now, tau);
+    }
 
-    // 5. Vinyl: 1500 Hz -> 3400 Hz -> 7200 Hz (silky warm dust, never harsh crackle spikes)
-    const vinyl = this.getEffectiveSculpt('vinyl');
-    const vinylBaseHz = expLerp3(1500, 3400, 7200, vinyl.effTone);
-    const vinylSwell = motionScale(vinyl.effMotion, 0.12, 0.22);
-    const vinylToneSweep = Math.min(vinylBaseHz * 0.22, motionScale(vinyl.effMotion, 520, 1050));
-    smoothParam(this.vinylLp.frequency, vinylBaseHz, now, tau);
-    smoothParam(this.vinylToneDepth.gain, vinylToneSweep, now, tau);
-    smoothParam(this.vinylSwellGain.gain, 1 - vinylSwell * 0.5, now, tau);
-    smoothParam(this.vinylSwellDepth.gain, vinylSwell, now, tau);
+    if (this.channels.vinyl.sourceA || this.channels.vinyl.sourceB) {
+      // 5. Vinyl: 1500 Hz -> 3400 Hz -> 7200 Hz (silky warm dust, never harsh crackle spikes)
+      const vinyl = this.getEffectiveSculpt('vinyl');
+      const vinylBaseHz = expLerp3(1500, 3400, 7200, vinyl.effTone);
+      const vinylSwell = motionScale(vinyl.effMotion, 0.12, 0.22);
+      const vinylToneSweep = Math.min(vinylBaseHz * 0.22, motionScale(vinyl.effMotion, 520, 1050));
+      smoothParam(this.vinylLp.frequency, vinylBaseHz, now, tau);
+      smoothParam(this.vinylToneDepth.gain, vinylToneSweep, now, tau);
+      smoothParam(this.vinylSwellGain.gain, 1 - vinylSwell * 0.5, now, tau);
+      smoothParam(this.vinylSwellDepth.gain, vinylSwell, now, tau);
+    }
 
-    // 6. Fire: 2000 Hz -> 7200 Hz -> 13500 Hz (crisp dry cedar embers, zero blanket)
-    const fire = this.getEffectiveSculpt('fire');
-    smoothParam(this.fireLp.frequency, expLerp3(2000, 7200, 13500, fire.effTone), now, tau);
+    if (this.channels.fire.sourceA || this.channels.fire.sourceB) {
+      // 6. Fire: 2000 Hz -> 7200 Hz -> 13500 Hz (crisp dry cedar embers, zero blanket)
+      const fire = this.getEffectiveSculpt('fire');
+      smoothParam(this.fireLp.frequency, expLerp3(2000, 7200, 13500, fire.effTone), now, tau);
+    }
 
-    // 7. Wind: 260/300 Hz -> 590/660 Hz -> 1300/1450 Hz + open pine-needle air
-    const wind = this.getEffectiveSculpt('wind');
-    const windBaseL = expLerp3(260, 590, 1300, wind.effTone);
-    const windBaseR = expLerp3(300, 660, 1450, wind.effTone);
-    const windSweepFactor = motionScale(wind.effMotion, 1.0, 1.32);
-    const windDepthL = Math.min(
-      340 * (windBaseL / 590) * windSweepFactor,
-      Math.max(0, windBaseL - 115)
-    );
-    const windDepthR = Math.min(
-      360 * (windBaseR / 660) * windSweepFactor,
-      Math.max(0, windBaseR - 115)
-    );
-    const windPan = motionScale(wind.effMotion, 0.22, 0.34);
-    smoothParam(this.windFilterL.frequency, windBaseL, now, tau);
-    smoothParam(this.windFilterR.frequency, windBaseR, now, tau);
-    smoothParam(this.windDepthL.gain, windDepthL, now, tau);
-    smoothParam(this.windDepthR.gain, windDepthR, now, tau);
-    smoothParam(this.windAirLp.frequency, expLerp3(1050, 2400, 5200, wind.effTone), now, tau);
-    smoothParam(this.windPanDepth.gain, windPan, now, tau);
+    if (this.channels.wind.sourceA || this.channels.wind.sourceB) {
+      // 7. Wind: 260/300 Hz -> 590/660 Hz -> 1300/1450 Hz + open pine-needle air
+      const wind = this.getEffectiveSculpt('wind');
+      const windBaseL = expLerp3(260, 590, 1300, wind.effTone);
+      const windBaseR = expLerp3(300, 660, 1450, wind.effTone);
+      const windSweepFactor = motionScale(wind.effMotion, 1.0, 1.32);
+      const windDepthL = Math.min(
+        340 * (windBaseL / 590) * windSweepFactor,
+        Math.max(0, windBaseL - 115)
+      );
+      const windDepthR = Math.min(
+        360 * (windBaseR / 660) * windSweepFactor,
+        Math.max(0, windBaseR - 115)
+      );
+      const windPan = motionScale(wind.effMotion, 0.22, 0.34);
+      smoothParam(this.windFilterL.frequency, windBaseL, now, tau);
+      smoothParam(this.windFilterR.frequency, windBaseR, now, tau);
+      smoothParam(this.windDepthL.gain, windDepthL, now, tau);
+      smoothParam(this.windDepthR.gain, windDepthR, now, tau);
+      smoothParam(this.windAirLp.frequency, expLerp3(1050, 2400, 5200, wind.effTone), now, tau);
+      smoothParam(this.windPanDepth.gain, windPan, now, tau);
+    }
 
-    // 8. Waves: 1400 Hz -> 5800 Hz -> 12500 Hz (open coastal surf foam — sitting right on the shore!)
-    const waves = this.getEffectiveSculpt('waves');
-    const wavesSwell = motionScale(waves.effMotion, 0.08, 0.22);
-    const wavesPan = motionScale(waves.effMotion, 0.18, 0.32);
-    smoothParam(this.wavesLp.frequency, expLerp3(1400, 5800, 12500, waves.effTone), now, tau);
-    smoothParam(this.wavesSwellGain.gain, 1 - wavesSwell * 0.45, now, tau);
-    smoothParam(this.wavesSwellDepth.gain, wavesSwell * 0.62, now, tau);
-    smoothParam(this.wavesSwellDepth2.gain, wavesSwell * 0.38, now, tau);
-    smoothParam(this.wavesPanDepth.gain, wavesPan, now, tau);
+    if (this.channels.waves.sourceA || this.channels.waves.sourceB) {
+      // 8. Waves: 1400 Hz -> 5800 Hz -> 12500 Hz (open coastal surf foam — sitting right on the shore!)
+      const waves = this.getEffectiveSculpt('waves');
+      const wavesSwell = motionScale(waves.effMotion, 0.08, 0.22);
+      const wavesPan = motionScale(waves.effMotion, 0.18, 0.32);
+      smoothParam(this.wavesLp.frequency, expLerp3(1400, 5800, 12500, waves.effTone), now, tau);
+      smoothParam(this.wavesSwellGain.gain, 1 - wavesSwell * 0.45, now, tau);
+      smoothParam(this.wavesSwellDepth.gain, wavesSwell * 0.62, now, tau);
+      smoothParam(this.wavesSwellDepth2.gain, wavesSwell * 0.38, now, tau);
+      smoothParam(this.wavesPanDepth.gain, wavesPan, now, tau);
+    }
 
-    // 9. Thunder: 105 Hz -> 240 Hz -> 560 Hz
-    const thunder = this.getEffectiveSculpt('thunder');
-    smoothParam(this.thunderLp.frequency, expLerp3(105, 240, 560, thunder.effTone), now, tau);
+    if (this.channels.thunder.sourceA || this.channels.thunder.sourceB) {
+      // 9. Thunder: 105 Hz -> 240 Hz -> 560 Hz
+      const thunder = this.getEffectiveSculpt('thunder');
+      smoothParam(this.thunderLp.frequency, expLerp3(105, 240, 560, thunder.effTone), now, tau);
+    }
 
-    // 10. Singing Bowl: 420 Hz -> 2200 Hz -> 6000 Hz
-    const bowl = this.getEffectiveSculpt('bowl');
-    const bowlSwell = motionScale(bowl.effMotion, 0.12, 0.24);
-    smoothParam(this.bowlFilter.frequency, expLerp3(420, 2200, 6000, bowl.effTone), now, tau);
-    smoothParam(this.bowlSwellGain.gain, 0.96 - bowlSwell * 0.5, now, tau);
-    smoothParam(this.bowlSwellDepth.gain, bowlSwell * 0.6, now, tau);
-    smoothParam(this.bowlSwellDepthB.gain, bowlSwell * 0.4, now, tau);
+    if (this.bowlStarted) {
+      // 10. Singing Bowl: 420 Hz -> 2200 Hz -> 6000 Hz
+      const bowl = this.getEffectiveSculpt('bowl');
+      const bowlSwell = motionScale(bowl.effMotion, 0.12, 0.24);
+      smoothParam(this.bowlFilter.frequency, expLerp3(420, 2200, 6000, bowl.effTone), now, tau);
+      smoothParam(this.bowlSwellGain.gain, 0.96 - bowlSwell * 0.5, now, tau);
+      smoothParam(this.bowlSwellDepth.gain, bowlSwell * 0.6, now, tau);
+      smoothParam(this.bowlSwellDepthB.gain, bowlSwell * 0.4, now, tau);
+    }
   }
 
   /**
    * Lazily synthesizes buffers and starts dual-stream sources ONLY for channels dialed above 0.005.
    */
-  private ensureActiveChannelsStarted(now: number): void {
+  private reconcileChannels(now: number, immediate = false): void {
     for (const key of ATMOSPHERE_KEYS) {
-      if (this.config[key] <= 0.005) continue;
+      const active = this.running && this.config[key] > 0.005;
+      if (!active) {
+        if (isSampledAtmosphere(key) && this.sampleAbortControllers[key]) {
+          this.sampleAbortControllers[key]?.abort();
+          delete this.sampleAbortControllers[key];
+          this.sampleStates[key] = 'idle';
+        }
+        const started = key === 'bowl' ? this.bowlStarted :
+          Boolean(this.channels[key].sourceA || this.channels[key].sourceB);
+        if (!started) continue;
+        if (immediate) {
+          this.retirements.get(key)?.cancel();
+          this.retirements.delete(key);
+          this.retireChannel(key);
+        } else {
+          let retirement = this.retirements.get(key);
+          if (!retirement) {
+            retirement = new FadeRetirement(() => {
+              this.retirements.delete(key);
+              this.retireChannel(key);
+            });
+            this.retirements.set(key, retirement);
+          }
+          retirement.schedule(350);
+        }
+        continue;
+      }
+
+      this.retirements.get(key)?.cancel();
+      this.retirements.delete(key);
       if (key === 'bowl') {
         this.ensureBowlStarted(now);
-      } else if (isSampledAtmosphere(key)) {
-        const state = this.sampleStates[key];
-        if (state === 'idle') {
-          void this.loadAtmosphereSample(key);
-        } else if (state === 'loaded' || state === 'failed') {
-          this.ensureBufferChannelStarted(this.channels[key], now);
-        }
-      } else {
+      } else if (isSampledAtmosphere(key) && this.sampleStates[key] === 'idle') {
+        void this.loadAtmosphereSample(key);
+      } else if (!isSampledAtmosphere(key) || this.sampleStates[key] !== 'loading') {
         this.ensureBufferChannelStarted(this.channels[key], now);
+      }
+    }
+  }
+
+  private retireChannel(key: AtmosphereKey): void {
+    if (key === 'bowl') {
+      for (const voice of this.bowlVoices) {
+        stopSource(voice.osc);
+        voice.gain.disconnect();
+        voice.panner.disconnect();
+      }
+      this.bowlVoices.length = 0;
+      this.bowlLfos.forEach(stopSource);
+      this.bowlLfos.length = 0;
+      this.bowlStarted = false;
+      return;
+    }
+
+    const channel = this.channels[key];
+    this.stopChannelSources(channel);
+    if (channel.bufferA && channel.bufferB) this.inactiveBuffers.add(channel);
+    if (this.inactiveBuffers.size > 2) {
+      const oldest = this.inactiveBuffers.values().next().value!;
+      this.inactiveBuffers.delete(oldest);
+      oldest.bufferA = oldest.bufferB = null;
+      if (isSampledAtmosphere(oldest.key) && this.sampleStates[oldest.key] === 'loaded') {
+        this.sampleStates[oldest.key] = 'idle';
       }
     }
   }
@@ -1336,6 +1277,7 @@ export class NoiseMixer {
       this.sampleStates[key] = 'failed';
       if (this.running && this.config[key] > 0.005) {
         this.ensureBufferChannelStarted(ch, this.ctx.currentTime);
+        this.applyToneAndMotion();
         this.applyGains(0.08);
       }
       return;
@@ -1358,12 +1300,12 @@ export class NoiseMixer {
       }
 
       const arrayBuffer = await response.arrayBuffer();
-      if (arrayBuffer.byteLength < 1024 || this.disposed) {
+      if (arrayBuffer.byteLength < 1024 || this.disposed || controller.signal.aborted) {
         throw new Error(`Empty ${key} sample buffer`);
       }
 
       const decoded = await this.ctx.decodeAudioData(arrayBuffer);
-      if (this.disposed) return;
+      if (this.disposed || controller.signal.aborted) return;
 
       const spec = SAMPLED_DUAL_SPECS[key];
       const [bufA, bufB] = createDualSeamlessLoopsFromDecoded(this.ctx, decoded, spec, 0.08);
@@ -1375,19 +1317,17 @@ export class NoiseMixer {
 
       if (this.running && this.config[key] > 0.005) {
         const now = this.ctx.currentTime;
-        ch.gain.gain.cancelScheduledValues(now);
-        ch.gain.gain.setValueAtTime(0, now);
-        this.stopChannelSources(ch);
         this.ensureBufferChannelStarted(ch, now);
+        this.applyToneAndMotion();
         this.applyGains(0.08);
       }
     } catch {
-      if (this.disposed) return;
+      if (this.disposed || controller.signal.aborted) return;
       this.sampleStates[key] = 'failed';
       if (this.running && this.config[key] > 0.005) {
         const now = this.ctx.currentTime;
-        ch.gain.gain.setValueAtTime(0, now);
         this.ensureBufferChannelStarted(ch, now);
+        this.applyToneAndMotion();
         this.applyGains(0.08);
       }
     } finally {
@@ -1398,17 +1338,15 @@ export class NoiseMixer {
   }
 
   private stopChannelSources(channel: BufferNoiseChannel): void {
-    for (const s of [channel.sourceA, channel.sourceB]) {
-      if (!s) continue;
-      try {
-        s.stop();
-      } catch {
-        // ignore
-      }
-      s.disconnect();
-    }
-    channel.sourceA = null;
-    channel.sourceB = null;
+    if (channel.sourceA) stopSource(channel.sourceA);
+    if (channel.sourceB) stopSource(channel.sourceB);
+    channel.sourceA = channel.sourceB = null;
+    channel.lfos?.forEach(stopSource);
+    channel.lfos = undefined;
+    // A retired layer may have a live AudioParam curve from a mid-hop fader change.
+    channel.layerAGain?.disconnect();
+    channel.layerBGain?.disconnect();
+    channel.layerAGain = channel.layerBGain = null;
   }
 
   private spawnLayerSource(
@@ -1431,19 +1369,20 @@ export class NoiseMixer {
 
   private ensureBufferChannelStarted(channel: BufferNoiseChannel, now: number): void {
     if (channel.sourceA || channel.sourceB) return;
+    this.inactiveBuffers.delete(channel);
     if (!channel.bufferA || !channel.bufferB) {
       const [a, b] = channel.buildBuffers();
       channel.bufferA = a;
       channel.bufferB = b;
     }
-    channel.onStartExtra?.(now);
-
+    channel.lfos = channel.startLfos?.(now);
     channel.activeLayer = 'A';
-    channel.layerAGain.gain.cancelScheduledValues(now);
-    channel.layerAGain.gain.setValueAtTime(1, now);
-    channel.layerBGain.gain.cancelScheduledValues(now);
-    channel.layerBGain.gain.setValueAtTime(0, now);
-
+    channel.layerAGain = this.ctx.createGain();
+    channel.layerAGain.gain.value = 1;
+    channel.layerAGain.connect(channel.layerTargetA);
+    channel.layerBGain = this.ctx.createGain();
+    channel.layerBGain.gain.value = 0;
+    channel.layerBGain.connect(channel.layerTargetB);
     channel.sourceA = this.spawnLayerSource(
       channel.bufferA,
       channel.layerAGain,
@@ -1467,7 +1406,7 @@ export class NoiseMixer {
     for (const key of ATMOSPHERE_KEYS) {
       if (key === 'bowl' || this.config[key] <= 0.005) continue;
       const ch = this.channels[key];
-      if (!ch.bufferA || !ch.bufferB) continue;
+      if (!ch.bufferA || !ch.bufferB || !ch.layerAGain || !ch.layerBGain) continue;
 
       // Once the previous fade finishes, cleanly stop the silent outgoing source to save CPU
       if (now >= ch.fadeEndTime + 0.15) {
@@ -1590,8 +1529,10 @@ export class NoiseMixer {
       }
     }
 
-    this.bowlSwellLfo.start(now);
-    this.bowlSwellLfoB.start(now);
+    this.bowlLfos = [
+      startSine(this.ctx, 0.073, this.bowlSwellDepth, now),
+      startSine(this.ctx, 0.047, this.bowlSwellDepthB, now),
+    ];
   }
 
   /**
@@ -1672,10 +1613,10 @@ export class NoiseMixer {
     env.connect(dest);
     osc.start(startTime);
     osc.stop(startTime + dur + 0.01);
-    osc.onended = () => {
+    this.events.track(osc, () => {
       osc.disconnect();
       env.disconnect();
-    };
+    });
   }
 
   private triggerFireEmberEvent(startTime: number, level: number): void {
@@ -1701,11 +1642,11 @@ export class NoiseMixer {
     bp.connect(env);
     env.connect(dest);
     src.start(startTime, Math.random() * 0.18, dur + 0.01);
-    src.onended = () => {
+    this.events.track(src, () => {
       src.disconnect();
       bp.disconnect();
       env.disconnect();
-    };
+    });
   }
 
   private triggerVinylSpeck(startTime: number, level: number): void {
@@ -1730,11 +1671,11 @@ export class NoiseMixer {
     bp.connect(env);
     env.connect(dest);
     src.start(startTime, Math.random() * 0.18, dur + 0.008);
-    src.onended = () => {
+    this.events.track(src, () => {
       src.disconnect();
       bp.disconnect();
       env.disconnect();
-    };
+    });
   }
 
   private triggerDistantThunderSwell(startTime: number, level: number): void {
@@ -1762,11 +1703,11 @@ export class NoiseMixer {
     env.connect(dest);
     src.start(startTime);
     src.stop(startTime + dur + 0.08);
-    src.onended = () => {
+    this.events.track(src, () => {
       src.disconnect();
       lp.disconnect();
       env.disconnect();
-    };
+    });
   }
 
   private buildEventNoiseBuffer(): AudioBuffer {
@@ -1804,17 +1745,16 @@ export class NoiseMixer {
       const level = this.config[key];
       const meanderMul = this.getMeanderMultiplier(key);
       if (key === 'bowl') {
+        if (!this.bowlStarted) continue;
         const target =
           this.running && level > 0.005 ? curve(level) * 0.54 * meanderMul : 0;
         smoothParam(this.bowlGain.gain, target, now, tau);
       } else {
         const ch = this.channels[key];
-        const samplePending =
-          isSampledAtmosphere(key) &&
-          (this.sampleStates[key] === 'idle' || this.sampleStates[key] === 'loading');
+        if (!ch.sourceA && !ch.sourceB) continue;
         const makeup = key === 'brown' ? brownWarmMakeup : 1;
         const target =
-          this.running && level > 0.005 && !samplePending
+          this.running && level > 0.005
             ? curve(level) * ch.trim * makeup * meanderMul
             : 0;
         smoothParam(ch.gain.gain, target, now, tau);
@@ -2305,49 +2245,20 @@ export class NoiseMixer {
       delete this.sampleAbortControllers[key];
     }
 
-    for (const key of ATMOSPHERE_KEYS) {
-      if (key === 'bowl') continue;
-      const ch = this.channels[key];
-      this.stopChannelSources(ch);
-      ch.bufferA = null;
-      ch.bufferB = null;
-      ch.gain.disconnect();
-    }
-
-    for (const lfo of this.lfos) {
-      try {
-        lfo.stop();
-      } catch {
-        // Not started or already stopped
-      }
-      lfo.disconnect();
-    }
-
-    if (this.bowlStarted) {
-      try {
-        this.bowlSwellLfo.stop();
-        this.bowlSwellLfoB.stop();
-      } catch {
-        // ignore
-      }
-      for (const v of this.bowlVoices) {
-        try {
-          v.osc.stop();
-        } catch {
-          // ignore
-        }
-        v.osc.disconnect();
-        v.gain.disconnect();
-        v.panner.disconnect();
-      }
-      this.bowlVoices.length = 0;
+    for (const retirement of this.retirements.values()) retirement.cancel();
+    this.retirements.clear();
+    this.inactiveBuffers.clear();
+    this.events.stop();
+    this.retireChannel('bowl');
+    for (const channel of Object.values(this.channels)) {
+      this.stopChannelSources(channel);
+      channel.bufferA = channel.bufferB = null;
+      channel.gain.disconnect();
     }
 
     this.eventPannerPool.dispose();
     this.eventBus.disconnect();
-    this.bowlSwellLfo.disconnect();
     this.bowlSwellDepth.disconnect();
-    this.bowlSwellLfoB.disconnect();
     this.bowlSwellDepthB.disconnect();
     this.bowlSwellGain.disconnect();
     this.bowlFilter.disconnect();

@@ -37,8 +37,11 @@ import {
   type ViewMode,
 } from '../storage/db';
 import {
+  capArchiveByDevice,
   getOrCreateDeviceId,
+  stripSessionId,
   sumArchivesByDevice,
+  SYNC_MAX_SESSIONS,
   type SoneSyncSnapshot,
   type SyncPreferences,
 } from '../storage/sync';
@@ -900,8 +903,13 @@ export function usePersistence(): UsePersistenceResult {
         modeConfigsUpdatedAt: syncMetaRef.current.modeConfigsUpdatedAt,
         presets: presetsRef.current,
         deletedPresetIds: { ...deletedPresetIdsRef.current },
-        sessions: sessionsRef.current,
-        archiveByDevice: { ...archiveByDeviceRef.current },
+        // Same order and cap as mergeSyncSnapshots, without local Dexie ids,
+        // so an unchanged device never looks different from the remote copy.
+        sessions: [...sessionsRef.current]
+          .sort((a, b) => a.startedAt - b.startedAt)
+          .slice(-SYNC_MAX_SESSIONS)
+          .map(stripSessionId),
+        archiveByDevice: capArchiveByDevice(archiveByDeviceRef.current),
         standardBuildSec: extras.standardBuildSec,
         standardBuildUpdatedAt: extras.standardBuildUpdatedAt,
       };
@@ -978,27 +986,62 @@ export function usePersistence(): UsePersistenceResult {
         }
       });
 
+      const mergedLocalArchiveByDevice: Record<string, ListeningArchive> = {
+        ...archiveByDeviceRef.current,
+      };
+      for (const [devId, incoming] of Object.entries(merged.archiveByDevice)) {
+        const existing = mergedLocalArchiveByDevice[devId];
+        if (!existing) {
+          mergedLocalArchiveByDevice[devId] = {
+            ...incoming,
+            byDaySec: { ...incoming.byDaySec },
+          };
+          continue;
+        }
+        const byDaySec: Record<string, number> = { ...existing.byDaySec };
+        let daySum = 0;
+        for (const [day, sec] of Object.entries(incoming.byDaySec)) {
+          byDaySec[day] = Math.max(byDaySec[day] ?? 0, sec);
+        }
+        for (const sec of Object.values(byDaySec)) {
+          daySum += sec;
+        }
+        mergedLocalArchiveByDevice[devId] = {
+          ...incoming,
+          totalSec: Math.max(existing.totalSec, incoming.totalSec, daySum),
+          byDaySec,
+          longestStretchSec: Math.max(
+            existing.longestStretchSec,
+            incoming.longestStretchSec,
+          ),
+          stretchesCount: Math.max(
+            existing.stretchesCount,
+            incoming.stretchesCount,
+          ),
+        };
+      }
+
       const nextMeta: SyncMeta = {
         pinnedUpdatedAt: merged.pinnedUpdatedAt,
         modeConfigsUpdatedAt: merged.modeConfigsUpdatedAt,
       };
       syncMetaRef.current = nextMeta;
       deletedPresetIdsRef.current = { ...merged.deletedPresetIds };
-      archiveByDeviceRef.current = { ...merged.archiveByDevice };
+      archiveByDeviceRef.current = mergedLocalArchiveByDevice;
       modeConfigsRef.current = sanitizedModes;
 
       await Promise.all([
         persistPinnedAtmospheres(sanitizedPins),
         persistModeConfigs(sanitizedModes),
-        persistArchiveByDevice(merged.archiveByDevice),
-        persistListeningArchive(sumArchivesByDevice(merged.archiveByDevice)),
+        persistArchiveByDevice(mergedLocalArchiveByDevice),
+        persistListeningArchive(sumArchivesByDevice(mergedLocalArchiveByDevice)),
         persistDeletedPresetIds(merged.deletedPresetIds),
         persistSyncMeta(nextMeta),
       ]);
 
       setPinnedAtmospheresState(sanitizedPins);
       setModeConfigsState(sanitizedModes);
-      setArchiveByDeviceState({ ...merged.archiveByDevice });
+      setArchiveByDeviceState({ ...mergedLocalArchiveByDevice });
       await refreshCollections();
     },
     [refreshCollections],

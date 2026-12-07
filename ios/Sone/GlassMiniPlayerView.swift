@@ -29,6 +29,8 @@ final class GlassMiniPlayerView: UIView {
     private var routeTrailingConstraint: NSLayoutConstraint!
 
     private var isCurrentlyPure = false
+    private var lastIsPlaying = false
+    private let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
     private var lastAppliedCompact: Bool?
 
     override init(frame: CGRect) {
@@ -69,8 +71,6 @@ final class GlassMiniPlayerView: UIView {
         subtitleLabel.text = "Deep sustained work"
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
 
         playButton.translatesAutoresizingMaskIntoConstraints = false
         playButton.setImage(UIImage(systemName: "play.fill", withConfiguration: symbolConfig), for: .normal)
@@ -171,9 +171,11 @@ final class GlassMiniPlayerView: UIView {
         nextButton.tintColor = inkColor.withAlphaComponent(0.80)
         playButton.tintColor = state.isPlaying ? activeAccent : inkColor
 
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        let playIconName = state.isPlaying ? "pause.fill" : "play.fill"
-        playButton.setImage(UIImage(systemName: playIconName, withConfiguration: symbolConfig), for: .normal)
+        if state.isPlaying != lastIsPlaying {
+            lastIsPlaying = state.isPlaying
+            let playIconName = state.isPlaying ? "pause.fill" : "play.fill"
+            playButton.setImage(UIImage(systemName: playIconName, withConfiguration: symbolConfig), for: .normal)
+        }
 
         syncLayoutForCurrentGeometry(animated: false)
     }

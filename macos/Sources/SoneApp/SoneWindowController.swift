@@ -17,10 +17,13 @@ private final class TitlebarDragView: NSView {
 
 @MainActor
 final class SoneWindowController: NSWindowController, NSWindowDelegate {
+    var onVisibilityChanged: ((Bool) -> Void)?
+    private var paperBase: String
     private let webView: WKWebView
 
-    init(webView: WKWebView, initialPaperColor: NSColor) {
+    init(webView: WKWebView, paperBase: String) {
         self.webView = webView
+        self.paperBase = paperBase
 
         let rect = NSRect(x: 0, y: 0, width: 920, height: 790)
         let style: NSWindow.StyleMask = [
@@ -41,7 +44,7 @@ final class SoneWindowController: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isOpaque = true
-        window.backgroundColor = initialPaperColor
+        window.backgroundColor = NSColor(hex: paperBase)
         window.minSize = NSSize(width: 420, height: 660)
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = false
@@ -71,18 +74,36 @@ final class SoneWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func updatePaperColor(_ color: NSColor) {
-        window?.backgroundColor = color
+    func updatePaperColor(_ paperBase: String) {
+        guard self.paperBase != paperBase else { return }
+        self.paperBase = paperBase
+        window?.backgroundColor = NSColor(hex: paperBase)
     }
 
     func showAndFocus() {
         NSApp.activate(ignoringOtherApps: true)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
+        onVisibilityChanged?(false)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         // Hide to Menu Bar instead of destroying the window so audio keeps playing uninterrupted
         sender.orderOut(nil)
+        onVisibilityChanged?(true)
         return false
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        onVisibilityChanged?(true)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        onVisibilityChanged?(false)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window else { return }
+        onVisibilityChanged?(!window.occlusionState.contains(.visible))
     }
 }
