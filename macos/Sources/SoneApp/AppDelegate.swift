@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windowController: SoneWindowController!
     private var statusBarController: StatusBarController!
     private var callMonitor: CallActivityMonitor!
+    private let routeMonitor = AudioRouteMonitor()
     private var hotkeyManager: GlobalHotkeyManager!
     private var nowPlaying: NowPlayingController!
 
@@ -18,6 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let webRoot = resolveWebRootURL()
         engine = SoneWebEngine(state: state, webRootURL: webRoot)
+        routeMonitor.start()
+        engine.setAudioOutputRoute(routeMonitor.currentRoute)
+        routeMonitor.onRouteChanged = { [weak engine] route in
+            engine?.setAudioOutputRoute(route)
+        }
 
         windowController = SoneWindowController(
             webView: engine.webView,
@@ -90,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         statusBarController?.shutdown()
         callMonitor?.stop()
+        routeMonitor.stop()
         hotkeyManager?.unregister()
         engine?.shutdown()
     }

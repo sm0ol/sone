@@ -49,15 +49,23 @@ final class AudioSessionCoordinator {
 
     func currentOutputRouteKind() -> String {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        var hasExternalOutput = false
+        var hasBuiltInOutput = false
         for port in outputs {
             switch port.portType {
             case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio:
                 return "headphones"
+            case .airPlay, .HDMI, .lineOut, .carAudio:
+                hasExternalOutput = true
+            case .builtInSpeaker, .builtInReceiver:
+                hasBuiltInOutput = true
             default:
                 break
             }
         }
-        return "speakers"
+        if hasExternalOutput { return "external" }
+        if hasBuiltInOutput && UIDevice.current.userInterfaceIdiom == .pad { return "laptop" }
+        return "phone"
     }
 
     func shutdown() {

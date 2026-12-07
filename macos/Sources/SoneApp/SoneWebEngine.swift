@@ -13,6 +13,7 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     var onStateUpdated: (() -> Void)?
 
     private var hostHidden = false
+    private var lastOutputRoute = "auto"
     private var pendingCalls: [String] = []
     private var cloudObserver: NSObjectProtocol?
     private let cloudSyncKey = "sone.sync.v1"
@@ -115,6 +116,16 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         evalBridge("window.__soneBridge?.setHostHidden?.(\(hostHidden ? "true" : "false"))")
     }
 
+    func setAudioOutputRoute(_ route: String) {
+        guard route != lastOutputRoute else { return }
+        lastOutputRoute = route
+        if state.isBridgeReady { syncOutputRoute() }
+    }
+
+    private func syncOutputRoute() {
+        evalBridge("window.__soneBridge?.setAudioOutputRoute?.('\(lastOutputRoute)')")
+    }
+
     func togglePlay() {
         evalBridge("window.__soneBridge?.togglePlay()")
     }
@@ -178,6 +189,7 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         if msgType == "ready" {
             if !state.isBridgeReady { state.isBridgeReady = true }
             syncHostVisibility()
+            syncOutputRoute()
             flushPendingCalls()
             syncICloudStatusAndPull()
         } else if msgType == "state", let payload {
