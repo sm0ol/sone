@@ -38,6 +38,8 @@ const EQUAL_POWER_IN = (() => {
   for (let i = 0; i < 64; i++) {
     arr[i] = Math.sin((i / 63) * Math.PI * 0.5);
   }
+  arr[0] = 0;
+  arr[63] = 1;
   return arr;
 })();
 
@@ -46,6 +48,8 @@ const EQUAL_POWER_OUT = (() => {
   for (let i = 0; i < 64; i++) {
     arr[i] = Math.cos((i / 63) * Math.PI * 0.5);
   }
+  arr[0] = 1;
+  arr[63] = 0;
   return arr;
 })();
 
@@ -334,6 +338,7 @@ export class NoiseMixer {
 
   // Real-time Warmth (tone) & Motion sculpting node references across all 10 channels
   private readonly brownFilter: BiquadFilterNode;
+  private readonly brownFilter2: BiquadFilterNode;
   private readonly brownTiltShelf: BiquadFilterNode;
   private readonly brownSwellGain: GainNode;
   private readonly brownSwellDepth: GainNode;
@@ -437,18 +442,22 @@ export class NoiseMixer {
       return { layerAGain, layerBGain };
     };
 
-    // 1. Brown Noise: warm low-shelf tilt + sweepable LP + irrational dual-LFO cabin breath/pan
+    // 1. Brown Noise: warm low-shelf tilt + silky 24 dB/oct dual-LP + irrational dual-LFO cabin breath/pan
     const brownGain = ctx.createGain();
     brownGain.gain.value = 0;
     const brownLayers = makeLayerPair(brownGain);
     const brownTiltShelf = ctx.createBiquadFilter();
     brownTiltShelf.type = 'lowshelf';
-    brownTiltShelf.frequency.value = 180;
+    brownTiltShelf.frequency.value = 160;
     brownTiltShelf.gain.value = 0;
     const brownFilter = ctx.createBiquadFilter();
     brownFilter.type = 'lowpass';
-    brownFilter.frequency.value = 460;
-    brownFilter.Q.value = 0.55;
+    brownFilter.frequency.value = 480;
+    brownFilter.Q.value = 0.58;
+    const brownFilter2 = ctx.createBiquadFilter();
+    brownFilter2.type = 'lowpass';
+    brownFilter2.frequency.value = 480;
+    brownFilter2.Q.value = 0.58;
     const brownSwellGain = ctx.createGain();
     brownSwellGain.gain.value = 0.97;
     const brownSwellLfo = ctx.createOscillator();
@@ -475,11 +484,13 @@ export class NoiseMixer {
     brownPanDepth.connect(brownPanner.pan);
     brownGain.connect(brownTiltShelf);
     brownTiltShelf.connect(brownFilter);
-    brownFilter.connect(brownSwellGain);
+    brownFilter.connect(brownFilter2);
+    brownFilter2.connect(brownSwellGain);
     brownSwellGain.connect(brownPanner);
     brownPanner.connect(this.outputNode);
     this.brownTiltShelf = brownTiltShelf;
     this.brownFilter = brownFilter;
+    this.brownFilter2 = brownFilter2;
     this.brownSwellGain = brownSwellGain;
     this.brownSwellDepth = brownSwellDepth;
     this.brownSwellDepth2 = brownSwellDepth2;
@@ -487,6 +498,7 @@ export class NoiseMixer {
     this.extraNodes.push(
       brownTiltShelf,
       brownFilter,
+      brownFilter2,
       brownSwellGain,
       brownSwellDepth,
       brownSwellDepth2,
@@ -925,7 +937,7 @@ export class NoiseMixer {
         buildBuffers: () => [this.buildBrownBuffer(11.3), this.buildBrownBuffer(17.9)],
         rateB: 0.983,
         rateJitter: 0.025,
-        trim: 0.96,
+        trim: 0.44,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -1192,16 +1204,17 @@ export class NoiseMixer {
   private applyToneAndMotion(tau = 0.08): void {
     const now = this.ctx.currentTime;
 
-    // 1. Brown: 160 Hz -> 460 Hz -> 1350 Hz + warm lowshelf tilt
+    // 1. Brown: 175 Hz -> 480 Hz -> 1450 Hz silky 24 dB/oct dual-LP + gentle warm lowshelf tilt
     const brown = this.getEffectiveSculpt('brown');
-    const brownCutoff = expLerp3(160, 460, 1350, brown.effTone);
+    const brownCutoff = expLerp3(175, 480, 1450, brown.effTone);
     const brownShelfDb =
       brown.effTone <= 0.5
-        ? 2.5 * (1 - brown.effTone * 2)
-        : -1.5 * ((brown.effTone - 0.5) * 2);
+        ? 1.6 * (1 - brown.effTone * 2)
+        : -1.2 * ((brown.effTone - 0.5) * 2);
     const brownSwell = motionScale(brown.effMotion, 0.05, 0.14);
     const brownPan = motionScale(brown.effMotion, 0.09, 0.26);
     smoothParam(this.brownFilter.frequency, brownCutoff, now, tau);
+    smoothParam(this.brownFilter2.frequency, brownCutoff, now, tau);
     smoothParam(this.brownTiltShelf.gain, brownShelfDb, now, tau);
     smoothParam(this.brownSwellGain.gain, 1 - brownSwell * 0.45, now, tau);
     smoothParam(this.brownSwellDepth.gain, brownSwell * 0.65, now, tau);
@@ -1785,7 +1798,7 @@ export class NoiseMixer {
     const now = this.ctx.currentTime;
     const curve = (v: number): number => Math.pow(clamp(v, 0, 1), 1.25);
     const brownTone = this.getEffectiveSculpt('brown').effTone;
-    const brownWarmMakeup = brownTone < 0.5 ? 1 + (0.5 - brownTone) * 1.1 : 1;
+    const brownWarmMakeup = brownTone < 0.5 ? 1 + (0.5 - brownTone) * 0.42 : 1;
 
     for (const key of ATMOSPHERE_KEYS) {
       const level = this.config[key];
@@ -1810,30 +1823,44 @@ export class NoiseMixer {
   }
 
   /**
-   * 1. Warm integrated white noise (Brownian / Red noise) with DC blocker.
+   * 1. Studio-grade silky Brown Noise (-6 dB/oct Brownian body with clean 2-pole 30 Hz sub-sonic
+   *    highpass & consistent RMS calibration — zero random-walk DC spikes, zero headroom blowouts).
    */
   private buildBrownBuffer(durationSec = 11.3): AudioBuffer {
-    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples) => {
+    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples, sampleRate) => {
       const out = new Float32Array(totalSamples);
+      // Warmup 0.5s so integrator & 2-pole HPF are in steady state before sample 0
+      const warmup = Math.floor(sampleRate * 0.5);
+      const hpR = Math.exp((-2 * Math.PI * 30) / sampleRate);
       let lastOut = 0;
-      let dcPrevIn = 0;
-      let dcPrevOut = 0;
-      let maxAbs = 0.001;
+      let hp1In = 0;
+      let hp1Out = 0;
+      let hp2In = 0;
+      let hp2Out = 0;
+      let sumSq = 0;
 
-      for (let i = 0; i < totalSamples; i++) {
+      for (let i = -warmup; i < totalSamples; i++) {
         const white = Math.random() * 2 - 1;
-        lastOut = (lastOut + 0.022 * white) / 1.022;
-        const hp = lastOut - dcPrevIn + 0.9985 * dcPrevOut;
-        dcPrevIn = lastOut;
-        dcPrevOut = hp;
-        out[i] = hp;
-        const abs = Math.abs(hp);
-        if (abs > maxAbs) maxAbs = abs;
+        lastOut = (lastOut + 0.02 * white) / 1.02;
+        // 2-pole 30 Hz highpass removes inaudible sub-25 Hz random-walk drift that eats DAC headroom
+        const y1 = lastOut - hp1In + hpR * hp1Out;
+        hp1In = lastOut;
+        hp1Out = y1;
+        const y2 = y1 - hp2In + hpR * hp2Out;
+        hp2In = y1;
+        hp2Out = y2;
+        if (i >= 0) {
+          out[i] = y2;
+          sumSq += y2 * y2;
+        }
       }
 
-      const norm = 0.85 / maxAbs;
+      // Consistent RMS calibration (0.145 RMS -> ~0.52 natural peaks, zero clipping even at max warmth)
+      const rms = Math.sqrt(sumSq / Math.max(1, totalSamples));
+      const scale = rms > 1e-6 ? 0.145 / rms : 1;
       for (let i = 0; i < totalSamples; i++) {
-        out[i] *= norm;
+        // Gentle transparent ceiling guard only far above normal peaks
+        out[i] = Math.tanh(out[i] * scale * 1.05) * 0.95;
       }
       return out;
     });

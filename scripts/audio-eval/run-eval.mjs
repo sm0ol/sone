@@ -24,6 +24,7 @@ const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
 const ALL_SCENARIOS = [
   { id: 'pure-brown', durationSec: 22, sampleRate: 44100, needsSamples: [] },
+  { id: 'pure-brown-warm', durationSec: 22, sampleRate: 44100, needsSamples: [] },
   {
     id: 'pure-rain-fire',
     durationSec: 66,

@@ -120,6 +120,12 @@ function buildScenarioConfig(id: string): {
     base.noiseTone = { warmth: 0.5, motion: 0.35, meander: false, perSound: {} };
     return { config: base };
   }
+  if (id === 'pure-brown-warm') {
+    const base = structuredClone(MODE_PRESETS.pure);
+    base.noise.brown = 0.85;
+    base.noiseTone = { warmth: 0.02, motion: 0, meander: false, perSound: {} };
+    return { config: base };
+  }
   if (id === 'pure-rain-fire') {
     const base = structuredClone(MODE_PRESETS.pure);
     base.noise.brown = 0;
@@ -196,11 +202,11 @@ async function run(): Promise<void> {
   mixMasterGain.channelCountMode = 'explicit';
 
   const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -1.5;
-  limiter.knee.value = 4;
+  limiter.threshold.value = -2.0;
+  limiter.knee.value = 6;
   limiter.ratio.value = 12;
-  limiter.attack.value = 0.003;
-  limiter.release.value = 0.14;
+  limiter.attack.value = 0.008;
+  limiter.release.value = 0.16;
 
   // Optional MasterComfortStage hook (wired automatically once Phase 1 lands)
   let masterChainInput: AudioNode = limiter;

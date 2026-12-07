@@ -68,7 +68,7 @@ function createAudioContext(): AudioContext {
     throw new Error('Web Audio API is not supported in this browser.');
   }
   try {
-    return new Ctor({ latencyHint: 'interactive' });
+    return new Ctor({ latencyHint: 'playback' });
   } catch {
     return new Ctor();
   }
@@ -487,11 +487,11 @@ export class OpenBrainAudioEngine {
 
     // Stereo-linked master safety limiter (prevents digital clipping without L/R crosstalk)
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -1.5;
-    limiter.knee.value = 4;
+    limiter.threshold.value = -2.0;
+    limiter.knee.value = 6;
     limiter.ratio.value = 12;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.14;
+    limiter.attack.value = 0.008;
+    limiter.release.value = 0.16;
 
     // Side-branch analysers (never alter audio signal path)
     const masterAnalyser = ctx.createAnalyser();
