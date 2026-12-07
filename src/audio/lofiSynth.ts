@@ -15,7 +15,7 @@ import {
   type StereoPannerPool,
 } from './utils';
 
-type KeyTimbreMode = 'felt-piano' | 'layered-keys' | 'dusty-rhodes';
+type KeyTimbreMode = 'felt-piano' | 'layered-keys' | 'piano-guitar' | 'dusty-rhodes';
 
 type GrooveArchetype =
   | 'boom-bap'
@@ -52,6 +52,7 @@ interface GrooveSpec {
 const TIMBRE_ORDER: readonly KeyTimbreMode[] = [
   'felt-piano',
   'layered-keys',
+  'piano-guitar',
   'dusty-rhodes',
 ];
 
@@ -184,11 +185,18 @@ export class LofiSynth {
   private readonly ownsHarmony: boolean;
   private readonly outputNode: GainNode;
 
-  // Felt Piano bus (warm muted Salamander C5 Grand -> preTapeBus + cozy modulated studio reverb)
+  // Felt Piano bus (warm Salamander C5 Grand with wood-body soundboard shelf -> preTapeBus + room reverb)
   private readonly pianoBus: GainNode;
   private readonly pianoPannerPool: StereoPannerPool;
+  private readonly pianoWoodShelf: BiquadFilterNode;
   private readonly pianoWarmBody: BiquadFilterNode;
   private readonly pianoFeltFilter: BiquadFilterNode;
+
+  // Warm Fingerpicked Acoustic Guitar bus (intimate studio companion voice -> preTapeBus + room reverb)
+  private readonly guitarBus: GainNode;
+  private readonly guitarPannerPool: StereoPannerPool;
+  private readonly guitarBodyShelf: BiquadFilterNode;
+  private readonly guitarWarmFilter: BiquadFilterNode;
 
   // Wurlitzer / Rhodes bus (subtle slow stereo width + modulated studio plate reverb)
   private readonly rhodesBus: GainNode;
@@ -283,21 +291,41 @@ export class LofiSynth {
     this.outputNode.channelCount = 2;
     this.outputNode.channelCountMode = 'explicit';
 
-    // 1. Warm Felt Piano chain (cozy muted upright felt timbre)
+    // 1. Warm Felt Piano chain (full acoustic soundboard chest + cozy muted upright felt timbre)
     this.pianoBus = ctx.createGain();
-    this.pianoBus.gain.value = 0.78;
-    this.pianoPannerPool = createStereoPannerPool(ctx, this.pianoBus, 0.36, 9);
+    this.pianoBus.gain.value = 0.84;
+    this.pianoPannerPool = createStereoPannerPool(ctx, this.pianoBus, 0.42, 9);
+
+    this.pianoWoodShelf = ctx.createBiquadFilter();
+    this.pianoWoodShelf.type = 'lowshelf';
+    this.pianoWoodShelf.frequency.value = 230;
+    this.pianoWoodShelf.gain.value = 3.2;
 
     this.pianoWarmBody = ctx.createBiquadFilter();
     this.pianoWarmBody.type = 'peaking';
-    this.pianoWarmBody.frequency.value = 320;
-    this.pianoWarmBody.Q.value = 0.8;
-    this.pianoWarmBody.gain.value = 2.6;
+    this.pianoWarmBody.frequency.value = 310;
+    this.pianoWarmBody.Q.value = 0.75;
+    this.pianoWarmBody.gain.value = 2.2;
 
     this.pianoFeltFilter = ctx.createBiquadFilter();
     this.pianoFeltFilter.type = 'lowpass';
-    this.pianoFeltFilter.frequency.value = 1750;
+    this.pianoFeltFilter.frequency.value = 1850;
     this.pianoFeltFilter.Q.value = 0.55;
+
+    // 1b. Warm Fingerpicked Acoustic Guitar companion chain
+    this.guitarBus = ctx.createGain();
+    this.guitarBus.gain.value = 0.72;
+    this.guitarPannerPool = createStereoPannerPool(ctx, this.guitarBus, 0.42, 7);
+
+    this.guitarBodyShelf = ctx.createBiquadFilter();
+    this.guitarBodyShelf.type = 'lowshelf';
+    this.guitarBodyShelf.frequency.value = 210;
+    this.guitarBodyShelf.gain.value = 2.4;
+
+    this.guitarWarmFilter = ctx.createBiquadFilter();
+    this.guitarWarmFilter.type = 'lowpass';
+    this.guitarWarmFilter.frequency.value = 2650;
+    this.guitarWarmFilter.Q.value = 0.55;
 
     // 2. Smooth Wurlitzer/Rhodes chain: subtle slow stereo width + modulated studio plate reverb
     this.rhodesBus = ctx.createGain();
@@ -324,7 +352,7 @@ export class LofiSynth {
       durationSec: 2.35,
       decay: 2.55,
       lowpassHz: 3800,
-      highpassHz: 240,
+      highpassHz: 170,
       initialWet: 0.36,
       modDepthSec: 0.00075,
     });
@@ -376,11 +404,18 @@ export class LofiSynth {
     this.warmthFilter.frequency.value = 3200;
     this.warmthFilter.Q.value = 0.62;
 
-    // Wire Felt Piano chain -> keysSidechainGain -> preTapeBus + modulated studio reverb
-    this.pianoBus.connect(this.pianoWarmBody);
+    // Wire Felt Piano chain -> soundboard wood shelf -> body -> felt LP -> keysSidechainGain + studio reverb
+    this.pianoBus.connect(this.pianoWoodShelf);
+    this.pianoWoodShelf.connect(this.pianoWarmBody);
     this.pianoWarmBody.connect(this.pianoFeltFilter);
     this.pianoFeltFilter.connect(this.keysSidechainGain);
     this.pianoFeltFilter.connect(this.rhodesReverbBus.input);
+
+    // Wire Acoustic Guitar chain -> wood shelf -> warm LP -> keysSidechainGain + studio reverb
+    this.guitarBus.connect(this.guitarBodyShelf);
+    this.guitarBodyShelf.connect(this.guitarWarmFilter);
+    this.guitarWarmFilter.connect(this.keysSidechainGain);
+    this.guitarWarmFilter.connect(this.rhodesReverbBus.input);
 
     // Wire Rhodes chain -> keysSidechainGain + chorus + modulated reverb
     this.rhodesBus.connect(this.keysSidechainGain);
@@ -455,7 +490,8 @@ export class LofiSynth {
 
   private applyDrumlessPresence(now: number, tau: number): void {
     const boost = this.drumsEnabled ? 1.0 : 1.19;
-    smoothParam(this.pianoBus.gain, 0.78 * boost, now, tau);
+    smoothParam(this.pianoBus.gain, 0.84 * boost, now, tau);
+    smoothParam(this.guitarBus.gain, 0.72 * boost, now, tau);
     smoothParam(this.rhodesBus.gain, 0.72 * boost, now, tau);
     smoothParam(this.bassBus.gain, 0.72 * (this.drumsEnabled ? 1.0 : 1.14), now, tau);
   }
@@ -508,9 +544,9 @@ export class LofiSynth {
     // For faster kinetic modes (BPM >= 76, e.g. Pulse), open on a rich rhythmic pocket rather than sparse minimal-pulse
     const openingGrooves = this.bpm >= 76 ? [0, 3, 2] : [0, 1, 2, 3];
     this.grooveIndex = openingGrooves[Math.floor(Math.random() * openingGrooves.length)];
-    // Favor warm Salamander Felt Piano & Layered Piano+Wurlitzer for rich 500 Hz - 3 kHz studio presence
+    // Favor warm Salamander Felt Piano, Layered Keys & Piano+Acoustic Guitar for rich studio wood body
     const tRoll = Math.random();
-    this.timbreIndex = tRoll < 0.45 ? 0 : tRoll < 0.85 ? 1 : 2;
+    this.timbreIndex = tRoll < 0.38 ? 0 : tRoll < 0.7 ? 1 : tRoll < 0.88 ? 2 : 3;
     const openingArticulations = this.bpm >= 76 ? [0, 1, 3] : [0, 1, 2, 3];
     this.articulationIndex =
       openingArticulations[Math.floor(Math.random() * openingArticulations.length)];
@@ -860,13 +896,14 @@ export class LofiSynth {
     const dynBreath =
       1 + 0.075 * Math.sin(barPos * 0.41) + 0.045 * Math.cos(barPos * 0.67);
 
-    // 1. Warm Felt Piano / Dusty Wurlitzer / Layered Keys Chord Articulation (with beat-3 splits & melody ducking)
+    // 1. Warm Felt Piano / Layered Keys / Piano+Guitar / Wurlitzer Chord Articulation
     this.scheduleChordArticulation(
       articulation,
       timbre,
       voicing,
       beat3Voicing,
       nextVoicing,
+      chord.rootMidi,
       stepInBar,
       stepTime,
       sixteenthSec,
@@ -1169,6 +1206,15 @@ export class LofiSynth {
     pan: number
   ): void {
     if (
+      timbre === 'piano-guitar' &&
+      this.sampleLoader?.hasInstrument('guitar')
+    ) {
+      const gMidi = midi > 70 ? midi - 12 : midi;
+      this.triggerGuitarNote(clamp(gMidi, 44, 70), startTime, durationSec, velocity * 0.92, pan);
+      return;
+    }
+
+    if (
       timbre === 'dusty-rhodes' &&
       this.sampleLoader?.hasInstrument('shimmer') &&
       Math.random() < groove.shimmerAccentProb * 0.52
@@ -1177,7 +1223,7 @@ export class LofiSynth {
       return;
     }
 
-    if (timbre === 'felt-piano' || timbre === 'layered-keys') {
+    if (timbre === 'felt-piano' || timbre === 'layered-keys' || timbre === 'piano-guitar') {
       this.triggerFeltPianoNote(midi, startTime, durationSec, velocity, pan);
     } else {
       this.triggerRhodesNote(midi, startTime, durationSec, velocity, pan);
@@ -1190,6 +1236,7 @@ export class LofiSynth {
     voicing: readonly [number, number, number, number],
     beat3Voicing: readonly [number, number, number, number] | null,
     nextVoicing: readonly [number, number, number, number],
+    chordRootMidi: number,
     stepInBar: number,
     stepTime: number,
     sixteenthSec: number,
@@ -1197,7 +1244,8 @@ export class LofiSynth {
     melodyIsSinging: boolean
   ): void {
     // Conversational interplay: gently duck left-hand comping when the right-hand Leitmotif sings
-    const compDuck = melodyIsSinging ? 0.78 : 1.0;
+    // Kept at 0.85x so piano chords keep full wooden chest while still letting the melody breathe out front.
+    const compDuck = melodyIsSinging ? 0.85 : 1.0;
 
     // Account for piano/rhodes natural release tail (~0.48–0.62s) so sustain pedal lifts cleanly
     // BEFORE either a beat-3 split chord or the next bar's chord
@@ -1212,25 +1260,34 @@ export class LofiSynth {
       return Math.max(0.16, Math.min(desiredSteps, maxSteps) * sixteenthSec - 0.14);
     };
 
+    // Warm left-hand piano soundboard anchor (G2..E3 tenor octave — above upright bass sub, rich 120-240 Hz body)
+    const triggerPianoBodyAnchor = (durSec: number, velScale: number): void => {
+      if (timbre === 'dusty-rhodes') return;
+      const anchorMidi = clamp(chordRootMidi, 43, 52);
+      // Avoid unison doubling with lowest voicing finger
+      if (Math.abs(anchorMidi - voicing[0]) < 2) return;
+      this.triggerFeltPianoNote(
+        anchorMidi,
+        stepTime,
+        durSec,
+        0.46 * velScale * compDuck * dynBreath,
+        -0.24
+      );
+    };
+
     // When Melody is disabled, hold calm sustained chord comping on beat 1 (+ clean beat-3 split if present)
     if (!this.melodyEnabled) {
       if (stepInBar === 0) {
-        this.triggerKeyChord(
-          timbre,
-          voicing,
-          stepTime,
-          cleanDur(0, beat3Voicing ? 6.6 : 14.0),
-          0.66 * dynBreath,
-          0.013,
-          false
-        );
+        const dur = cleanDur(0, beat3Voicing ? 6.6 : 14.0);
+        triggerPianoBodyAnchor(dur, 1.0);
+        this.triggerKeyChord(timbre, voicing, stepTime, dur, 0.68 * dynBreath, 0.013, false);
       } else if (beat3Voicing && stepInBar === 8) {
         this.triggerKeyChord(
           timbre,
           beat3Voicing,
           stepTime,
           cleanDur(8, 6.2),
-          0.62 * dynBreath,
+          0.64 * dynBreath,
           0.012,
           false
         );
@@ -1245,7 +1302,7 @@ export class LofiSynth {
         beat3Voicing,
         stepTime,
         cleanDur(8, 6.2),
-        0.64 * compDuck * dynBreath,
+        0.66 * compDuck * dynBreath,
         0.012,
         false
       );
@@ -1260,7 +1317,7 @@ export class LofiSynth {
         nextVoicing,
         stepTime,
         Math.max(0.45, sixteenthSec * 11.5),
-        0.64 * compDuck * dynBreath,
+        0.66 * compDuck * dynBreath,
         0.011,
         false
       );
@@ -1271,12 +1328,14 @@ export class LofiSynth {
       case 'rolled-strum': {
         if (stepInBar === 0) {
           if (this.prevBarAnticipated) break; // Already pushed cleanly on previous beat 4-and
+          const dur = cleanDur(0, beat3Voicing ? 6.6 : 13.5);
+          triggerPianoBodyAnchor(dur, 1.0);
           this.triggerKeyChord(
             timbre,
             voicing,
             stepTime,
-            cleanDur(0, beat3Voicing ? 6.6 : 13.5),
-            0.7 * compDuck * dynBreath,
+            dur,
+            0.72 * compDuck * dynBreath,
             0.014,
             false
           );
@@ -1285,18 +1344,27 @@ export class LofiSynth {
           !beat3Voicing &&
           !melodyIsSinging &&
           !this.barAnticipatedNextChord &&
-          Math.random() < 0.38
+          Math.random() < (timbre === 'piano-guitar' ? 0.62 : 0.44)
         ) {
           const dur = cleanDur(10, 3.8);
-          this.triggerKeyNote(timbre, voicing[2], stepTime, dur, 0.31 * dynBreath, 0.09);
-          this.triggerKeyNote(
-            timbre,
-            voicing[3],
-            stepTime + 0.014,
-            dur,
-            0.28 * dynBreath,
-            0.18
-          );
+          const useGuitarPluck =
+            this.sampleLoader?.hasInstrument('guitar') &&
+            (timbre === 'piano-guitar' ||
+              ((timbre === 'felt-piano' || timbre === 'layered-keys') && Math.random() < 0.42));
+          if (useGuitarPluck) {
+            this.triggerGuitarNote(voicing[2], stepTime, dur, 0.36 * dynBreath, 0.22);
+            this.triggerGuitarNote(voicing[3], stepTime + 0.022, dur, 0.32 * dynBreath, 0.28);
+          } else {
+            this.triggerKeyNote(timbre, voicing[2], stepTime, dur, 0.33 * dynBreath, 0.12);
+            this.triggerKeyNote(
+              timbre,
+              voicing[3],
+              stepTime + 0.014,
+              dur,
+              0.29 * dynBreath,
+              0.22
+            );
+          }
         }
         break;
       }
@@ -1304,25 +1372,33 @@ export class LofiSynth {
       case 'syncopated-comp': {
         if (stepInBar === 0) {
           if (this.prevBarAnticipated) break; // Already pushed cleanly on previous beat 4-and
+          const dur = cleanDur(0, 5.5);
+          triggerPianoBodyAnchor(dur, 0.9);
           this.triggerKeyChord(
             timbre,
             voicing,
             stepTime,
-            cleanDur(0, 5.5),
-            0.7 * compDuck * dynBreath,
+            dur,
+            0.72 * compDuck * dynBreath,
             0.01,
             false
           );
         } else if (stepInBar === 6 && !beat3Voicing && !melodyIsSinging && Math.random() < 0.56) {
-          this.triggerKeyChord(
-            timbre,
-            voicing,
-            stepTime,
-            cleanDur(6, 3.6),
-            0.39 * dynBreath,
-            0.01,
-            false
-          );
+          if (timbre === 'piano-guitar' && this.sampleLoader?.hasInstrument('guitar')) {
+            const dur = cleanDur(6, 3.6);
+            this.triggerGuitarNote(voicing[1], stepTime, dur, 0.36 * dynBreath, 0.18);
+            this.triggerGuitarNote(voicing[3], stepTime + 0.018, dur, 0.34 * dynBreath, 0.26);
+          } else {
+            this.triggerKeyChord(
+              timbre,
+              voicing,
+              stepTime,
+              cleanDur(6, 3.6),
+              0.41 * dynBreath,
+              0.01,
+              false
+            );
+          }
         } else if (
           stepInBar === 10 &&
           !beat3Voicing &&
@@ -1335,7 +1411,7 @@ export class LofiSynth {
             voicing,
             stepTime,
             cleanDur(10, 4.0),
-            0.44 * dynBreath,
+            0.46 * dynBreath,
             0.011,
             false
           );
@@ -1350,21 +1426,22 @@ export class LofiSynth {
           const activeVoicing = beat3Voicing && stepInBar >= 8 ? beat3Voicing : voicing;
           if (stepInBar === 0 || (beat3Voicing && stepInBar === 8)) {
             const holdSteps = beat3Voicing ? 5.8 : 9.5;
+            if (stepInBar === 0) triggerPianoBodyAnchor(cleanDur(0, holdSteps), 0.85);
             this.triggerKeyNote(
               timbre,
               activeVoicing[0],
               stepTime,
               cleanDur(stepInBar, holdSteps),
-              0.54 * compDuck * dynBreath,
-              -0.16
+              0.56 * compDuck * dynBreath,
+              -0.2
             );
             this.triggerKeyNote(
               timbre,
               activeVoicing[1],
               stepTime + 0.012,
               cleanDur(stepInBar, holdSteps - 0.5),
-              0.46 * compDuck * dynBreath,
-              -0.05
+              0.48 * compDuck * dynBreath,
+              -0.06
             );
           } else {
             const voiceOrders = [
@@ -1374,17 +1451,23 @@ export class LofiSynth {
             ];
             const order = voiceOrders[this.totalBarsPlayed % voiceOrders.length];
             const midi = activeVoicing[order[idx]];
-            const pan = -0.16 + (idx / 5) * 0.34;
-            const vel = (idx === 3 ? 0.48 : 0.35) * compDuck * dynBreath;
+            const pan = -0.18 + (idx / 5) * 0.38;
+            const vel = (idx === 3 ? 0.5 : 0.37) * compDuck * dynBreath;
             const micro = (Math.random() - 0.5) * 0.005;
             const t = Math.max(this.ctx.currentTime, stepTime + micro);
             const dur = cleanDur(stepInBar, 4.5);
 
             if (
+              timbre === 'piano-guitar' &&
+              idx >= 2 &&
+              this.sampleLoader?.hasInstrument('guitar')
+            ) {
+              this.triggerGuitarNote(midi, t, dur, vel * 0.9, clamp(pan + 0.08, -0.35, 0.35));
+            } else if (
               idx >= 3 &&
               !melodyIsSinging &&
               this.sampleLoader?.hasInstrument('shimmer') &&
-              Math.random() < 0.34
+              Math.random() < 0.32
             ) {
               this.triggerShimmerSparkle(midi + 12, t, dur, vel * 0.58, pan);
             } else {
@@ -1397,15 +1480,26 @@ export class LofiSynth {
 
       case 'sparse-sustain': {
         if (stepInBar === 0) {
+          const dur = cleanDur(0, beat3Voicing ? 6.6 : 13.8);
+          triggerPianoBodyAnchor(dur, 1.05);
           this.triggerKeyChord(
             timbre,
             voicing,
             stepTime,
-            cleanDur(0, beat3Voicing ? 6.6 : 13.8),
-            0.64 * compDuck * dynBreath,
+            dur,
+            0.66 * compDuck * dynBreath,
             0.015,
             false
           );
+        } else if (
+          stepInBar === 6 &&
+          !beat3Voicing &&
+          !melodyIsSinging &&
+          this.sampleLoader?.hasInstrument('guitar') &&
+          (timbre === 'piano-guitar' || Math.random() < 0.32)
+        ) {
+          const dur = cleanDur(6, 5.2);
+          this.triggerGuitarNote(voicing[2], stepTime, dur, 0.34 * dynBreath, 0.24);
         }
         break;
       }
@@ -1421,7 +1515,7 @@ export class LofiSynth {
     rollStepSec: number,
     reverse: boolean
   ): void {
-    const pans = [-0.16, -0.05, 0.07, 0.18];
+    const pans = [-0.22, -0.07, 0.08, 0.22];
     for (let i = 0; i < voicing.length; i++) {
       const idx = reverse ? voicing.length - 1 - i : i;
       // Tight, pocketed hand roll (30–45ms total span across 4 fingers, never dragging behind beat 1)
@@ -1446,14 +1540,38 @@ export class LofiSynth {
     velocity: number,
     pan: number
   ): void {
-    if (timbre === 'felt-piano') {
+    if (timbre === 'felt-piano' || timbre === 'piano-guitar') {
       this.triggerFeltPianoNote(midi, startTime, durationSec, velocity, pan);
     } else if (timbre === 'layered-keys') {
-      this.triggerFeltPianoNote(midi, startTime, durationSec, velocity * 0.78, pan);
-      this.triggerRhodesNote(midi, startTime + 0.004, durationSec, velocity * 0.44, -pan * 0.7);
+      this.triggerFeltPianoNote(midi, startTime, durationSec, velocity * 0.82, pan);
+      this.triggerRhodesNote(midi, startTime + 0.004, durationSec, velocity * 0.42, -pan * 0.7);
     } else {
       this.triggerRhodesNote(midi, startTime, durationSec, velocity, pan);
     }
+  }
+
+  private triggerGuitarNote(
+    midi: number,
+    startTime: number,
+    durationSec: number,
+    velocity: number,
+    pan: number
+  ): void {
+    if (!this.sampleLoader?.hasInstrument('guitar')) {
+      this.triggerFeltPianoNote(midi, startTime, durationSec, velocity * 0.85, pan);
+      return;
+    }
+    const detuneCents = (Math.random() - 0.5) * 3.2;
+    this.sampleLoader.playNote(
+      'guitar',
+      clamp(midi, 40, 72),
+      startTime,
+      0.16 * velocity,
+      durationSec,
+      this.guitarPannerPool.pick(pan),
+      detuneCents,
+      velocity
+    );
   }
 
   private triggerFeltPianoNote(
@@ -1930,9 +2048,12 @@ export class LofiSynth {
     // Open-air warm tape roll-off (1150 Hz dark -> 8200 Hz open studio air, never muffled)
     const cutoff = 1150 * Math.pow(8200 / 1150, effectiveBright);
     smoothParam(this.warmthFilter.frequency, cutoff, now, tau);
-    // Warm Salamander felt-piano cutoff (1700 Hz dark -> 5200 Hz luminous felt)
-    const feltCutoff = 1700 * Math.pow(5200 / 1700, effectiveBright);
+    // Warm Salamander felt-piano cutoff (1750 Hz dark -> 5400 Hz luminous felt)
+    const feltCutoff = 1750 * Math.pow(5400 / 1750, effectiveBright);
     smoothParam(this.pianoFeltFilter.frequency, feltCutoff, now, tau);
+    // Warm fingerpicked acoustic guitar cutoff (2100 Hz dark -> 4800 Hz wooden sheen)
+    const guitarCutoff = 2100 * Math.pow(4800 / 2100, effectiveBright);
+    smoothParam(this.guitarWarmFilter.frequency, guitarCutoff, now, tau);
     smoothParam(
       this.drumDustFilter.frequency,
       4400 + effectiveBright * 4200,
@@ -1963,8 +2084,13 @@ export class LofiSynth {
 
     this.pianoPannerPool.dispose();
     this.pianoBus.disconnect();
+    this.pianoWoodShelf.disconnect();
     this.pianoWarmBody.disconnect();
     this.pianoFeltFilter.disconnect();
+    this.guitarPannerPool.dispose();
+    this.guitarBus.disconnect();
+    this.guitarBodyShelf.disconnect();
+    this.guitarWarmFilter.disconnect();
     this.rhodesPannerPool.dispose();
     this.rhodesBus.disconnect();
     this.rhodesChorusDelay.disconnect();

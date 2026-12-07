@@ -1,4 +1,4 @@
-export type SampleInstrument = 'rhodes' | 'piano' | 'bass' | 'shimmer';
+export type SampleInstrument = 'rhodes' | 'piano' | 'bass' | 'shimmer' | 'cello' | 'guitar';
 export type SampleDrum = 'kick' | 'snare' | 'rim' | 'hatClosed' | 'hatOpen' | 'shaker';
 export type SampleVelocityTier = 'soft' | 'med';
 
@@ -41,10 +41,12 @@ const MANIFEST_URL = '/samples/manifest.json';
  * Sone's mix bus gain staging (previously calibrated for -21 dBFS FluidR3 GM MP3s).
  */
 const V2_INSTRUMENT_GAIN_TRIM: Record<SampleInstrument, number> = {
-  piano: 0.82,
+  piano: 0.96,
   rhodes: 0.56,
   bass: 0.78,
   shimmer: 0.54,
+  cello: 0.72,
+  guitar: 0.68,
 };
 
 function resolveAssetUrl(path: string): string {
@@ -71,6 +73,8 @@ export class SampleLoader {
     piano: [],
     bass: [],
     shimmer: [],
+    cello: [],
+    guitar: [],
   };
   private readonly drums: Record<SampleDrum, DecodedDrumSample[]> = {
     kick: [],
@@ -146,6 +150,8 @@ export class SampleLoader {
         'piano',
         'bass',
         'shimmer',
+        'cello',
+        'guitar',
       ];
       for (const inst of instrumentNames) {
         const entries = manifest.instruments?.[inst];
@@ -221,6 +227,8 @@ export class SampleLoader {
         this.instruments.piano.length +
         this.instruments.bass.length +
         this.instruments.shimmer.length +
+        this.instruments.cello.length +
+        this.instruments.guitar.length +
         drumNames.reduce((acc, d) => acc + this.drums[d].length, 0);
 
       this.loaded = decodedCount > 0;
@@ -264,8 +272,10 @@ export class SampleLoader {
     const all = this.instruments[instrument];
     if (all.length === 0) return null;
 
-    // Select preferred velocity tier when multi-velocity layers are present
-    const wantSoft = velNorm < 0.54;
+    // Select preferred velocity tier when multi-velocity layers are present.
+    // For piano, let warm mp touches (>= 0.44) engage the richer soundboard body while true pp stays velvet-soft.
+    const softCutoff = instrument === 'piano' ? 0.44 : 0.54;
+    const wantSoft = velNorm < softCutoff;
     const tierPool = all.filter((s) => (wantSoft ? s.vel === 'soft' : s.vel === 'med'));
     const pool = tierPool.length > 0 ? tierPool : all;
 
@@ -318,22 +328,29 @@ export class SampleLoader {
 
     const env = this.ctx.createGain();
     const baseAttack =
-      instrument === 'shimmer'
-        ? 0.016
-        : instrument === 'piano'
-          ? 0.009
-          : instrument === 'bass'
-            ? 0.009
+      instrument === 'cello'
+        ? Math.min(0.68, safeDuration * 0.42)
+        : instrument === 'shimmer'
+          ? 0.016
+          : instrument === 'guitar'
+            ? 0.008
             : 0.009;
-    const attack = baseAttack * (1.25 - 0.35 * vel);
+    const attack =
+      instrument === 'cello'
+        ? Math.max(0.08, baseAttack)
+        : baseAttack * (1.25 - 0.35 * vel);
     const release =
-      instrument === 'shimmer'
-        ? 0.95
-        : instrument === 'bass'
-          ? 0.2
-          : instrument === 'piano'
-            ? 0.62
-            : 0.48;
+      instrument === 'cello'
+        ? 1.15
+        : instrument === 'shimmer'
+          ? 0.95
+          : instrument === 'bass'
+            ? 0.2
+            : instrument === 'piano'
+              ? 0.62
+              : instrument === 'guitar'
+                ? 0.52
+                : 0.48;
     const effectiveBufferSec = nearest.buffer.duration / Math.max(0.25, playbackRate);
     const noteEnd = Math.min(startTime + safeDuration + release, startTime + effectiveBufferSec);
     const releaseStart = Math.max(startTime + attack + 0.02, noteEnd - release);
@@ -346,7 +363,8 @@ export class SampleLoader {
     // With real multi-velocity studio samples (v2), only apply a whisper-subtle LP on ultra-soft pp notes
     const needsSoftLp =
       instrument !== 'bass' &&
-      (this.manifestVersion >= 2 ? vel < 0.34 : vel < 0.58);
+      instrument !== 'cello' &&
+      (this.manifestVersion >= 2 ? vel < (instrument === 'piano' ? 0.28 : 0.34) : vel < 0.58);
     let softLp: BiquadFilterNode | null = null;
     if (needsSoftLp) {
       softLp = this.ctx.createBiquadFilter();
@@ -458,6 +476,8 @@ export class SampleLoader {
     this.instruments.piano.length = 0;
     this.instruments.bass.length = 0;
     this.instruments.shimmer.length = 0;
+    this.instruments.cello.length = 0;
+    this.instruments.guitar.length = 0;
     this.drums.kick.length = 0;
     this.drums.snare.length = 0;
     this.drums.rim.length = 0;

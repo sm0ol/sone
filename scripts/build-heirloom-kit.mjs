@@ -25,6 +25,10 @@ const SMOLKEN_BASE =
 const VCSL_BASE = 'https://raw.githubusercontent.com/sgossner/VCSL/master';
 const PEARL_BASE =
   'https://raw.githubusercontent.com/oramics/sampled/master/DRUMS/pearl-master-studio/samples';
+const CELLO_BASE =
+  'https://raw.githubusercontent.com/sfzinstruments/karoryfer-bigcat.cello/master/Samples/sus';
+const GUITAR_BASE =
+  'https://raw.githubusercontent.com/sfzinstruments/karoryfer.shinyguitar/master/Samples/acoustic';
 
 // 1. Piano: Salamander Yamaha C5 Grand (CC-BY 3.0) — 11 minor-third anchors x 2 real velocity layers (v3 pp, v8 mf)
 const PIANO_NOTES = [
@@ -89,6 +93,35 @@ const VIBES_NOTES = [
   { midi: 69, note: 'A4', fileV1: 'Vibes_soft_A4_v1_rr1_Main.wav', fileV2: 'Vibes_soft_A4_v2_rr1_Main.wav' },
   { midi: 72, note: 'C5', fileV1: 'Vibes_soft_C5_v1_rr1_Main.wav', fileV2: 'Vibes_soft_C5_v2_rr1_Main.wav' },
   { midi: 76, note: 'E5', fileV1: 'Vibes_soft_E5_v1_rr1_Main.wav', fileV2: 'Vibes_soft_E5_v2_rr1_Main.wav' },
+];
+
+// 6. Intimate Bowed Solo Cello: Karoryfer + Bigcat Cello Sustains (CC0 1.0)
+// Source files use Yamaha octave numbering (C1 = scientific C2 = 65.4 Hz = MIDI 36), verified by FFT!
+const CELLO_NOTES = [
+  { midi: 36, note: 'C2', filePrefix: 'C1' },
+  { midi: 39, note: 'Eb2', filePrefix: 'Eb1' },
+  { midi: 42, note: 'Gb2', filePrefix: 'Gb1' },
+  { midi: 45, note: 'A2', filePrefix: 'A1' },
+  { midi: 48, note: 'C3', filePrefix: 'C2' },
+  { midi: 51, note: 'Eb3', filePrefix: 'Eb2' },
+  { midi: 54, note: 'Gb3', filePrefix: 'Gb2' },
+  { midi: 57, note: 'A3', filePrefix: 'A2' },
+  { midi: 60, note: 'C4', filePrefix: 'C3' },
+];
+
+// 7. Warm Fingerpicked Acoustic Guitar: Karoryfer Shinyguitar Acoustic (CC0 1.0)
+const GUITAR_NOTES = [
+  { midi: 40, note: 'E2', slug: 'e2' },
+  { midi: 42, note: 'Gb2', slug: 'gb2' },
+  { midi: 45, note: 'A2', slug: 'a2' },
+  { midi: 48, note: 'C3', slug: 'c3' },
+  { midi: 51, note: 'Eb3', slug: 'eb3' },
+  { midi: 54, note: 'Gb3', slug: 'gb3' },
+  { midi: 57, note: 'A3', slug: 'a3' },
+  { midi: 60, note: 'C4', slug: 'c4' },
+  { midi: 63, note: 'Eb4', slug: 'eb4' },
+  { midi: 66, note: 'Gb4', slug: 'gb4' },
+  { midi: 69, note: 'A4', slug: 'a4' },
 ];
 
 // 5. Round-Robin Warm Acoustic Kit Drums (CC-BY 3.0 Pearl Master Studio + CC0 1.0 VCSL)
@@ -280,6 +313,7 @@ function masterToMp3(rawPath, outPath, opts) {
     hpHz = 30,
     silThresh = -50,
     extraAf = '',
+    channels = 2,
   } = opts;
 
   // Step 1: Trim leading silence + HPF + optional tone sculpt + cap duration into temp WAV
@@ -295,7 +329,20 @@ function masterToMp3(rawPath, outPath, opts) {
 
   execFileSync(
     'ffmpeg',
-    ['-y', '-loglevel', 'error', '-i', rawPath, '-ac', '2', '-ar', '44100', '-af', preFilters, tmpWav],
+    [
+      '-y',
+      '-loglevel',
+      'error',
+      '-i',
+      rawPath,
+      '-ac',
+      String(channels),
+      '-ar',
+      '44100',
+      '-af',
+      preFilters,
+      tmpWav,
+    ],
     { stdio: 'ignore' }
   );
 
@@ -396,8 +443,26 @@ async function runPool(items, concurrency, fn) {
 }
 
 async function main() {
-  console.log('[Heirloom Kit Builder] Cleaning old melodic & drum folders...');
-  for (const sub of ['piano', 'rhodes', 'bass', 'shimmer', 'drums']) {
+  const onlyArgIdx = process.argv.indexOf('--only');
+  const onlySet =
+    onlyArgIdx >= 0 && process.argv[onlyArgIdx + 1]
+      ? new Set(process.argv[onlyArgIdx + 1].split(',').map((s) => s.trim()))
+      : null;
+  const shouldBuild = (name) => !onlySet || onlySet.has(name);
+
+  const manifestPath = path.join(OUT_DIR, 'manifest.json');
+  const existingManifest =
+    onlySet && fs.existsSync(manifestPath)
+      ? JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+      : null;
+
+  console.log(
+    onlySet
+      ? `[Heirloom Kit Builder] Building selected groups: ${[...onlySet].join(', ')}...`
+      : '[Heirloom Kit Builder] Cleaning old melodic & drum folders...'
+  );
+  for (const sub of ['piano', 'rhodes', 'bass', 'shimmer', 'cello', 'guitar', 'drums']) {
+    if (!shouldBuild(sub)) continue;
     const dir = path.join(OUT_DIR, sub);
     if (fs.existsSync(dir)) {
       for (const f of fs.readdirSync(dir)) {
@@ -406,238 +471,379 @@ async function main() {
     }
   }
 
-  const manifest = {
-    version: 2,
-    instruments: {
-      piano: [],
-      rhodes: [],
-      bass: [],
-      shimmer: [],
-    },
-    drums: {
+  const manifest = existingManifest
+    ? {
+        version: 2,
+        instruments: {
+          piano: existingManifest.instruments?.piano ?? [],
+          rhodes: existingManifest.instruments?.rhodes ?? [],
+          bass: existingManifest.instruments?.bass ?? [],
+          shimmer: existingManifest.instruments?.shimmer ?? [],
+          cello: existingManifest.instruments?.cello ?? [],
+          guitar: existingManifest.instruments?.guitar ?? [],
+        },
+        drums: {
+          kick: existingManifest.drums?.kick ?? [],
+          snare: existingManifest.drums?.snare ?? [],
+          rim: existingManifest.drums?.rim ?? [],
+          hatClosed: existingManifest.drums?.hatClosed ?? [],
+          hatOpen: existingManifest.drums?.hatOpen ?? [],
+          shaker: existingManifest.drums?.shaker ?? [],
+        },
+      }
+    : {
+        version: 2,
+        instruments: {
+          piano: [],
+          rhodes: [],
+          bass: [],
+          shimmer: [],
+          cello: [],
+          guitar: [],
+        },
+        drums: {
+          kick: [],
+          snare: [],
+          rim: [],
+          hatClosed: [],
+          hatOpen: [],
+          shaker: [],
+        },
+      };
+
+  // --- 1. Piano (Salamander C5 Grand, v3 soft + v8 med) ---
+  if (shouldBuild('piano')) {
+    manifest.instruments.piano = [];
+    const pianoTasks = [];
+    for (const n of PIANO_NOTES) {
+      pianoTasks.push({
+        ...n,
+        vel: 'soft',
+        url: `${SALAMANDER_BASE}/${n.fileBase}v3.flac`,
+        raw: path.join(RAW_DIR, 'piano', `${n.note}_v3.flac`),
+        out: path.join(OUT_DIR, 'piano', `${n.note}_soft.mp3`),
+        webUrl: `/samples/piano/${n.note}_soft.mp3`,
+        targetPeakDb: -9.5,
+      });
+      pianoTasks.push({
+        ...n,
+        vel: 'med',
+        url: `${SALAMANDER_BASE}/${n.fileBase}v8.flac`,
+        raw: path.join(RAW_DIR, 'piano', `${n.note}_v8.flac`),
+        out: path.join(OUT_DIR, 'piano', `${n.note}_med.mp3`),
+        webUrl: `/samples/piano/${n.note}_med.mp3`,
+        targetPeakDb: -5.5,
+      });
+    }
+    console.log(`[1/7] Downloading & mastering ${pianoTasks.length} Salamander Grand Piano samples...`);
+    await runPool(pianoTasks, 6, async (t) => {
+      await downloadFile(t.url, t.raw);
+      masterToMp3(t.raw, t.out, {
+        maxDur: 4.8,
+        fadeSec: 0.85,
+        targetPeakDb: t.targetPeakDb,
+        bitrate: '128k',
+        hpHz: 28,
+        silThresh: -52,
+      });
+    });
+    for (const t of pianoTasks) {
+      manifest.instruments.piano.push({
+        midi: t.midi,
+        note: t.note,
+        vel: t.vel,
+        url: t.webUrl,
+      });
+    }
+  }
+
+  // --- 2. Wurlitzer EP200 (rhodes slot, real pp + mp with SFZ tuneCents) ---
+  if (shouldBuild('rhodes')) {
+    manifest.instruments.rhodes = [];
+    const wurliTasks = [
+      ...WURLITZER_SOFT.map((n) => ({
+        ...n,
+        vel: 'soft',
+        url: `${WURLITZER_BASE}/${n.file}`,
+        raw: path.join(RAW_DIR, 'rhodes', n.file),
+        out: path.join(OUT_DIR, 'rhodes', `${n.note}_soft.mp3`),
+        webUrl: `/samples/rhodes/${n.note}_soft.mp3`,
+        targetPeakDb: -9.5,
+      })),
+      ...WURLITZER_MED.map((n) => ({
+        ...n,
+        vel: 'med',
+        url: `${WURLITZER_BASE}/${n.file}`,
+        raw: path.join(RAW_DIR, 'rhodes', n.file),
+        out: path.join(OUT_DIR, 'rhodes', `${n.note}_med.mp3`),
+        webUrl: `/samples/rhodes/${n.note}_med.mp3`,
+        targetPeakDb: -5.5,
+      })),
+    ];
+    console.log(`[2/7] Downloading & mastering ${wurliTasks.length} Wurlitzer EP200 samples...`);
+    await runPool(wurliTasks, 6, async (t) => {
+      await downloadFile(t.url, t.raw);
+      masterToMp3(t.raw, t.out, {
+        maxDur: 4.2,
+        fadeSec: 0.75,
+        targetPeakDb: t.targetPeakDb,
+        bitrate: '128k',
+        hpHz: 32,
+        silThresh: -50,
+      });
+    });
+    for (const t of wurliTasks) {
+      manifest.instruments.rhodes.push({
+        midi: t.midi,
+        note: t.note,
+        vel: t.vel,
+        tuneCents: t.tuneCents,
+        url: t.webUrl,
+      });
+    }
+  }
+
+  // --- 3. Smolken Rubner Acoustic Double Bass Pizzicato (CC0) ---
+  if (shouldBuild('bass')) {
+    manifest.instruments.bass = [];
+    const bassTasks = [];
+    for (const n of BASS_NOTES) {
+      bassTasks.push({
+        ...n,
+        vel: 'soft',
+        url: `${SMOLKEN_BASE}/pizz_${n.slug}_pa.m4a`,
+        raw: path.join(RAW_DIR, 'bass', `pizz_${n.slug}_pa.m4a`),
+        out: path.join(OUT_DIR, 'bass', `${n.note}_soft.mp3`),
+        webUrl: `/samples/bass/${n.note}_soft.mp3`,
+        targetPeakDb: -8.5,
+      });
+      bassTasks.push({
+        ...n,
+        vel: 'med',
+        url: `${SMOLKEN_BASE}/pizz_${n.slug}_ma.m4a`,
+        raw: path.join(RAW_DIR, 'bass', `pizz_${n.slug}_ma.m4a`),
+        out: path.join(OUT_DIR, 'bass', `${n.note}_med.mp3`),
+        webUrl: `/samples/bass/${n.note}_med.mp3`,
+        targetPeakDb: -5.0,
+      });
+    }
+    console.log(`[3/7] Downloading & mastering ${bassTasks.length} Rubner Double Bass samples...`);
+    await runPool(bassTasks, 6, async (t) => {
+      await downloadFile(t.url, t.raw);
+      masterToMp3(t.raw, t.out, {
+        maxDur: 3.1,
+        fadeSec: 0.55,
+        targetPeakDb: t.targetPeakDb,
+        bitrate: '128k',
+        hpHz: 28,
+        silThresh: -48,
+      });
+    });
+    for (const t of bassTasks) {
+      manifest.instruments.bass.push({
+        midi: t.midi,
+        note: t.note,
+        vel: t.vel,
+        url: t.webUrl,
+      });
+    }
+    const bassD2Hz = detectFundamentalHz(path.join(OUT_DIR, 'bass', 'D2_med.mp3'));
+    console.log(`  [Pitch Check] Bass D2_med.mp3 detected ~${bassD2Hz.toFixed(1)} Hz (expected 73.4 Hz)`);
+  }
+
+  // --- 4. Versilian VCSL Soft-Mallet Vibraphone (shimmer slot, CC0) ---
+  if (shouldBuild('shimmer')) {
+    manifest.instruments.shimmer = [];
+    const vibeTasks = [];
+    for (const n of VIBES_NOTES) {
+      vibeTasks.push({
+        ...n,
+        vel: 'soft',
+        url: `${VCSL_BASE}/Idiophones/Struck%20Idiophones/Vibraphone/Soft%20Mallets/${n.fileV1}`,
+        raw: path.join(RAW_DIR, 'shimmer', n.fileV1),
+        out: path.join(OUT_DIR, 'shimmer', `${n.note}_soft.mp3`),
+        webUrl: `/samples/shimmer/${n.note}_soft.mp3`,
+        targetPeakDb: -9.5,
+      });
+      vibeTasks.push({
+        ...n,
+        vel: 'med',
+        url: `${VCSL_BASE}/Idiophones/Struck%20Idiophones/Vibraphone/Soft%20Mallets/${n.fileV2}`,
+        raw: path.join(RAW_DIR, 'shimmer', n.fileV2),
+        out: path.join(OUT_DIR, 'shimmer', `${n.note}_med.mp3`),
+        webUrl: `/samples/shimmer/${n.note}_med.mp3`,
+        targetPeakDb: -6.0,
+      });
+    }
+    console.log(`[4/7] Downloading & mastering ${vibeTasks.length} VCSL Soft-Mallet Vibraphone samples...`);
+    await runPool(vibeTasks, 6, async (t) => {
+      await downloadFile(t.url, t.raw);
+      masterToMp3(t.raw, t.out, {
+        maxDur: 4.5,
+        fadeSec: 0.85,
+        targetPeakDb: t.targetPeakDb,
+        bitrate: '128k',
+        hpHz: 60,
+        silThresh: -52,
+      });
+    });
+
+    const vibeC5Hz = detectFundamentalHz(path.join(OUT_DIR, 'shimmer', 'C5_med.mp3'));
+    const expectedC5Hz = 523.25;
+    let vibeOctaveShift = 0;
+    if (vibeC5Hz > 750 && vibeC5Hz < 1300) {
+      vibeOctaveShift = 12;
+    } else if (vibeC5Hz > 200 && vibeC5Hz < 340) {
+      vibeOctaveShift = -12;
+    }
+    console.log(
+      `  [Pitch Check] Vibraphone C5_med.mp3 detected ~${vibeC5Hz.toFixed(1)} Hz (expected ${expectedC5Hz} Hz -> octave shift ${vibeOctaveShift} semitones)`
+    );
+
+    for (const t of vibeTasks) {
+      manifest.instruments.shimmer.push({
+        midi: t.midi + vibeOctaveShift,
+        note: t.note,
+        vel: t.vel,
+        url: t.webUrl,
+      });
+    }
+  }
+
+  // --- 5. Round-Robin Studio Drums ---
+  if (shouldBuild('drums')) {
+    manifest.drums = {
       kick: [],
       snare: [],
       rim: [],
       hatClosed: [],
       hatOpen: [],
       shaker: [],
-    },
-  };
-
-  // --- 1. Piano (Salamander C5 Grand, v3 soft + v8 med) ---
-  const pianoTasks = [];
-  for (const n of PIANO_NOTES) {
-    pianoTasks.push({
-      ...n,
-      vel: 'soft',
-      url: `${SALAMANDER_BASE}/${n.fileBase}v3.flac`,
-      raw: path.join(RAW_DIR, 'piano', `${n.note}_v3.flac`),
-      out: path.join(OUT_DIR, 'piano', `${n.note}_soft.mp3`),
-      webUrl: `/samples/piano/${n.note}_soft.mp3`,
-      targetPeakDb: -9.5,
+    };
+    console.log(`[5/7] Downloading & mastering ${DRUM_JOBS.length} round-robin studio drum hits...`);
+    await runPool(DRUM_JOBS, 6, async (d) => {
+      const rawPath = path.join(RAW_DIR, d.out.replace('.mp3', '.raw'));
+      const outPath = path.join(OUT_DIR, d.out);
+      await downloadFile(d.url, rawPath);
+      masterToMp3(rawPath, outPath, {
+        maxDur: d.maxDur,
+        fadeSec: Math.min(0.14, d.maxDur * 0.3),
+        targetPeakDb: d.peakDb,
+        bitrate: '160k',
+        hpHz: d.kind === 'kick' ? 28 : d.kind.startsWith('hat') || d.kind === 'shaker' ? 220 : 65,
+        silThresh: -52,
+        extraAf: d.extraAf ?? '',
+      });
     });
-    pianoTasks.push({
-      ...n,
-      vel: 'med',
-      url: `${SALAMANDER_BASE}/${n.fileBase}v8.flac`,
-      raw: path.join(RAW_DIR, 'piano', `${n.note}_v8.flac`),
-      out: path.join(OUT_DIR, 'piano', `${n.note}_med.mp3`),
-      webUrl: `/samples/piano/${n.note}_med.mp3`,
-      targetPeakDb: -5.5,
-    });
-  }
-  console.log(`[1/5] Downloading & mastering ${pianoTasks.length} Salamander Grand Piano samples...`);
-  await runPool(pianoTasks, 6, async (t) => {
-    await downloadFile(t.url, t.raw);
-    masterToMp3(t.raw, t.out, {
-      maxDur: 4.8,
-      fadeSec: 0.85,
-      targetPeakDb: t.targetPeakDb,
-      bitrate: '128k',
-      hpHz: 28,
-      silThresh: -52,
-    });
-  });
-  for (const t of pianoTasks) {
-    manifest.instruments.piano.push({
-      midi: t.midi,
-      note: t.note,
-      vel: t.vel,
-      url: t.webUrl,
-    });
+    for (const d of DRUM_JOBS) {
+      manifest.drums[d.kind].push({
+        url: `/samples/${d.out}`,
+        vel: d.vel,
+      });
+    }
   }
 
-  // --- 2. Wurlitzer EP200 (rhodes slot, real pp + mp with SFZ tuneCents) ---
-  const wurliTasks = [
-    ...WURLITZER_SOFT.map((n) => ({
-      ...n,
-      vel: 'soft',
-      url: `${WURLITZER_BASE}/${n.file}`,
-      raw: path.join(RAW_DIR, 'rhodes', n.file),
-      out: path.join(OUT_DIR, 'rhodes', `${n.note}_soft.mp3`),
-      webUrl: `/samples/rhodes/${n.note}_soft.mp3`,
-      targetPeakDb: -9.5,
-    })),
-    ...WURLITZER_MED.map((n) => ({
-      ...n,
-      vel: 'med',
-      url: `${WURLITZER_BASE}/${n.file}`,
-      raw: path.join(RAW_DIR, 'rhodes', n.file),
-      out: path.join(OUT_DIR, 'rhodes', `${n.note}_med.mp3`),
-      webUrl: `/samples/rhodes/${n.note}_med.mp3`,
-      targetPeakDb: -5.5,
-    })),
-  ];
-  console.log(`[2/5] Downloading & mastering ${wurliTasks.length} Wurlitzer EP200 samples...`);
-  await runPool(wurliTasks, 6, async (t) => {
-    await downloadFile(t.url, t.raw);
-    masterToMp3(t.raw, t.out, {
-      maxDur: 4.2,
-      fadeSec: 0.75,
-      targetPeakDb: t.targetPeakDb,
-      bitrate: '128k',
-      hpHz: 32,
-      silThresh: -50,
+  // --- 6. Intimate Bowed Solo Cello: Karoryfer + Bigcat (CC0 1.0) ---
+  if (shouldBuild('cello')) {
+    manifest.instruments.cello = [];
+    const celloTasks = [];
+    for (const n of CELLO_NOTES) {
+      celloTasks.push({
+        ...n,
+        vel: 'soft',
+        url: `${CELLO_BASE}/${n.filePrefix}_p_d.wav`,
+        raw: path.join(RAW_DIR, 'cello', `${n.filePrefix}_p_d.wav`),
+        out: path.join(OUT_DIR, 'cello', `${n.note}_soft.mp3`),
+        webUrl: `/samples/cello/${n.note}_soft.mp3`,
+        targetPeakDb: -9.5,
+      });
+      celloTasks.push({
+        ...n,
+        vel: 'med',
+        url: `${CELLO_BASE}/${n.filePrefix}_mp_d.wav`,
+        raw: path.join(RAW_DIR, 'cello', `${n.filePrefix}_mp_d.wav`),
+        out: path.join(OUT_DIR, 'cello', `${n.note}_med.mp3`),
+        webUrl: `/samples/cello/${n.note}_med.mp3`,
+        targetPeakDb: -6.5,
+      });
+    }
+    console.log(`[6/7] Downloading & mastering ${celloTasks.length} Karoryfer-Bigcat Bowed Cello sustains (CC0)...`);
+    await runPool(celloTasks, 6, async (t) => {
+      await downloadFile(t.url, t.raw);
+      masterToMp3(t.raw, t.out, {
+        maxDur: 4.8,
+        fadeSec: 0.9,
+        targetPeakDb: t.targetPeakDb,
+        bitrate: '96k',
+        hpHz: 48,
+        silThresh: -54,
+        extraAf: 'lowpass=f=3200',
+        channels: 1,
+      });
     });
-  });
-  for (const t of wurliTasks) {
-    manifest.instruments.rhodes.push({
-      midi: t.midi,
-      note: t.note,
-      vel: t.vel,
-      tuneCents: t.tuneCents,
-      url: t.webUrl,
-    });
+    const celloC3Hz = detectFundamentalHz(path.join(OUT_DIR, 'cello', 'C3_med.mp3'));
+    console.log(`  [Pitch Check] Cello C3_med.mp3 strongest partial ~${celloC3Hz.toFixed(1)} Hz (scientific C3 = 130.8 Hz / 2nd=261.6 Hz / 3rd=392.4 Hz)`);
+    for (const t of celloTasks) {
+      manifest.instruments.cello.push({
+        midi: t.midi,
+        note: t.note,
+        vel: t.vel,
+        url: t.webUrl,
+      });
+    }
   }
 
-  // --- 3. Smolken Rubner Acoustic Double Bass Pizzicato (CC0) ---
-  const bassTasks = [];
-  for (const n of BASS_NOTES) {
-    bassTasks.push({
-      ...n,
-      vel: 'soft',
-      url: `${SMOLKEN_BASE}/pizz_${n.slug}_pa.m4a`,
-      raw: path.join(RAW_DIR, 'bass', `pizz_${n.slug}_pa.m4a`),
-      out: path.join(OUT_DIR, 'bass', `${n.note}_soft.mp3`),
-      webUrl: `/samples/bass/${n.note}_soft.mp3`,
-      targetPeakDb: -8.5,
+  // --- 7. Warm Fingerpicked Acoustic Guitar: Karoryfer Shinyguitar Acoustic (CC0 1.0) ---
+  if (shouldBuild('guitar')) {
+    manifest.instruments.guitar = [];
+    const guitarTasks = [];
+    for (const n of GUITAR_NOTES) {
+      guitarTasks.push({
+        ...n,
+        vel: 'soft',
+        url: `${GUITAR_BASE}/${n.slug}_vl1_rr1_1.wav`,
+        raw: path.join(RAW_DIR, 'guitar', `${n.slug}_vl1_rr1_1.wav`),
+        out: path.join(OUT_DIR, 'guitar', `${n.note}_soft.mp3`),
+        webUrl: `/samples/guitar/${n.note}_soft.mp3`,
+        targetPeakDb: -9.5,
+      });
+      guitarTasks.push({
+        ...n,
+        vel: 'med',
+        url: `${GUITAR_BASE}/${n.slug}_vl2_rr1_1.wav`,
+        raw: path.join(RAW_DIR, 'guitar', `${n.slug}_vl2_rr1_1.wav`),
+        out: path.join(OUT_DIR, 'guitar', `${n.note}_med.mp3`),
+        webUrl: `/samples/guitar/${n.note}_med.mp3`,
+        targetPeakDb: -6.0,
+      });
+    }
+    console.log(`[7/7] Downloading & mastering ${guitarTasks.length} Karoryfer Acoustic Guitar samples (CC0)...`);
+    await runPool(guitarTasks, 6, async (t) => {
+      await downloadFile(t.url, t.raw);
+      masterToMp3(t.raw, t.out, {
+        maxDur: 3.8,
+        fadeSec: 0.72,
+        targetPeakDb: t.targetPeakDb,
+        bitrate: '96k',
+        hpHz: 62,
+        silThresh: -52,
+        extraAf: 'lowpass=f=4800',
+        channels: 1,
+      });
     });
-    bassTasks.push({
-      ...n,
-      vel: 'med',
-      url: `${SMOLKEN_BASE}/pizz_${n.slug}_ma.m4a`,
-      raw: path.join(RAW_DIR, 'bass', `pizz_${n.slug}_ma.m4a`),
-      out: path.join(OUT_DIR, 'bass', `${n.note}_med.mp3`),
-      webUrl: `/samples/bass/${n.note}_med.mp3`,
-      targetPeakDb: -5.0,
-    });
-  }
-  console.log(`[3/5] Downloading & mastering ${bassTasks.length} Rubner Double Bass samples...`);
-  await runPool(bassTasks, 6, async (t) => {
-    await downloadFile(t.url, t.raw);
-    masterToMp3(t.raw, t.out, {
-      maxDur: 3.1,
-      fadeSec: 0.55,
-      targetPeakDb: t.targetPeakDb,
-      bitrate: '128k',
-      hpHz: 28,
-      silThresh: -48,
-    });
-  });
-  for (const t of bassTasks) {
-    manifest.instruments.bass.push({
-      midi: t.midi,
-      note: t.note,
-      vel: t.vel,
-      url: t.webUrl,
-    });
-  }
-
-  // --- 4. Versilian VCSL Soft-Mallet Vibraphone (shimmer slot, CC0) ---
-  const vibeTasks = [];
-  for (const n of VIBES_NOTES) {
-    vibeTasks.push({
-      ...n,
-      vel: 'soft',
-      url: `${VCSL_BASE}/Idiophones/Struck%20Idiophones/Vibraphone/Soft%20Mallets/${n.fileV1}`,
-      raw: path.join(RAW_DIR, 'shimmer', n.fileV1),
-      out: path.join(OUT_DIR, 'shimmer', `${n.note}_soft.mp3`),
-      webUrl: `/samples/shimmer/${n.note}_soft.mp3`,
-      targetPeakDb: -9.5,
-    });
-    vibeTasks.push({
-      ...n,
-      vel: 'med',
-      url: `${VCSL_BASE}/Idiophones/Struck%20Idiophones/Vibraphone/Soft%20Mallets/${n.fileV2}`,
-      raw: path.join(RAW_DIR, 'shimmer', n.fileV2),
-      out: path.join(OUT_DIR, 'shimmer', `${n.note}_med.mp3`),
-      webUrl: `/samples/shimmer/${n.note}_med.mp3`,
-      targetPeakDb: -6.0,
-    });
-  }
-  console.log(`[4/5] Downloading & mastering ${vibeTasks.length} VCSL Soft-Mallet Vibraphone samples...`);
-  await runPool(vibeTasks, 6, async (t) => {
-    await downloadFile(t.url, t.raw);
-    masterToMp3(t.raw, t.out, {
-      maxDur: 4.5,
-      fadeSec: 0.85,
-      targetPeakDb: t.targetPeakDb,
-      bitrate: '128k',
-      hpHz: 60,
-      silThresh: -52,
-    });
-  });
-
-  // Auto-verify Vibraphone octave numbering (Yamaha C3=261.6Hz vs Scientific C4=261.6Hz)
-  const vibeC5Hz = detectFundamentalHz(path.join(OUT_DIR, 'shimmer', 'C5_med.mp3'));
-  const expectedC5Hz = 523.25;
-  let vibeOctaveShift = 0;
-  if (vibeC5Hz > 750 && vibeC5Hz < 1300) {
-    vibeOctaveShift = 12; // File labeled C5 is actually C6 (~1046 Hz)
-  } else if (vibeC5Hz > 200 && vibeC5Hz < 340) {
-    vibeOctaveShift = -12; // File labeled C5 is actually C4 (~261 Hz)
-  }
-  console.log(
-    `  [Pitch Check] Vibraphone C5_med.mp3 detected ~${vibeC5Hz.toFixed(1)} Hz (expected ${expectedC5Hz} Hz -> octave shift ${vibeOctaveShift} semitones)`
-  );
-
-  for (const t of vibeTasks) {
-    manifest.instruments.shimmer.push({
-      midi: t.midi + vibeOctaveShift,
-      note: t.note,
-      vel: t.vel,
-      url: t.webUrl,
-    });
+    const guitarC4Hz = detectFundamentalHz(path.join(OUT_DIR, 'guitar', 'C4_med.mp3'));
+    console.log(`  [Pitch Check] Guitar C4_med.mp3 detected ~${guitarC4Hz.toFixed(1)} Hz (expected 261.6 Hz)`);
+    for (const t of guitarTasks) {
+      manifest.instruments.guitar.push({
+        midi: t.midi,
+        note: t.note,
+        vel: t.vel,
+        url: t.webUrl,
+      });
+    }
   }
 
-  // Verify Bass D2 pitch
-  const bassD2Hz = detectFundamentalHz(path.join(OUT_DIR, 'bass', 'D2_med.mp3'));
-  console.log(`  [Pitch Check] Bass D2_med.mp3 detected ~${bassD2Hz.toFixed(1)} Hz (expected 73.4 Hz)`);
-
-  // --- 5. Round-Robin Studio Drums ---
-  console.log(`[5/5] Downloading & mastering ${DRUM_JOBS.length} round-robin studio drum hits...`);
-  await runPool(DRUM_JOBS, 6, async (d) => {
-    const rawPath = path.join(RAW_DIR, d.out.replace('.mp3', '.raw'));
-    const outPath = path.join(OUT_DIR, d.out);
-    await downloadFile(d.url, rawPath);
-    masterToMp3(rawPath, outPath, {
-      maxDur: d.maxDur,
-      fadeSec: Math.min(0.14, d.maxDur * 0.3),
-      targetPeakDb: d.peakDb,
-      bitrate: '160k',
-      hpHz: d.kind === 'kick' ? 28 : d.kind.startsWith('hat') || d.kind === 'shaker' ? 220 : 65,
-      silThresh: -52,
-      extraAf: d.extraAf ?? '',
-    });
-  });
-  for (const d of DRUM_JOBS) {
-    manifest.drums[d.kind].push({
-      url: `/samples/${d.out}`,
-      vel: d.vel,
-    });
-  }
-
-  fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   console.log('\n[Heirloom Kit Builder] Done! Wrote public/samples/manifest.json (v2).');
 }
 

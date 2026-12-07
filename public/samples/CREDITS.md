@@ -4,7 +4,7 @@ All audio samples bundled in `public/samples/` are 100% open-licensed (CC0 1.0 P
 
 ---
 
-## Multi-Velocity Melodic Instruments (`piano/`, `rhodes/`, `bass/`, `shimmer/`)
+## Multi-Velocity Melodic Instruments (`piano/`, `rhodes/`, `bass/`, `shimmer/`, `cello/`, `guitar/`)
 
 - **Yamaha C5 Grand / Felt Piano** (`piano/C2_soft.mp3` – `C5_med.mp3`, 26 samples — 13 minor-third anchors × 2 real velocity layers `v3` *pp* & `v8` *mf*):
   - Source: **Salamander Grand Piano** by **Alexander Holm**, curated via [`sfzinstruments/SalamanderGrandPiano`](https://github.com/sfzinstruments/SalamanderGrandPiano)
@@ -22,6 +22,14 @@ All audio samples bundled in `public/samples/` are 100% open-licensed (CC0 1.0 P
   - Source: **Versilian Community Sample Library (`VCSL` — Vibraphone, Soft Mallets)** by **Sam Gossner / Versilian Studios**, via [`sgossner/VCSL`](https://github.com/sgossner/VCSL)
   - License: **Creative Commons 0 (CC0 1.0 Public Domain)**
   - Processing: Silence-trimmed, `60 Hz` HPF, 4.5s luminous yarn-mallet tail, peak-calibrated (`-9.5 dBFS` soft / `-6.0 dBFS` med), encoded to `128 kbps` 44.1 kHz stereo MP3.
+- **Intimate Bowed Solo Cello** (`cello/C2_soft.mp3` – `C4_med.mp3`, 18 samples — 9 minor-third anchors × 2 real bow dynamics `p` & `mp`, FFT concert-pitch verified):
+  - Source: **Karoryfer + Bigcat Cello** by **D. Smolken / Karoryfer Samples & Bigcat Instruments**, curated via [`sfzinstruments/karoryfer-bigcat.cello`](https://github.com/sfzinstruments/karoryfer-bigcat.cello)
+  - License: **Creative Commons 0 (CC0 1.0 Public Domain)**
+  - Processing: Silence-trimmed, `48 Hz` HPF, gentle `3.2 kHz` bow-warmth LPF, 4.8s bowed sustain with smooth tail fade, peak-calibrated (`-9.5 dBFS` soft / `-6.5 dBFS` med), encoded to `96 kbps` 44.1 kHz mono MP3.
+- **Warm Fingerpicked Acoustic Guitar** (`guitar/E2_soft.mp3` – `A4_med.mp3`, 22 samples — 11 minor-third anchors × 2 real velocity layers `vl1` & `vl2`, FFT concert-pitch verified):
+  - Source: **Karoryfer Shinyguitar (Acoustic Mic)** by **D. Smolken / Karoryfer Samples**, curated via [`sfzinstruments/karoryfer.shinyguitar`](https://github.com/sfzinstruments/karoryfer.shinyguitar)
+  - License: **Creative Commons 0 (CC0 1.0 Public Domain)**
+  - Processing: Silence-trimmed, `62 Hz` HPF, gentle `4.8 kHz` warmth LPF, 3.8s natural wood decay tail, peak-calibrated (`-9.5 dBFS` soft / `-6.0 dBFS` med), encoded to `96 kbps` 44.1 kHz mono MP3.
 
 ---
 

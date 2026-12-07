@@ -468,6 +468,250 @@
         "vel": "med",
         "url": "/samples/shimmer/E5_med.mp3"
       }
+    ],
+    "cello": [
+      {
+        "midi": 36,
+        "note": "C2",
+        "vel": "soft",
+        "url": "/samples/cello/C2_soft.mp3"
+      },
+      {
+        "midi": 36,
+        "note": "C2",
+        "vel": "med",
+        "url": "/samples/cello/C2_med.mp3"
+      },
+      {
+        "midi": 39,
+        "note": "Eb2",
+        "vel": "soft",
+        "url": "/samples/cello/Eb2_soft.mp3"
+      },
+      {
+        "midi": 39,
+        "note": "Eb2",
+        "vel": "med",
+        "url": "/samples/cello/Eb2_med.mp3"
+      },
+      {
+        "midi": 42,
+        "note": "Gb2",
+        "vel": "soft",
+        "url": "/samples/cello/Gb2_soft.mp3"
+      },
+      {
+        "midi": 42,
+        "note": "Gb2",
+        "vel": "med",
+        "url": "/samples/cello/Gb2_med.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "soft",
+        "url": "/samples/cello/A2_soft.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "med",
+        "url": "/samples/cello/A2_med.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "soft",
+        "url": "/samples/cello/C3_soft.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "med",
+        "url": "/samples/cello/C3_med.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "soft",
+        "url": "/samples/cello/Eb3_soft.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "med",
+        "url": "/samples/cello/Eb3_med.mp3"
+      },
+      {
+        "midi": 54,
+        "note": "Gb3",
+        "vel": "soft",
+        "url": "/samples/cello/Gb3_soft.mp3"
+      },
+      {
+        "midi": 54,
+        "note": "Gb3",
+        "vel": "med",
+        "url": "/samples/cello/Gb3_med.mp3"
+      },
+      {
+        "midi": 57,
+        "note": "A3",
+        "vel": "soft",
+        "url": "/samples/cello/A3_soft.mp3"
+      },
+      {
+        "midi": 57,
+        "note": "A3",
+        "vel": "med",
+        "url": "/samples/cello/A3_med.mp3"
+      },
+      {
+        "midi": 60,
+        "note": "C4",
+        "vel": "soft",
+        "url": "/samples/cello/C4_soft.mp3"
+      },
+      {
+        "midi": 60,
+        "note": "C4",
+        "vel": "med",
+        "url": "/samples/cello/C4_med.mp3"
+      }
+    ],
+    "guitar": [
+      {
+        "midi": 40,
+        "note": "E2",
+        "vel": "soft",
+        "url": "/samples/guitar/E2_soft.mp3"
+      },
+      {
+        "midi": 40,
+        "note": "E2",
+        "vel": "med",
+        "url": "/samples/guitar/E2_med.mp3"
+      },
+      {
+        "midi": 42,
+        "note": "Gb2",
+        "vel": "soft",
+        "url": "/samples/guitar/Gb2_soft.mp3"
+      },
+      {
+        "midi": 42,
+        "note": "Gb2",
+        "vel": "med",
+        "url": "/samples/guitar/Gb2_med.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "soft",
+        "url": "/samples/guitar/A2_soft.mp3"
+      },
+      {
+        "midi": 45,
+        "note": "A2",
+        "vel": "med",
+        "url": "/samples/guitar/A2_med.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "soft",
+        "url": "/samples/guitar/C3_soft.mp3"
+      },
+      {
+        "midi": 48,
+        "note": "C3",
+        "vel": "med",
+        "url": "/samples/guitar/C3_med.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "soft",
+        "url": "/samples/guitar/Eb3_soft.mp3"
+      },
+      {
+        "midi": 51,
+        "note": "Eb3",
+        "vel": "med",
+        "url": "/samples/guitar/Eb3_med.mp3"
+      },
+      {
+        "midi": 54,
+        "note": "Gb3",
+        "vel": "soft",
+        "url": "/samples/guitar/Gb3_soft.mp3"
+      },
+      {
+        "midi": 54,
+        "note": "Gb3",
+        "vel": "med",
+        "url": "/samples/guitar/Gb3_med.mp3"
+      },
+      {
+        "midi": 57,
+        "note": "A3",
+        "vel": "soft",
+        "url": "/samples/guitar/A3_soft.mp3"
+      },
+      {
+        "midi": 57,
+        "note": "A3",
+        "vel": "med",
+        "url": "/samples/guitar/A3_med.mp3"
+      },
+      {
+        "midi": 60,
+        "note": "C4",
+        "vel": "soft",
+        "url": "/samples/guitar/C4_soft.mp3"
+      },
+      {
+        "midi": 60,
+        "note": "C4",
+        "vel": "med",
+        "url": "/samples/guitar/C4_med.mp3"
+      },
+      {
+        "midi": 63,
+        "note": "Eb4",
+        "vel": "soft",
+        "url": "/samples/guitar/Eb4_soft.mp3"
+      },
+      {
+        "midi": 63,
+        "note": "Eb4",
+        "vel": "med",
+        "url": "/samples/guitar/Eb4_med.mp3"
+      },
+      {
+        "midi": 66,
+        "note": "Gb4",
+        "vel": "soft",
+        "url": "/samples/guitar/Gb4_soft.mp3"
+      },
+      {
+        "midi": 66,
+        "note": "Gb4",
+        "vel": "med",
+        "url": "/samples/guitar/Gb4_med.mp3"
+      },
+      {
+        "midi": 69,
+        "note": "A4",
+        "vel": "soft",
+        "url": "/samples/guitar/A4_soft.mp3"
+      },
+      {
+        "midi": 69,
+        "note": "A4",
+        "vel": "med",
+        "url": "/samples/guitar/A4_med.mp3"
+      }
     ]
   },
   "drums": {

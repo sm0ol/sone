@@ -224,10 +224,14 @@ export class AmbientSynth {
   private readonly droneEnvelopeGain: GainNode;
   private readonly droneFilter: BiquadFilterNode;
 
-  // Floating Rhodes/Piano chord petals & melodic motif buses + zero-allocation stereo panner pools
+  // Floating Rhodes/Piano/Guitar chord petals, bowed cello body & melodic motif buses + panner pools
   private readonly rhodesCloudBus: GainNode;
+  private readonly rhodesCloudBody: BiquadFilterNode;
   private readonly rhodesCloudFilter: BiquadFilterNode;
   private readonly rhodesPannerPool: StereoPannerPool;
+  private readonly celloBus: GainNode;
+  private readonly celloWarmFilter: BiquadFilterNode;
+  private readonly celloPannerPool: StereoPannerPool;
   private readonly shimmerBus: GainNode;
   private readonly shimmerWarmFilter: BiquadFilterNode;
   private readonly shimmerPannerPool: StereoPannerPool;
@@ -262,6 +266,7 @@ export class AmbientSynth {
   // Independent asynchronous schedulers
   private nextHarmonyShiftTime = 0;
   private nextPetalTime = 0;
+  private nextCelloSwellTime = 0;
   private nextDroneBreathTime = 0;
   private nextPhraseTime = 0;
   private lastSeenRootHz = 0;
@@ -327,15 +332,31 @@ export class AmbientSynth {
     this.droneFilter.frequency.value = 250;
     this.droneFilter.Q.value = 0.5;
 
-    // Floating Wurlitzer / Felt Piano chord petals routed warmly into lush modulated stereo reverb
+    // Floating Wurlitzer / Felt Piano / Acoustic Guitar chord petals routed warmly into hall reverb
     this.rhodesCloudBus = ctx.createGain();
-    this.rhodesCloudBus.gain.value = 0.78;
+    this.rhodesCloudBus.gain.value = 0.82;
     this.rhodesPannerPool = createStereoPannerPool(ctx, this.rhodesCloudBus, 0.56, 9);
+
+    // Acoustic wood-body shelf (+3.0 dB @ 225 Hz) so felt piano petals & guitar carry warm wooden chest
+    this.rhodesCloudBody = ctx.createBiquadFilter();
+    this.rhodesCloudBody.type = 'lowshelf';
+    this.rhodesCloudBody.frequency.value = 225;
+    this.rhodesCloudBody.gain.value = 3.0;
 
     this.rhodesCloudFilter = ctx.createBiquadFilter();
     this.rhodesCloudFilter.type = 'lowpass';
-    this.rhodesCloudFilter.frequency.value = 2350;
+    this.rhodesCloudFilter.frequency.value = 2450;
     this.rhodesCloudFilter.Q.value = 0.55;
+
+    // Intimate Bowed Solo Cello chamber sustain bus (recessed, warm, zero rosin scratch)
+    this.celloBus = ctx.createGain();
+    this.celloBus.gain.value = 0.68;
+    this.celloPannerPool = createStereoPannerPool(ctx, this.celloBus, 0.34, 5);
+
+    this.celloWarmFilter = ctx.createBiquadFilter();
+    this.celloWarmFilter.type = 'lowpass';
+    this.celloWarmFilter.frequency.value = 1480;
+    this.celloWarmFilter.Q.value = 0.55;
 
     // Soft-mallet vibraphone + crystalline bell melodic motif bus
     this.shimmerBus = ctx.createGain();
@@ -347,12 +368,12 @@ export class AmbientSynth {
     this.shimmerWarmFilter.frequency.value = 2650;
     this.shimmerWarmFilter.Q.value = 0.55;
 
-    // Lush 4.0-second modulated stereo hall reverb (210 Hz HPF clears low-mid mud; 4.6 kHz keeps airy shimmer)
+    // Lush 4.0-second modulated stereo hall reverb (165 Hz HPF preserves warm piano/cello body; 4.6 kHz keeps airy shimmer)
     this.reverbBus = createModulatedReverbBus(ctx, {
       durationSec: 4.0,
       decay: 2.35,
       lowpassHz: 4600,
-      highpassHz: 210,
+      highpassHz: 165,
       initialWet: 0.68,
       modDepthSec: 0.0011,
     });
@@ -413,10 +434,16 @@ export class AmbientSynth {
     this.droneEnvelopeGain.connect(this.droneFilter);
     this.droneFilter.connect(this.dryGain);
 
-    // Wire Wurlitzer / Felt Piano Chord Petals -> warm filter -> modulated lush reverb + soft dry presence
-    this.rhodesCloudBus.connect(this.rhodesCloudFilter);
+    // Wire Wurlitzer / Felt Piano / Guitar Petals -> wood-body shelf -> warm filter -> reverb + dry
+    this.rhodesCloudBus.connect(this.rhodesCloudBody);
+    this.rhodesCloudBody.connect(this.rhodesCloudFilter);
     this.rhodesCloudFilter.connect(this.dryGain);
     this.rhodesCloudFilter.connect(this.reverbBus.input);
+
+    // Wire Intimate Bowed Solo Cello -> warm filter -> dry + hall reverb
+    this.celloBus.connect(this.celloWarmFilter);
+    this.celloWarmFilter.connect(this.dryGain);
+    this.celloWarmFilter.connect(this.reverbBus.input);
 
     // Wire Melodic Motifs -> warm filter -> dry + generous modulated stereo reverb
     this.shimmerBus.connect(this.shimmerWarmFilter);
@@ -529,6 +556,7 @@ export class AmbientSynth {
 
     this.nextHarmonyShiftTime = now + 15.5 + Math.random() * 6.5;
     this.nextPetalTime = now + 1.4 + Math.random() * 1.6;
+    this.nextCelloSwellTime = now + 2.8 + Math.random() * 2.8;
     this.nextDroneBreathTime = now + 2.2 + Math.random() * 1.8;
     this.nextPhraseTime = now + 2.0 + Math.random() * 1.4;
 
@@ -658,6 +686,7 @@ export class AmbientSynth {
       this.padVoices[1].nextBloomTime = now + 2.2;
       this.padVoices[3].nextBloomTime = now + 4.0;
       this.nextPetalTime = now + 0.85;
+      this.nextCelloSwellTime = now + 1.6;
       this.nextPhraseTime = now + 1.3;
     }
     this.notifyHarmony();
@@ -751,6 +780,42 @@ export class AmbientSynth {
         this.triggerPetalCloud(liveChord, now + 0.08, chapter);
       }
       this.nextPetalTime = now + 8.8 + Math.random() * 8.4;
+    }
+
+    // 3b. Intimate Bowed Solo Cello Chamber Sustain (deep wooden acoustic body on a mutually-prime slow cycle)
+    // In Hybrid mode (`harmonyFollower`), locks strictly to the key's consonant open tonic/5th halo so
+    // slow 4-second bowed swells enrich the room without ever clashing with LofiSynth's chord changes.
+    if (isAudible && now >= this.nextCelloSwellTime && this.sampleLoader?.hasInstrument('cello')) {
+      const secToShift = harmonyFollower ? 99 : this.nextHarmonyShiftTime - now;
+      if (secToShift > 4.2) {
+        const useFifth = Math.random() < 0.34;
+        const baseRoot = harmonyFollower ? keyCtx.rootMidi : liveChord.rootMidi;
+        const targetMidi = useFifth
+          ? clamp(baseRoot + 7, 43, 58)
+          : clamp(baseRoot - (baseRoot >= 50 ? 12 : 0), 36, 52);
+        const celloGain =
+          (harmonyFollower
+            ? 0.072
+            : chapter.id === 'deep-sub-ocean'
+              ? 0.118
+              : chapter.id === 'felt-piano'
+                ? 0.105
+                : 0.095) * (0.88 + Math.random() * 0.2);
+        const celloDur = 3.5 + Math.random() * 1.1;
+        const celloPan = (Math.random() < 0.5 ? -1 : 1) * (0.14 + Math.random() * 0.16);
+        this.sampleLoader.playNote(
+          'cello',
+          targetMidi,
+          now + 0.08,
+          celloGain,
+          celloDur,
+          this.celloPannerPool.pick(celloPan),
+          (Math.random() - 0.5) * 3.2,
+          0.44 + Math.random() * 0.24
+        );
+      }
+      this.nextCelloSwellTime =
+        now + (harmonyFollower ? 19.7 + Math.random() * 11.4 : 14.3 + Math.random() * 9.8);
     }
 
     // 4. Quiet Sub-Drone Slow Breathing Swell (14–23s envelope, never flat unbroken hum)
@@ -901,7 +966,7 @@ export class AmbientSynth {
           dur,
           this.rhodesPannerPool.pick(basePans[slot]),
           (Math.random() - 0.5) * 4,
-          0.38 + Math.random() * 0.24
+          preferredInst === 'piano' ? 0.46 + Math.random() * 0.22 : 0.38 + Math.random() * 0.24
         );
         if (played) continue;
       }
@@ -1134,6 +1199,13 @@ export class AmbientSynth {
     const endPan = -startPan * (0.6 + Math.random() * 0.28);
     const stepSec = chapter.phraseNoteStepSec * timeStretch * (0.9 + Math.random() * 0.22);
 
+    const phraseUsesGuitar =
+      !shimmerOnly &&
+      !isEcho &&
+      (chapter.id === 'warm-analog-cloud' || chapter.id === 'felt-piano') &&
+      Boolean(this.sampleLoader?.hasInstrument('guitar')) &&
+      Math.random() < 0.28;
+
     let lastOffset = 0;
     const count = notesToPlay.length;
 
@@ -1151,9 +1223,25 @@ export class AmbientSynth {
       const pan = startPan + (endPan - startPan) * frac;
       const dyn = ev.dyn;
 
+      if (phraseUsesGuitar && this.sampleLoader) {
+        const gMidi = midi > 70 ? midi - 12 : midi;
+        const dur = 2.6 + Math.random() * 1.1;
+        const played = this.sampleLoader.playNote(
+          'guitar',
+          clamp(gMidi, 44, 70),
+          t,
+          0.088 * dyn,
+          dur,
+          this.rhodesPannerPool.pick(pan * 0.65),
+          (Math.random() - 0.5) * 3.2,
+          0.42 * dyn + 0.16
+        );
+        if (played) continue;
+      }
+
       const useFeltPiano =
         !shimmerOnly &&
-        (chapter.id === 'felt-piano' || (!isEcho && Math.random() < 0.22)) &&
+        (chapter.id === 'felt-piano' || (!isEcho && Math.random() < 0.28)) &&
         midi <= 76 &&
         this.sampleLoader?.hasInstrument('piano');
       const useShimmer =
@@ -1167,11 +1255,11 @@ export class AmbientSynth {
           'piano',
           midi,
           t,
-          0.092 * dyn,
+          0.098 * dyn,
           dur,
           this.rhodesPannerPool.pick(pan * 0.65),
           (Math.random() - 0.5) * 3,
-          0.42 * dyn + 0.14
+          0.48 * dyn + 0.16
         );
         if (played) continue;
       }
@@ -1357,7 +1445,11 @@ export class AmbientSynth {
     this.padBus.disconnect();
     this.rhodesPannerPool.dispose();
     this.rhodesCloudBus.disconnect();
+    this.rhodesCloudBody.disconnect();
     this.rhodesCloudFilter.disconnect();
+    this.celloPannerPool.dispose();
+    this.celloBus.disconnect();
+    this.celloWarmFilter.disconnect();
     this.shimmerPannerPool.dispose();
     this.shimmerBus.disconnect();
     this.shimmerWarmFilter.disconnect();
