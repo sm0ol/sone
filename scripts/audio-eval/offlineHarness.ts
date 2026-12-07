@@ -6,7 +6,7 @@ import { MasterComfortStage } from 'virtual:sone-master-comfort';
 import { NeuralDspRack } from '../../src/audio/neuralDsp';
 import { NoiseMixer } from '../../src/audio/noiseMixer';
 import { SampleLoader } from '../../src/audio/sampleLoader';
-import { clamp } from '../../src/audio/utils';
+import { clamp, createTransparentSafetyCeilingCurve } from '../../src/audio/utils';
 import {
   DEFAULT_NOISE_TONE,
   MODE_PRESETS,
@@ -202,11 +202,17 @@ async function run(): Promise<void> {
   mixMasterGain.channelCountMode = 'explicit';
 
   const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -2.0;
-  limiter.knee.value = 6;
-  limiter.ratio.value = 12;
-  limiter.attack.value = 0.008;
-  limiter.release.value = 0.16;
+  limiter.threshold.value = -3.0;
+  limiter.knee.value = 12;
+  limiter.ratio.value = 8;
+  limiter.attack.value = 0.035;
+  limiter.release.value = 0.3;
+
+  const safetyCeiling = ctx.createWaveShaper();
+  safetyCeiling.curve = createTransparentSafetyCeilingCurve(0.8, 0.93, 4097);
+  safetyCeiling.oversample = '4x';
+  safetyCeiling.channelCount = 2;
+  safetyCeiling.channelCountMode = 'explicit';
 
   // Optional MasterComfortStage hook (wired automatically once Phase 1 lands)
   let masterChainInput: AudioNode = limiter;
@@ -220,10 +226,11 @@ async function run(): Promise<void> {
   }
 
   mixMasterGain.connect(masterChainInput);
-  limiter.connect(ctx.destination);
+  limiter.connect(safetyCeiling);
+  safetyCeiling.connect(ctx.destination);
 
   const isPure = config.mode === 'pure';
-  const masterTarget = Math.pow(clamp(config.masterVolume, 0, 1), 1.15) * 1.35;
+  const masterTarget = Math.pow(clamp(config.masterVolume, 0, 1), 1.15) * 1.24;
   mixMasterGain.gain.setValueAtTime(binauralOnly ? 1.0 : masterTarget, 0);
 
   const scheduleSteps = (stepSec: number, onStep: (t: number) => void): void => {
@@ -257,7 +264,7 @@ async function run(): Promise<void> {
     const noiseMixer = new NoiseMixer(audioCtx);
     noiseMixer.output.connect(noiseBusGain);
     noiseBusGain.connect(mixMasterGain);
-    noiseBusGain.gain.setValueAtTime(isPure ? 2.25 : 1.15, 0);
+    noiseBusGain.gain.setValueAtTime(isPure ? 1.58 : 1.08, 0);
 
     // Preload samples BEFORE startRendering so OfflineAudioContext has decoded buffers ready at t=0
     const sampleLoader = new SampleLoader(audioCtx);

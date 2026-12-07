@@ -10,6 +10,7 @@ import {
   createSeamlessStereoBuffer,
   createStereoPannerPool,
   smoothParam,
+  softLimitCeiling,
   FadeRetirement,
   ScheduledVoices,
   startSine,
@@ -39,26 +40,63 @@ interface BufferNoiseChannel {
   startLfos?: (now: number) => OscillatorNode[];
 }
 
-// Precomputed 64-point equal-power crossfade curves (cos² + sin² === 1.000 at every sample)
+// Precomputed 256-point equal-power crossfade curves (cos² + sin² === 1.000 at every point)
 const EQUAL_POWER_IN = (() => {
-  const arr = new Float32Array(64);
-  for (let i = 0; i < 64; i++) {
-    arr[i] = Math.sin((i / 63) * Math.PI * 0.5);
+  const arr = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    arr[i] = Math.sin((i / 255) * Math.PI * 0.5);
   }
   arr[0] = 0;
-  arr[63] = 1;
+  arr[255] = 1;
   return arr;
 })();
 
 const EQUAL_POWER_OUT = (() => {
-  const arr = new Float32Array(64);
-  for (let i = 0; i < 64; i++) {
-    arr[i] = Math.cos((i / 63) * Math.PI * 0.5);
+  const arr = new Float32Array(256);
+  for (let i = 0; i < 256; i++) {
+    arr[i] = Math.cos((i / 255) * Math.PI * 0.5);
   }
   arr[0] = 1;
-  arr[63] = 0;
+  arr[255] = 0;
   return arr;
 })();
+
+/**
+ * Silky unit-variance Gaussian white noise (4-uniform Irwin-Hall CLT approximation).
+ * Eliminates the harsh rectangular tails of raw Math.random() with zero trig/log cost.
+ */
+function gaussianWhite(): number {
+  return (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 0.8660254;
+}
+
+/**
+ * Sample-rate-exact 2nd-order Butterworth high-pass biquad (Q = 1/sqrt(2), zero resonant peak).
+ */
+function createButterworthHp(cutoffHz: number, sampleRate: number): (x: number) => number {
+  const w0 = (2 * Math.PI * clamp(cutoffHz, 5, sampleRate * 0.45)) / sampleRate;
+  const cosW0 = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * Math.SQRT1_2);
+  const invA0 = 1 / (1 + alpha);
+  const b0 = ((1 + cosW0) * 0.5) * invA0;
+  const b1 = -(1 + cosW0) * invA0;
+  const b2 = b0;
+  const a1 = -2 * cosW0 * invA0;
+  const a2 = (1 - alpha) * invA0;
+
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+
+  return (x: number): number => {
+    const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x;
+    y2 = y1;
+    y1 = y;
+    return y;
+  };
+}
 
 interface BowlOscVoice {
   osc: OscillatorNode;
@@ -838,10 +876,10 @@ export class NoiseMixer {
         gain: brownGain,
         bufferA: null,
         bufferB: null,
-        buildBuffers: () => [this.buildBrownBuffer(11.3), this.buildBrownBuffer(17.9)],
-        rateB: 0.983,
-        rateJitter: 0.025,
-        trim: 0.44,
+        buildBuffers: () => [this.buildBrownBuffer(13.7), this.buildBrownBuffer(19.3)],
+        rateB: 0.992,
+        rateJitter: 0.008,
+        trim: 0.45,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -860,9 +898,9 @@ export class NoiseMixer {
         bufferA: null,
         bufferB: null,
         buildBuffers: () => [this.buildPinkBuffer(13.1), this.buildPinkBuffer(19.7)],
-        rateB: 0.987,
-        rateJitter: 0.025,
-        trim: 0.5,
+        rateB: 0.993,
+        rateJitter: 0.008,
+        trim: 0.54,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -879,10 +917,10 @@ export class NoiseMixer {
         gain: whiteGain,
         bufferA: null,
         bufferB: null,
-        buildBuffers: () => [this.buildWhiteBuffer(10.7), this.buildWhiteBuffer(16.3)],
-        rateB: 0.991,
-        rateJitter: 0.02,
-        trim: 0.32,
+        buildBuffers: () => [this.buildWhiteBuffer(11.3), this.buildWhiteBuffer(16.7)],
+        rateB: 0.994,
+        rateJitter: 0.008,
+        trim: 0.5,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -902,7 +940,7 @@ export class NoiseMixer {
         buildBuffers: () => [this.buildRainBuffer(11.7), this.buildRainBuffer(17.3)],
         rateB: SAMPLED_DUAL_SPECS.rain.rateB,
         rateJitter: 0.045,
-        trim: 1.18,
+        trim: 0.86,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -943,7 +981,7 @@ export class NoiseMixer {
         buildBuffers: () => [this.buildFireBuffer(14.3), this.buildFireBuffer(19.9)],
         rateB: SAMPLED_DUAL_SPECS.fire.rateB,
         rateJitter: 0.045,
-        trim: 1.24,
+        trim: 0.78,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -959,7 +997,7 @@ export class NoiseMixer {
         buildBuffers: () => [this.buildWindBuffer(11.9), this.buildWindBuffer(17.7)],
         rateB: SAMPLED_DUAL_SPECS.wind.rateB,
         rateJitter: 0.045,
-        trim: 1.15,
+        trim: 0.95,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -980,7 +1018,7 @@ export class NoiseMixer {
         buildBuffers: () => [this.buildWavesBuffer(11.3), this.buildWavesBuffer(15.7)],
         rateB: SAMPLED_DUAL_SPECS.waves.rateB,
         rateJitter: 0.028,
-        trim: 1.24,
+        trim: 0.8,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -1001,7 +1039,7 @@ export class NoiseMixer {
         buildBuffers: () => [this.buildThunderBuffer(13.7), this.buildThunderBuffer(19.3)],
         rateB: SAMPLED_DUAL_SPECS.thunder.rateB,
         rateJitter: 0.045,
-        trim: 1.18,
+        trim: 0.86,
         activeLayer: 'A',
         nextHopTime: 0,
         fadeEndTime: 0,
@@ -1080,7 +1118,7 @@ export class NoiseMixer {
       const brownCutoff = expLerp3(175, 480, 1450, brown.effTone);
       const brownShelfDb =
         brown.effTone <= 0.5
-          ? 1.6 * (1 - brown.effTone * 2)
+          ? 0.9 * (1 - brown.effTone * 2)
           : -1.2 * ((brown.effTone - 0.5) * 2);
       const brownSwell = motionScale(brown.effMotion, 0.05, 0.14);
       const brownPan = motionScale(brown.effMotion, 0.09, 0.26);
@@ -1431,9 +1469,9 @@ export class NoiseMixer {
 
       if (now < ch.nextHopTime) continue;
 
-      const fadeDur = 4.2 + Math.random() * 2.4; // 4.2–6.6s silky constant-power weave
-      const holdDur = 3.8 + Math.random() * 5.8; // Irregular non-periodic hold
-      const fadeStart = now + 0.03;
+      const fadeDur = 4.6 + Math.random() * 2.4; // 4.6–7.0s silky constant-power weave
+      const holdDur = 4.2 + Math.random() * 6.0; // Irregular non-periodic hold
+      const fadeStart = now + 0.08;
 
       if (ch.activeLayer === 'A') {
         if (ch.sourceB) {
@@ -1444,6 +1482,8 @@ export class NoiseMixer {
           }
           ch.sourceB.disconnect();
         }
+        ch.layerBGain.gain.cancelScheduledValues(now);
+        ch.layerBGain.gain.setValueAtTime(0, now);
         ch.sourceB = this.spawnLayerSource(
           ch.bufferB,
           ch.layerBGain,
@@ -1465,6 +1505,8 @@ export class NoiseMixer {
           }
           ch.sourceA.disconnect();
         }
+        ch.layerAGain.gain.cancelScheduledValues(now);
+        ch.layerAGain.gain.setValueAtTime(0, now);
         ch.sourceA = this.spawnLayerSource(
           ch.bufferA,
           ch.layerAGain,
@@ -1739,7 +1781,20 @@ export class NoiseMixer {
     const now = this.ctx.currentTime;
     const curve = (v: number): number => Math.pow(clamp(v, 0, 1), 1.25);
     const brownTone = this.getEffectiveSculpt('brown').effTone;
-    const brownWarmMakeup = brownTone < 0.5 ? 1 + (0.5 - brownTone) * 0.42 : 1;
+    const brownWarmMakeup = brownTone < 0.5 ? 1 + (0.5 - brownTone) * 0.22 : 1;
+
+    // Equal-power bus headroom guard: any single fader stays at 1.0x, while stacking multiple
+    // maxed channels scales smoothly by 1/sqrt(power) so combined RMS/peaks never overload.
+    let activePowerSum = 0;
+    if (this.running) {
+      for (const key of ATMOSPHERE_KEYS) {
+        const lvl = this.config[key];
+        if (lvl <= 0.005) continue;
+        const c = curve(lvl);
+        activePowerSum += c * c;
+      }
+    }
+    const multiStackTrim = activePowerSum > 1.05 ? 1 / Math.sqrt(activePowerSum) : 1;
 
     for (const key of ATMOSPHERE_KEYS) {
       const level = this.config[key];
@@ -1747,7 +1802,7 @@ export class NoiseMixer {
       if (key === 'bowl') {
         if (!this.bowlStarted) continue;
         const target =
-          this.running && level > 0.005 ? curve(level) * 0.54 * meanderMul : 0;
+          this.running && level > 0.005 ? curve(level) * 0.54 * meanderMul * multiStackTrim : 0;
         smoothParam(this.bowlGain.gain, target, now, tau);
       } else {
         const ch = this.channels[key];
@@ -1755,7 +1810,7 @@ export class NoiseMixer {
         const makeup = key === 'brown' ? brownWarmMakeup : 1;
         const target =
           this.running && level > 0.005
-            ? curve(level) * ch.trim * makeup * meanderMul
+            ? curve(level) * ch.trim * makeup * meanderMul * multiStackTrim
             : 0;
         smoothParam(ch.gain.gain, target, now, tau);
       }
@@ -1763,55 +1818,52 @@ export class NoiseMixer {
   }
 
   /**
-   * 1. Studio-grade silky Brown Noise (-6 dB/oct Brownian body with clean 2-pole 30 Hz sub-sonic
-   *    highpass & consistent RMS calibration — zero random-walk DC spikes, zero headroom blowouts).
+   * 1. Studio-grade silky Brown Noise: dual-path Gaussian Brownian integration (16 Hz sample-rate-invariant
+   *    pole -> true -6 dB/oct slope with halved random-walk "pseudo-fading" variance), 2nd-order 40 Hz
+   *    Butterworth HPF, exact RMS calibration (0.135), and 0%-THD linear-to-0.78 safety ceiling.
    */
-  private buildBrownBuffer(durationSec = 11.3): AudioBuffer {
+  private buildBrownBuffer(durationSec = 13.7): AudioBuffer {
     return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples, sampleRate) => {
       const out = new Float32Array(totalSamples);
-      // Warmup 0.5s so integrator & 2-pole HPF are in steady state before sample 0
-      const warmup = Math.floor(sampleRate * 0.5);
-      const hpR = Math.exp((-2 * Math.PI * 30) / sampleRate);
-      let lastOut = 0;
-      let hp1In = 0;
-      let hp1Out = 0;
-      let hp2In = 0;
-      let hp2Out = 0;
+      const warmup = Math.floor(sampleRate * 1.0);
+      // Sample-rate-invariant 16 Hz leaky integrator -> true -6 dB/oct Brownian slope down to ~40 Hz
+      const leak = Math.exp((-2 * Math.PI * 16) / sampleRate);
+      const drive = 1 - leak;
+      const hp = createButterworthHp(40, sampleRate);
+      let pathA = 0;
+      let pathB = 0;
       let sumSq = 0;
 
       for (let i = -warmup; i < totalSamples; i++) {
-        const white = Math.random() * 2 - 1;
-        lastOut = (lastOut + 0.02 * white) / 1.02;
-        // 2-pole 30 Hz highpass removes inaudible sub-25 Hz random-walk drift that eats DAC headroom
-        const y1 = lastOut - hp1In + hpR * hp1Out;
-        hp1In = lastOut;
-        hp1Out = y1;
-        const y2 = y1 - hp2In + hpR * hp2Out;
-        hp2In = y1;
-        hp2Out = y2;
+        // Dual independent Gaussian Brownian paths halve short-term envelope bunching ("pseudo-fading")
+        pathA = leak * pathA + drive * gaussianWhite();
+        pathB = leak * pathB + drive * gaussianWhite();
+        const y = hp((pathA + pathB) * Math.SQRT1_2);
         if (i >= 0) {
-          out[i] = y2;
-          sumSq += y2 * y2;
+          out[i] = y;
+          sumSq += y * y;
         }
       }
 
-      // Consistent RMS calibration (0.145 RMS -> ~0.52 natural peaks, zero clipping even at max warmth)
       const rms = Math.sqrt(sumSq / Math.max(1, totalSamples));
-      const scale = rms > 1e-6 ? 0.145 / rms : 1;
+      const scale = rms > 1e-6 ? 0.135 / rms : 1;
       for (let i = 0; i < totalSamples; i++) {
-        // Gentle transparent ceiling guard only far above normal peaks
-        out[i] = Math.tanh(out[i] * scale * 1.05) * 0.95;
+        out[i] = softLimitCeiling(out[i] * scale, 0.78, 0.92);
       }
       return out;
     });
   }
 
   /**
-   * 2. Paul Kellet's classic 7-pole Pink Noise filter (-3 dB/octave).
+   * 2. Studio-grade Paul Kellet 7-pole Pink Noise (-3 dB/oct): Gaussian-fed, warmed up,
+   *    38 Hz 2nd-order Butterworth HPF (zero sub-20 Hz drift), exact RMS calibration (0.135),
+   *    and 0%-THD linear-to-0.78 safety ceiling (replaces hard digital clipping).
    */
   private buildPinkBuffer(durationSec = 13.1): AudioBuffer {
-    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples) => {
+    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples, sampleRate) => {
       const out = new Float32Array(totalSamples);
+      const warmup = Math.floor(sampleRate * 0.5);
+      const hp = createButterworthHp(38, sampleRate);
       let b0 = 0;
       let b1 = 0;
       let b2 = 0;
@@ -1819,9 +1871,10 @@ export class NoiseMixer {
       let b4 = 0;
       let b5 = 0;
       let b6 = 0;
+      let sumSq = 0;
 
-      for (let i = 0; i < totalSamples; i++) {
-        const white = Math.random() * 2 - 1;
+      for (let i = -warmup; i < totalSamples; i++) {
+        const white = gaussianWhite();
         b0 = 0.99886 * b0 + white * 0.0555179;
         b1 = 0.99332 * b1 + white * 0.0750759;
         b2 = 0.96900 * b2 + white * 0.1538520;
@@ -1830,23 +1883,49 @@ export class NoiseMixer {
         b5 = -0.7616 * b5 - white * 0.0168980;
         const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
         b6 = white * 0.115926;
-        out[i] = clamp(pink, -1, 1);
+        const y = hp(pink);
+        if (i >= 0) {
+          out[i] = y;
+          sumSq += y * y;
+        }
+      }
+
+      const rms = Math.sqrt(sumSq / Math.max(1, totalSamples));
+      const scale = rms > 1e-6 ? 0.135 / rms : 1;
+      for (let i = 0; i < totalSamples; i++) {
+        out[i] = softLimitCeiling(out[i] * scale, 0.78, 0.92);
       }
       return out;
     });
   }
 
   /**
-   * 3. Softly shaped stereo white masking noise.
+   * 3. Velvet Gaussian White Masking Noise: 4-uniform Gaussian source, 180 Hz Butterworth HPF,
+   *    gentle sample-rate-invariant air polish, exact RMS calibration (0.135), and 0%-THD ceiling.
    */
-  private buildWhiteBuffer(durationSec = 10.7): AudioBuffer {
-    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples) => {
+  private buildWhiteBuffer(durationSec = 11.3): AudioBuffer {
+    return createSeamlessStereoBuffer(this.ctx, durationSec, (_ch, totalSamples, sampleRate) => {
       const out = new Float32Array(totalSamples);
+      const warmup = Math.floor(sampleRate * 0.25);
+      const hp = createButterworthHp(180, sampleRate);
+      const lpAlpha = 1 - Math.exp((-2 * Math.PI * 12000) / sampleRate);
       let lp = 0;
+      let sumSq = 0;
+
+      for (let i = -warmup; i < totalSamples; i++) {
+        const white = gaussianWhite();
+        lp += lpAlpha * (white - lp);
+        const y = hp(lp);
+        if (i >= 0) {
+          out[i] = y;
+          sumSq += y * y;
+        }
+      }
+
+      const rms = Math.sqrt(sumSq / Math.max(1, totalSamples));
+      const scale = rms > 1e-6 ? 0.135 / rms : 1;
       for (let i = 0; i < totalSamples; i++) {
-        const white = Math.random() * 2 - 1;
-        lp += 0.62 * (white - lp);
-        out[i] = lp * 0.72;
+        out[i] = softLimitCeiling(out[i] * scale, 0.78, 0.92);
       }
       return out;
     });

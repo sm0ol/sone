@@ -443,7 +443,7 @@ export function createSeamlessStereoBuffer(
   const sampleRate = ctx.sampleRate;
   const loopLength = Math.max(sampleRate, Math.floor(sampleRate * durationSec));
   const fadeSamples = Math.min(
-    Math.floor(sampleRate * 0.35),
+    Math.floor(sampleRate * 0.6),
     Math.floor(loopLength * 0.15)
   );
   const totalSamples = loopLength + fadeSamples;
@@ -466,6 +466,43 @@ export function createSeamlessStereoBuffer(
   }
 
   return buffer;
+}
+
+/**
+ * 100% linear (0.000% THD) for |x| <= threshold; C1-smooth hyperbolic ceiling only for rare
+ * extreme excursions, mathematically guaranteeing output never exceeds ±ceiling.
+ */
+export function softLimitCeiling(
+  x: number,
+  threshold = 0.78,
+  ceiling = 0.92
+): number {
+  const ax = Math.abs(x);
+  if (ax <= threshold) return x;
+  const head = Math.max(1e-4, ceiling - threshold);
+  const shaped = threshold + head * Math.tanh((ax - threshold) / head);
+  return x < 0 ? -shaped : shaped;
+}
+
+/**
+ * Transparent true-peak safety ceiling curve for a 4x-oversampled master WaveShaperNode.
+ * Strictly identity (y === x, zero harmonic distortion, zero stereo crosstalk) up to ±threshold,
+ * with a C1-smooth asymptotic knee bounded by ±ceiling so digital or inter-sample clipping is impossible.
+ */
+export function createTransparentSafetyCeilingCurve(
+  threshold = 0.8,
+  ceiling = 0.93,
+  samples = 4097
+): Float32Array<ArrayBuffer> {
+  const oddSamples = samples % 2 === 1 ? samples : samples + 1;
+  const buffer = new ArrayBuffer(oddSamples * 4);
+  const curve = new Float32Array(buffer);
+  for (let i = 0; i < oddSamples; i++) {
+    const x = (i * 2) / (oddSamples - 1) - 1;
+    curve[i] = softLimitCeiling(x, threshold, ceiling);
+  }
+  curve[(oddSamples - 1) / 2] = 0;
+  return curve;
 }
 
 /**

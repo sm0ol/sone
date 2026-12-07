@@ -28,6 +28,7 @@ import { playUiFoley as synthUiFoley } from './uiFoley';
 import {
   clamp,
   computeHarmonicCarrierHz,
+  createTransparentSafetyCeilingCurve,
   getKeyDefinition,
   resetParamAutomation,
   ScheduledVoices,
@@ -252,6 +253,7 @@ export class OpenBrainAudioEngine {
   private masterComfort: MasterComfortStage | null = null;
   private chimeBus: GainNode | null = null;
   private limiter: DynamicsCompressorNode | null = null;
+  private safetyCeiling: WaveShaperNode | null = null;
   private stereoSplitter: ChannelSplitterNode | null = null;
   private leftAnalyser: AnalyserNode | null = null;
   private rightAnalyser: AnalyserNode | null = null;
@@ -567,13 +569,21 @@ export class OpenBrainAudioEngine {
     chimeBus.channelCount = 2;
     chimeBus.channelCountMode = 'explicit';
 
-    // Stereo-linked master safety limiter (prevents digital clipping without L/R crosstalk)
+    // Stereo-linked master safety limiter (35ms attack / 300ms release avoids brown-noise cycle tracking)
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -2.0;
-    limiter.knee.value = 6;
-    limiter.ratio.value = 12;
-    limiter.attack.value = 0.008;
-    limiter.release.value = 0.16;
+    limiter.threshold.value = -3.0;
+    limiter.knee.value = 12;
+    limiter.ratio.value = 8;
+    limiter.attack.value = 0.035;
+    limiter.release.value = 0.3;
+
+    // 4x-oversampled transparent true-peak ceiling: strictly linear (0% THD, 0 L/R bleed) up to -1.94 dBFS,
+    // C1-smooth asymptotic ceiling at -0.63 dBFS so digital or inter-sample clipping is mathematically impossible.
+    const safetyCeiling = ctx.createWaveShaper();
+    safetyCeiling.curve = createTransparentSafetyCeilingCurve(0.8, 0.93, 4097);
+    safetyCeiling.oversample = '4x';
+    safetyCeiling.channelCount = 2;
+    safetyCeiling.channelCountMode = 'explicit';
 
     // Side-branch analysers (never alter audio signal path)
     const masterAnalyser = ctx.createAnalyser();
@@ -611,6 +621,7 @@ export class OpenBrainAudioEngine {
 
     const masterComfort = new MasterComfortStage(ctx);
     masterComfort.setSessionAgeSeconds(this.sessionPlayAgeSec);
+    masterComfort.setOutputRoute(this.audioOutputRoute);
 
     const noiseMixer = new NoiseMixer(ctx);
     musicBusGain.connect(mixMasterGain);
@@ -619,18 +630,19 @@ export class OpenBrainAudioEngine {
     noiseMixer.output.connect(noiseBusGain);
     noiseBusGain.connect(mixMasterGain);
 
-    // Wire mixMasterGain -> sleepFadeGain -> Ear-Warmth Tilt -> MasterComfortStage -> Safety Limiter -> Destination
+    // Wire mixMasterGain -> sleepFadeGain -> Ear-Warmth Tilt -> MasterComfortStage -> Safety Limiter -> True-Peak Ceiling -> Destination
     mixMasterGain.connect(sleepFadeGain);
     sleepFadeGain.connect(masterWarmLowShelf);
     masterWarmLowShelf.connect(masterWarmHighShelf);
     masterWarmHighShelf.connect(masterComfort.input);
     masterComfort.output.connect(limiter);
     chimeBus.connect(limiter);
-    limiter.connect(ctx.destination);
+    limiter.connect(safetyCeiling);
+    safetyCeiling.connect(ctx.destination);
 
     // Side-branch telemetry analysers
-    limiter.connect(masterAnalyser);
-    limiter.connect(stereoSplitter);
+    safetyCeiling.connect(masterAnalyser);
+    safetyCeiling.connect(stereoSplitter);
     stereoSplitter.connect(leftAnalyser, 0);
     stereoSplitter.connect(rightAnalyser, 1);
 
@@ -644,6 +656,7 @@ export class OpenBrainAudioEngine {
     this.masterComfort = masterComfort;
     this.chimeBus = chimeBus;
     this.limiter = limiter;
+    this.safetyCeiling = safetyCeiling;
     this.stereoSplitter = stereoSplitter;
     this.leftAnalyser = leftAnalyser;
     this.rightAnalyser = rightAnalyser;
@@ -812,11 +825,11 @@ export class OpenBrainAudioEngine {
   }
 
   private getNoiseBusTargetGain(): number {
-    return this.isPureMode() ? 2.25 : 1.15;
+    return this.isPureMode() ? 1.58 : 1.08;
   }
 
   private getMasterTargetGain(masterVolume: number): number {
-    return Math.pow(clamp(masterVolume, 0, 1), 1.15) * 1.35;
+    return Math.pow(clamp(masterVolume, 0, 1), 1.15) * 1.24;
   }
 
   private initHarmony(): void {
@@ -1313,6 +1326,7 @@ export class OpenBrainAudioEngine {
     if (route === this.audioOutputRoute) return;
     this.audioOutputRoute = route;
     this.binaural?.setOutputRoute(route);
+    this.masterComfort?.setOutputRoute(route);
     this.emitTelemetry();
   }
 
@@ -1700,6 +1714,7 @@ export class OpenBrainAudioEngine {
     this.masterComfort?.dispose();
     this.chimeBus?.disconnect();
     this.limiter?.disconnect();
+    this.safetyCeiling?.disconnect();
     this.stereoSplitter?.disconnect();
     this.leftAnalyser?.disconnect();
     this.rightAnalyser?.disconnect();
@@ -1715,6 +1730,7 @@ export class OpenBrainAudioEngine {
     this.masterComfort = null;
     this.chimeBus = null;
     this.limiter = null;
+    this.safetyCeiling = null;
     this.stereoSplitter = null;
     this.leftAnalyser = null;
     this.rightAnalyser = null;
