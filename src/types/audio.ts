@@ -1,3 +1,5 @@
+import type { ScopeReader } from '../audio/scopeAdapter';
+
 export type MentalMode = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
 
 export type SoundSourceMode = 'ambient' | 'lofi' | 'hybrid';
@@ -126,6 +128,8 @@ export interface NeuralDspConfig {
   depth: number;
   /** Subtle stereo phase offset / spatial drift */
   spatialMotion: boolean;
+  /** Snap neural AM rate cleanly to musical tempo subdivision when within ±12% */
+  rhythmLock?: boolean;
 }
 
 export type AtmosphereKey =
@@ -274,6 +278,16 @@ export type AmbientChapterSetting =
   | 'crystalline-pulse'
   | 'felt-piano';
 
+export type EnsemblePalette =
+  | 'auto'
+  | 'tide'
+  | 'felt'
+  | 'hearth'
+  | 'lattice'
+  | 'ember'
+  | 'halo'
+  | 'nocturne';
+
 export interface MusicConfig {
   source: SoundSourceMode;
   /** When source === 'hybrid', 0 = full Ambient, 1 = full Lo-Fi */
@@ -296,6 +310,8 @@ export interface MusicConfig {
   melodyEnabled: boolean;
   /** Lock Ambient soundscape chapter or evolve organically ('auto') */
   ambientChapter: AmbientChapterSetting;
+  /** Living generative ensemble palette ('auto' rotates across mode-matched ensembles) */
+  palette?: EnsemblePalette;
 }
 
 export interface AtmosphereVoiceSculpt {
@@ -371,12 +387,15 @@ export interface AudioTelemetry {
   audioOutputRoute: AudioOutputRoute;
   musicalRootHz: number;
   currentChordName: string;
+  keyLabel?: string;
+  modalFamily?: string;
   sampleKitLoaded: boolean;
   macroPhaseLabel: string;
+  engineBackend?: 'wasm' | 'native' | 'legacy';
   sessionArc: SessionArcState;
-  leftAnalyser: AnalyserNode | null;
-  rightAnalyser: AnalyserNode | null;
-  masterAnalyser: AnalyserNode | null;
+  leftAnalyser: ScopeReader | null;
+  rightAnalyser: ScopeReader | null;
+  masterAnalyser: ScopeReader | null;
 }
 
 export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {

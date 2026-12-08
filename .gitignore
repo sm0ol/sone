@@ -9,6 +9,9 @@ dist-mac/
 scripts/audio-eval/out/
 scripts/video-studio/out/
 macos/.build/
+shared/SoneAudio/.build/
+shared/SoneAudio/.swiftpm/
+.tmp-wasm-build/
 ios/Sone/WebDist/
 ios/build/
 ios/Sone.xcodeproj/xcuserdata/

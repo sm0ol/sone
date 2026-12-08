@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import Security
+import SoneAudioHost
 import WebKit
 
-/// Owns the single persistent WKWebView running Sone's Web Audio engine and UI.
+/// Owns Sone's native audio host and persistent WKWebView UI.
 /// Because this webview lives independently of NSWindow visibility, closing the main window
 /// keeps Sone playing seamlessly from the macOS menu bar with zero audio interruption.
 @MainActor
@@ -12,6 +13,9 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     let state: SoneState
     var onStateUpdated: (() -> Void)?
 
+    private let nativeAudio: SoneNativeAudioEngine?
+    private var scopeRequested = true
+    private var playbackRevision = 0
     private var hostHidden = false
     private var lastOutputRoute = "auto"
     private var pendingCalls: [String] = []
@@ -32,6 +36,12 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     init(state: SoneState, webRootURL: URL) {
         self.state = state
         self.iCloudEntitled = Self.checkICloudKVSEntitlement()
+        do {
+            nativeAudio = try SoneNativeAudioEngine(webRootURL: webRootURL)
+        } catch {
+            nativeAudio = nil
+            NSLog("Sone native audio initialization failed: %@", error.localizedDescription)
+        }
 
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
@@ -42,6 +52,11 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         config.setURLSchemeHandler(schemeHandler, forURLScheme: SoneSchemeHandler.scheme)
 
         let controller = WKUserContentController()
+        controller.addUserScript(WKUserScript(
+            source: "window.__SONE_PLATFORM__ = 'macos'; window.__SONE_NATIVE_AUDIO__ = \(nativeAudio != nil);",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
         config.userContentController = controller
 
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 780), configuration: config)
@@ -52,6 +67,14 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         self.webView = view
         super.init()
 
+        nativeAudio?.onTelemetry = { [weak self] telemetry in
+            guard let data = try? JSONEncoder().encode(telemetry) else { return }
+            let json = String(decoding: data, as: UTF8.self)
+            self?.webView.evaluateJavaScript("window.__soneNativeAudioBridge?.onTelemetry(\(json))", completionHandler: nil)
+        }
+        nativeAudio?.onScopeFrame = { [weak self] base64 in
+            self?.webView.evaluateJavaScript("window.__soneNativeAudioBridge?.onScope('\(base64)')", completionHandler: nil)
+        }
         controller.add(self, name: "sone")
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -71,6 +94,8 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     }
 
     func shutdown() {
+        playbackRevision += 1
+        nativeAudio?.shutdown()
         if let obs = cloudObserver {
             NotificationCenter.default.removeObserver(obs)
             cloudObserver = nil
@@ -109,6 +134,7 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func setHostHidden(_ hidden: Bool) {
         guard hidden != hostHidden else { return }
         hostHidden = hidden
+        updateNativeVisibility()
         if state.isBridgeReady { syncHostVisibility() }
     }
 
@@ -119,6 +145,7 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func setAudioOutputRoute(_ route: String) {
         guard route != lastOutputRoute else { return }
         lastOutputRoute = route
+        nativeAudio?.setOutputRoute(route)
         if state.isBridgeReady { syncOutputRoute() }
     }
 
@@ -186,7 +213,9 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let msgType = body["type"] as? String ?? ""
         let payload = body["payload"] as? [String: Any]
 
-        if msgType == "ready" {
+        if msgType == "nativeAudio", let action = body["action"] as? String {
+            handleNativeAudio(action, payload: payload ?? [:])
+        } else if msgType == "ready" {
             if !state.isBridgeReady { state.isBridgeReady = true }
             syncHostVisibility()
             syncOutputRoute()
@@ -200,6 +229,79 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             saveCloudSnapshot(json)
         } else if msgType == "cloudPull" {
             syncICloudStatusAndPull()
+        }
+    }
+
+    private func updateNativeVisibility() {
+        nativeAudio?.setHostVisible(scopeRequested && !hostHidden)
+    }
+
+    private func sendNativePlaybackState(_ isPlaying: Bool) {
+        let state = isPlaying ? "true" : "false"
+        webView.evaluateJavaScript(
+            "window.__soneNativeAudioBridge?.onState({ isPlaying: \(state), ready: true })",
+            completionHandler: nil
+        )
+    }
+
+    private func handleNativeAudio(_ action: String, payload: [String: Any]) {
+        guard let nativeAudio else { return }
+        switch action {
+        case "start":
+            playbackRevision += 1
+            let revision = playbackRevision
+            nativeAudio.start { [weak self] started in
+                guard let self, self.playbackRevision == revision else { return }
+                self.sendNativePlaybackState(started)
+            }
+        case "stop":
+            playbackRevision += 1
+            nativeAudio.stop()
+            sendNativePlaybackState(false)
+        case "updateConfig":
+            guard let config = payload["config"] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: config) else { return }
+            do {
+                try nativeAudio.updateConfig(json: data, isPatch: payload["isPatch"] as? Bool ?? false)
+            } catch {
+                NSLog("Sone native audio config rejected: %@", error.localizedDescription)
+            }
+        case "setHostVisible":
+            if let visible = payload["visible"] as? Bool {
+                scopeRequested = visible
+                updateNativeVisibility()
+            }
+        case "nextVariation":
+            nativeAudio.nextVariation()
+        case "triggerChime":
+            nativeAudio.triggerChime(payload["kind"] as? String ?? "focus-end")
+        case "triggerFoley":
+            if let kind = payload["kind"] as? String { nativeAudio.triggerFoley(kind) }
+        case "setOutputRoute":
+            if let route = payload["route"] as? String { nativeAudio.setOutputRoute(route) }
+        case "setCircadianPhase":
+            if let phase = payload["phase"] as? String { nativeAudio.setCircadianPhase(phase) }
+        case "setMasterWarmth":
+            if let tilt = payload["tilt"] as? NSNumber { nativeAudio.setMasterWarmth(tilt.floatValue) }
+        case "setSleepFadeGain":
+            if let gain = payload["gain"] as? NSNumber { nativeAudio.setSleepFadeGain(gain.floatValue) }
+        case "setSessionAge":
+            if let seconds = payload["seconds"] as? NSNumber { nativeAudio.setSessionAge(seconds.floatValue) }
+        case "setNeuralBypass":
+            if let bypass = payload["bypass"] as? Bool { nativeAudio.setNeuralBypass(bypass) }
+        case "setSessionArcOverrides":
+            let arc = (payload["sessionArc"] as? [String: Any])
+                .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                .flatMap { try? JSONDecoder().decode(SoneTelemetryPayload.SessionArc.self, from: $0) }
+            nativeAudio.setSessionArcOverrides(
+                beatHz: (payload["beatHz"] as? NSNumber)?.floatValue,
+                neuralHz: (payload["neuralHz"] as? NSNumber)?.floatValue,
+                sessionArc: arc
+            )
+        case "resetSessionAge":
+            nativeAudio.resetSessionAge()
+        default:
+            break
         }
     }
 

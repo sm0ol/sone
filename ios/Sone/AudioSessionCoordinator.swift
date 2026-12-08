@@ -2,14 +2,16 @@ import AVFoundation
 import Foundation
 import UIKit
 
-/// Owns iOS AVAudioSession (.playback) on a dedicated background queue so we never block
-/// the main thread (zero prepareToPlay / setActive hang warnings) and never reconfigure
-/// the session mid-playback (which would interrupt WKWebView's AudioContext).
+/// Owns iOS playback policy and serializes audio session changes off the main thread.
 @MainActor
 final class AudioSessionCoordinator {
     var onRequestPlay: (() -> Void)?
     var onRequestPause: (() -> Void)?
     var onRouteChanged: ((String) -> Void)?
+    var onMixPolicyChanged: ((Bool) -> Void)?
+    var onMediaServicesReset: (() -> Void)?
+    var onHostVisibilityChanged: ((Bool) -> Void)?
+    private(set) var mixWithOtherAudio = false
 
     private let sessionQueue = DispatchQueue(
         label: "dev.srob.sone.audio-session",
@@ -17,12 +19,14 @@ final class AudioSessionCoordinator {
     )
 
     private var isPlaying = false
+    private var isInterrupted = false
     private var pausedByInterruption = false
+    private var suspensionRevision = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     private var observers: [NSObjectProtocol] = []
 
     init() {
-        configureAndActivateOnce()
+        configureCategory()
         installObservers()
     }
 
@@ -33,17 +37,38 @@ final class AudioSessionCoordinator {
         }
     }
 
-    /// Re-activates AVAudioSession cleanly (e.g. right before a Home Screen widget launches playback).
-    func ensureActiveForPlayback(completion: @escaping @Sendable () -> Void) {
-        sessionQueue.async {
+    func setMixWithOtherAudio(_ enabled: Bool) {
+        guard mixWithOtherAudio != enabled else { return }
+        mixWithOtherAudio = enabled
+        configureCategory()
+        onMixPolicyChanged?(enabled)
+    }
+
+    func cancelInterruptionResume() {
+        pausedByInterruption = false
+    }
+
+    func ensureActiveForPlayback(completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        guard !isInterrupted else {
+            completion(false)
+            return
+        }
+        let revision = suspensionRevision
+        let mix = mixWithOtherAudio
+        sessionQueue.async { [weak self] in
             let session = AVAudioSession.sharedInstance()
+            let activated: Bool
             do {
-                try session.setCategory(.playback, mode: .default, options: [])
+                try Self.applyCategory(to: session, mix: mix)
                 try session.setActive(true)
+                activated = true
             } catch {
                 NSLog("Sone AudioSession activate warning: %@", error.localizedDescription)
+                activated = false
             }
-            completion()
+            DispatchQueue.main.async { [weak self] in
+                completion(activated && self?.suspensionRevision == revision)
+            }
         }
     }
 
@@ -69,6 +94,7 @@ final class AudioSessionCoordinator {
     }
 
     func shutdown() {
+        suspensionRevision += 1
         endBackgroundTransitionTask()
         for token in observers {
             NotificationCenter.default.removeObserver(token)
@@ -76,30 +102,21 @@ final class AudioSessionCoordinator {
         observers.removeAll()
     }
 
-    /// Configure `.playback` and activate ONCE at launch on a background queue,
-    /// before WKWebView starts its AudioContext. (Bluetooth A2DP & AirPlay are automatic on `.playback`.)
-    private func configureAndActivateOnce() {
+    private func configureCategory() {
+        let mix = mixWithOtherAudio
         sessionQueue.async {
-            let session = AVAudioSession.sharedInstance()
             do {
-                try session.setCategory(.playback, mode: .default, options: [])
-                try session.setActive(true)
+                try Self.applyCategory(to: AVAudioSession.sharedInstance(), mix: mix)
             } catch {
                 NSLog("Sone AudioSession setCategory error: %@", error.localizedDescription)
             }
         }
     }
 
-    private func reactivateAfterInterruption(completion: @escaping @Sendable () -> Void) {
-        sessionQueue.async {
-            let session = AVAudioSession.sharedInstance()
-            do {
-                try session.setActive(true)
-            } catch {
-                // Ignore transient reactivation errors
-            }
-            completion()
-        }
+    private nonisolated static func applyCategory(to session: AVAudioSession, mix: Bool) throws {
+        let options: AVAudioSession.CategoryOptions = mix ? [.mixWithOthers] : []
+        guard session.category != .playback || session.mode != .default || session.categoryOptions != options else { return }
+        try session.setCategory(.playback, mode: .default, options: options)
     }
 
     private func beginBackgroundTransitionTask() {
@@ -139,7 +156,7 @@ final class AudioSessionCoordinator {
             queue: .main
         ) { [weak self] notification in
             let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 self?.handleRouteChange(rawReason: rawReason)
             }
         }
@@ -150,7 +167,7 @@ final class AudioSessionCoordinator {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.configureAndActivateOnce()
+                self?.handleMediaServicesReset()
             }
         }
 
@@ -161,6 +178,7 @@ final class AudioSessionCoordinator {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.beginBackgroundTransitionTask()
+                self?.onHostVisibilityChanged?(false)
             }
         }
 
@@ -171,6 +189,7 @@ final class AudioSessionCoordinator {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.endBackgroundTransitionTask()
+                self?.onHostVisibilityChanged?(true)
             }
         }
 
@@ -183,35 +202,37 @@ final class AudioSessionCoordinator {
         }
         switch type {
         case .began:
-            if isPlaying {
-                pausedByInterruption = true
-                onRequestPause?()
-            }
+            guard !isInterrupted else { return }
+            isInterrupted = true
+            suspensionRevision += 1
+            pausedByInterruption = isPlaying
+            onRequestPause?()
         case .ended:
+            isInterrupted = false
             let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
-            if pausedByInterruption && options.contains(.shouldResume) {
-                pausedByInterruption = false
-                reactivateAfterInterruption { [weak self] in
-                    Task { @MainActor [weak self] in
-                        self?.onRequestPlay?()
-                    }
-                }
-            } else {
-                pausedByInterruption = false
-            }
+            let shouldResume = pausedByInterruption && options.contains(.shouldResume)
+            pausedByInterruption = false
+            if shouldResume { onRequestPlay?() }
         @unknown default:
             break
         }
     }
 
     private func handleRouteChange(rawReason: UInt?) {
-        onRouteChanged?(currentOutputRouteKind())
-        guard let rawReason, let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else {
-            return
-        }
-        if reason == .oldDeviceUnavailable && isPlaying {
+        if rawReason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+            suspensionRevision += 1
             pausedByInterruption = false
             onRequestPause?()
         }
+        onRouteChanged?(currentOutputRouteKind())
+    }
+
+    private func handleMediaServicesReset() {
+        suspensionRevision += 1
+        isInterrupted = false
+        pausedByInterruption = false
+        configureCategory()
+        onMediaServicesReset?()
+        onRouteChanged?(currentOutputRouteKind())
     }
 }

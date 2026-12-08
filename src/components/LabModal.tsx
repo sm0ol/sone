@@ -35,6 +35,7 @@ import {
   type BinauralConfig,
   type BinauralDeliveryMode,
   type BinauralToneStyle,
+  type EnsemblePalette,
   type LofiGrooveSetting,
   type LofiTimbreSetting,
   type MentalMode,
@@ -114,6 +115,21 @@ const AMBIENT_CHAPTER_OPTIONS: readonly {
   { value: 'fifths-shimmer', label: 'Fifths' },
   { value: 'deep-sub-ocean', label: 'Sub Ocean' },
   { value: 'crystalline-pulse', label: 'Crystalline' },
+];
+
+const PALETTE_OPTIONS: readonly {
+  value: EnsemblePalette;
+  label: string;
+  cue: string;
+}[] = [
+  { value: 'auto', label: 'Auto', cue: 'Mode-matched living rotation' },
+  { value: 'tide', label: 'Tide', cue: 'Breath pads, strings & harp' },
+  { value: 'felt', label: 'Felt', cue: 'Intimate felt piano & cello' },
+  { value: 'hearth', label: 'Hearth', cue: 'Rhodes, upright bass & dusty kit' },
+  { value: 'lattice', label: 'Lattice', cue: 'Marimba, kalimba & mallet pulse' },
+  { value: 'ember', label: 'Ember', cue: 'Nylon guitar trio & brushes' },
+  { value: 'halo', label: 'Halo', cue: 'Warm analog poly & soft arps' },
+  { value: 'nocturne', label: 'Nocturne', cue: 'Deep drone, strings & bowl' },
 ];
 
 const DELIVERY_MODE_OPTIONS: readonly {
@@ -1278,6 +1294,42 @@ export function LabModal({
 
               {/* Group 1: Lo-Fi Instrument Bench */}
               <section
+                aria-label="Ensemble Palette"
+                className="flex flex-col gap-2.5 p-3.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
+                    Ensemble Palette
+                  </span>
+                  <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
+                    {PALETTE_OPTIONS.find(
+                      (opt) => opt.value === (config.music.palette ?? 'auto'),
+                    )?.cue ?? 'Mode-matched living rotation'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {PALETTE_OPTIONS.map((opt) => {
+                    const active = (config.music.palette ?? 'auto') === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onMusicChange({ palette: opt.value })}
+                        className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
+                            : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <section
                 aria-label="Lo-Fi Controls"
                 className="flex flex-col gap-3.5 p-3.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/75"
               >
@@ -1909,6 +1961,24 @@ export function LabModal({
                         onNeuralChange({ spatialMotion })
                       }
                       ariaLabel="Toggle Stereo Sway"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 flex items-center justify-between gap-3 pt-0.5">
+                    <div className="flex flex-col">
+                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        Rhythm-Locked Pulse
+                      </span>
+                      <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
+                        Align modulation cleanly to the musical subdivision
+                      </span>
+                    </div>
+                    <InkSwitch
+                      checked={Boolean(config.neural.rhythmLock)}
+                      onChange={(rhythmLock) =>
+                        onNeuralChange({ rhythmLock })
+                      }
+                      ariaLabel="Toggle Rhythm-Locked Pulse"
                     />
                   </div>
                 </div>

@@ -42,6 +42,8 @@ interface SettingsDialogProps {
   onToggleNotifications: () => void;
   liveActivitiesEnabled: boolean;
   onToggleLiveActivities: (enabled: boolean) => void;
+  mixWithOtherAudio: boolean;
+  onToggleMixWithOtherAudio: (enabled: boolean) => void;
   masterWarmth: number;
   onMasterWarmthChange: (tilt: number) => void;
   webOutputRoutePref: WebOutputRoutePref;
@@ -88,6 +90,8 @@ export function SettingsDialog({
   onToggleNotifications,
   liveActivitiesEnabled,
   onToggleLiveActivities,
+  mixWithOtherAudio,
+  onToggleMixWithOtherAudio,
   masterWarmth,
   onMasterWarmthChange,
   webOutputRoutePref,
@@ -192,6 +196,30 @@ export function SettingsDialog({
               onToggleLiveActivities(checked);
             }}
             aria-label="Toggle Live Activities"
+            className="shrink-0"
+          >
+            <SwitchThumb />
+          </Switch>
+        </div>
+      ) : null}
+
+      {/* 2a. iOS Mix Under Other Audio (Spotify, Podcasts, YouTube, Audiobooks) */}
+      {isIOSNative ? (
+        <div className="py-4 flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <span className="font-mono-tech text-xs text-[var(--ink)]">
+              Play under other audio
+            </span>
+            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+              Layer Sone beneath Spotify, Podcasts, or YouTube without interrupting them.
+            </span>
+          </div>
+          <Switch
+            checked={mixWithOtherAudio}
+            onCheckedChange={(checked) => {
+              onToggleMixWithOtherAudio(checked);
+            }}
+            aria-label="Toggle Play under other audio"
             className="shrink-0"
           >
             <SwitchThumb />

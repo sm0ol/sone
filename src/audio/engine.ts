@@ -13,13 +13,14 @@ import {
   type SoundSourceMode,
   type UiFoleyKind,
 } from '../types/audio';
-import { isIOSNativeApp } from '../native/macBridge';
+import { isHostHidden, isIOSNativeApp, subscribeHostVisibility } from '../native/macBridge';
 import { AmbientSynth, type HarmonyInfo } from './ambientSynth';
 import { BinauralEngine } from './binaural';
 import { SchedulerClock } from './clockWorker';
-import { GenerativeHarmonyEngine } from './generativeHarmony';
+import { GenerativeHarmonyEngine, getCircadianPhase } from './generativeHarmony';
 import { LofiSynth } from './lofiSynth';
 import { MasterComfortStage } from './masterComfort';
+import { isNativeAudioAvailable, NativeBridgeBackend } from './nativeBridgeBackend';
 import { NeuralDspRack } from './neuralDsp';
 import { NoiseMixer } from './noiseMixer';
 import { PressingsPlayer } from './pressingsPlayer';
@@ -40,6 +41,21 @@ import {
   ScheduledVoices,
   smoothParam,
 } from './utils';
+import { WasmDspBackend } from './wasmBackend';
+import type { ChimeKind, DspBackend, DspEngineParams, DspTelemetry } from './wasmConfigPack';
+
+/**
+ * Runtime engine:
+ * - 'native': the iOS / macOS shell runs the C++ DSP core in AVAudioEngine (no AudioContext).
+ * - 'wasm': the C++ DSP core runs in an AudioWorklet inside our AudioContext.
+ * - 'legacy': the Web Audio graph below (rollback if WASM or AudioWorklet fails).
+ */
+type EngineBackendKind = NonNullable<AudioTelemetry['engineBackend']>;
+
+/** The DSP core fades out in ~240 ms on `isPlaying: false`; suspend the context after it. */
+const WASM_FADE_OUT_MS = 300;
+/** Longest singing-bowl chime tail (matches the legacy bowl), in seconds. */
+const CHIME_TAIL_SEC = 4.4;
 
 interface WebkitAudioWindow extends Window {
   webkitAudioContext?: typeof AudioContext;
@@ -173,13 +189,17 @@ function cloneConfig(config: AudioMixConfig): AudioMixConfig {
       lofiTimbre: config.music.lofiTimbre ?? 'auto',
       melodyEnabled: config.music.melodyEnabled ?? true,
       ambientChapter: config.music.ambientChapter ?? 'auto',
+      palette: config.music.palette ?? 'auto',
     },
     binaural: {
       ...config.binaural,
       toneStyle: config.binaural.toneStyle ?? 'velvet',
       deliveryMode: config.binaural.deliveryMode ?? 'auto',
     },
-    neural: { ...config.neural },
+    neural: {
+      ...config.neural,
+      rhythmLock: Boolean(config.neural.rhythmLock),
+    },
     noise: {
       brown: config.noise.brown ?? 0,
       pink: config.noise.pink ?? 0,
@@ -219,6 +239,35 @@ function shouldAutoTuckBinaural(config: AudioMixConfig): boolean {
 }
 
 /**
+ * The displayed telemetry fields. The DSP backends post a heartbeat every ~250 ms;
+ * the engine re-emits only when one of these fields changes.
+ */
+function telemetryKey(t: AudioTelemetry): string {
+  const arc = t.sessionArc;
+  return [
+    t.isPlaying,
+    t.leftEarHz.toFixed(2),
+    t.rightEarHz.toFixed(2),
+    t.activeCarrierHz.toFixed(2),
+    t.activeBeatHz.toFixed(2),
+    t.activeDeliveryMode,
+    t.audioOutputRoute,
+    t.musicalRootHz.toFixed(2),
+    t.currentChordName,
+    t.keyLabel ?? '',
+    t.modalFamily ?? '',
+    t.sampleKitLoaded,
+    t.macroPhaseLabel,
+    t.engineBackend ?? '',
+    arc.active,
+    arc.phase,
+    arc.progress.toFixed(3),
+    arc.currentBeatHz.toFixed(2),
+    t.leftAnalyser !== null,
+  ].join('|');
+}
+
+/**
  * Pure-browser Web Audio synthesis, micro-sample & DSP master engine for OpenBrain (v2).
  *
  * Signal Topology (100% stereo, zero mono downmix, zero clipping):
@@ -235,8 +284,21 @@ function shouldAutoTuckBinaural(config: AudioMixConfig): boolean {
  *   -> MasterComfort.noiseInput (tone polish only: no HPF, no compressor) -> safetyCeiling
  * - safetyCeiling (4x WaveShaper, emergency-only guard) -> AudioContext.destination
  * - safetyCeiling (side-branch taps) -> masterAnalyser & ChannelSplitter(2) -> leftAnalyser / rightAnalyser
+ *
+ * Runtime backends (picked once, on first use):
+ * - 'native': every call goes to NativeBridgeBackend. No AudioContext, no keep-alive <audio>.
+ * - 'wasm': WasmDspBackend in our AudioContext (pressings feed its input). If it fails to start,
+ *   the engine disposes it and falls back to 'legacy' on the same AudioContext.
+ * - 'legacy': the Web Audio graph above.
  */
 export class OpenBrainAudioEngine {
+  private backendKind: EngineBackendKind | null = null;
+  private nativeBackend: NativeBridgeBackend | null = null;
+  private wasmBackend: WasmDspBackend | null = null;
+  private dspUnsubscribers: (() => void)[] = [];
+  private pressingInputNode: AudioNode | null = null;
+  private lastTelemetryKey = '';
+
   private ctx: AudioContext | null = null;
   private clock: SchedulerClock | null = null;
   private sampleLoader: SampleLoader | null = null;
@@ -344,6 +406,178 @@ export class OpenBrainAudioEngine {
       cb();
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Backend selection & DSP backend plumbing
+  // ---------------------------------------------------------------------------
+
+  private resolveBackendKind(): EngineBackendKind {
+    // The native shells inject `__SONE_NATIVE_AUDIO__` at document start, so this is final.
+    this.backendKind ??= isNativeAudioAvailable()
+      ? 'native'
+      : WasmDspBackend.isSupported()
+        ? 'wasm'
+        : 'legacy';
+    return this.backendKind;
+  }
+
+  /** The active DSP core host, or null on the legacy graph. */
+  private get dspBackend(): DspBackend | null {
+    return this.nativeBackend ?? this.wasmBackend;
+  }
+
+  /** Sends a params patch to the DSP core. No-op on the legacy graph. */
+  private patchDsp(patch: Partial<DspEngineParams>): void {
+    this.dspBackend?.updateConfig(patch);
+  }
+
+  /** Session arc overrides, mirroring the legacy binaural + neural arc coupling. */
+  private buildArcPatch(): Pick<DspEngineParams, 'arcBeatHz' | 'arcNeuralHz' | 'sessionArc'> {
+    const arc = this.sessionArc;
+    if (!arc.active) {
+      return { arcBeatHz: null, arcNeuralHz: null, sessionArc: { ...arc } };
+    }
+    const ratio = arc.targetBeatHz > 0 ? arc.currentBeatHz / arc.targetBeatHz : 1;
+    return {
+      arcBeatHz: arc.currentBeatHz,
+      arcNeuralHz: clamp(this.config.neural.modRateHz * ratio, 4, 24),
+      sessionArc: { ...arc },
+    };
+  }
+
+  /** Every patch that carries `mix` also carries the palette and rhythm lock (packed apart). */
+  private buildMixPatch(): Pick<DspEngineParams, 'mix' | 'palette' | 'neuralRhythmLock'> {
+    return {
+      mix: this.config,
+      palette: this.config.music.palette ?? 'auto',
+      neuralRhythmLock: Boolean(this.config.neural.rhythmLock),
+    };
+  }
+
+  private buildPressingPatch(): Pick<DspEngineParams, 'pressingActive' | 'pressingRootHz'> {
+    const track = this.pressingStreaming ? this.pressingsPlayer?.getActiveTrack() : null;
+    return {
+      pressingActive: this.pressingStreaming || this.pressingPending,
+      pressingRootHz: track?.rootHz ?? 0,
+    };
+  }
+
+  /**
+   * Full params from engine state. Both backends drop `updateConfig()` before their first
+   * `start()`, so every setter value lives here too. `isPlaying` follows `wantsPlayback`, so a
+   * chime boot during a pending play start never overrides the play request.
+   */
+  private buildDspParams(): DspEngineParams {
+    return {
+      ...this.buildMixPatch(),
+      ...this.buildArcPatch(),
+      ...this.buildPressingPatch(),
+      isPlaying: this.wantsPlayback,
+      outputRoute: this.audioOutputRoute,
+      circadianPhase: getCircadianPhase(),
+      masterWarmth: this.masterWarmthTilt,
+      sleepFadeGain: this.sleepFadeMultiplier,
+      // The DSP core counts play age itself; 0 never resets a running count.
+      sessionAgeSec: 0,
+      userLockedKey: this.userLockedLabKey,
+      neuralBypass: this.neuralBypass,
+    };
+  }
+
+  /** Mirrors host visibility into the backend so no scope or telemetry traffic runs when hidden. */
+  private watchHostVisibility(backend: DspBackend): void {
+    backend.setScopeEnabled(!isHostHidden());
+    this.dspUnsubscribers.push(
+      subscribeHostVisibility((hidden) => backend.setScopeEnabled(!hidden))
+    );
+  }
+
+  private clearDspSubscriptions(): void {
+    for (const unsubscribe of this.dspUnsubscribers) unsubscribe();
+    this.dspUnsubscribers = [];
+  }
+
+  private ensureNativeBackend(): NativeBridgeBackend {
+    if (this.nativeBackend) return this.nativeBackend;
+    const native = new NativeBridgeBackend();
+    this.nativeBackend = native;
+    this.dspUnsubscribers.push(
+      native.subscribeTelemetry(this.handleDspTelemetry),
+      // The native host can stop or start by itself (Lock Screen, interruptions, route loss).
+      // Telemetry stops while hidden, so playback state syncs from `onState`.
+      native.subscribeState((state) => {
+        if (typeof state.isPlaying !== 'boolean' || state.isPlaying === this.isPlaying) return;
+        if (!state.isPlaying) this.startSequence++;
+        this.isPlaying = state.isPlaying;
+        this.wantsPlayback = state.isPlaying;
+        this.emitTelemetry();
+      })
+    );
+    this.watchHostVisibility(native);
+    return native;
+  }
+
+  private ensureWasmBackend(ctx: AudioContext): WasmDspBackend {
+    if (this.wasmBackend) return this.wasmBackend;
+    const wasm = new WasmDspBackend(ctx, {
+      onError: (error) => this.handleWasmRuntimeError(wasm, error),
+    });
+    this.wasmBackend = wasm;
+    this.dspUnsubscribers.push(wasm.subscribeTelemetry(this.handleDspTelemetry));
+    this.watchHostVisibility(wasm);
+    return wasm;
+  }
+
+  private disposeWasmBackend(): void {
+    if (!this.wasmBackend) return;
+    this.clearDspSubscriptions();
+    if (this.pressingInputNode && this.pressingsPlayer) {
+      try {
+        this.pressingsPlayer.output.disconnect(this.pressingInputNode);
+      } catch {
+        // Already disconnected
+      }
+    }
+    this.pressingInputNode = null;
+    this.wasmBackend.dispose();
+    this.wasmBackend = null;
+  }
+
+  /** Permanently swaps WASM for the legacy graph (same AudioContext, no user-facing error). */
+  private fallBackToLegacy(error: unknown): void {
+    console.warn('[sone-dsp] WASM engine unavailable; using the Web Audio engine', error);
+    this.disposeWasmBackend();
+    this.backendKind = 'legacy';
+  }
+
+  /** The worklet failed after start: fall back and keep playing on the legacy graph. */
+  private handleWasmRuntimeError(wasm: WasmDspBackend, error: Error): void {
+    if (this.wasmBackend !== wasm) return;
+    const resume = this.wantsPlayback;
+    this.fallBackToLegacy(error);
+    this.isPlaying = false;
+    if (resume) {
+      void this.start(this.config).catch(() => {
+        // start() resets playback state itself on failure
+      });
+    } else {
+      this.emitTelemetry();
+    }
+  }
+
+  private connectPressingInput(wasm: WasmDspBackend): void {
+    if (!this.pressingsPlayer || this.pressingInputNode) return;
+    const input = wasm.getPressingInputNode();
+    this.pressingsPlayer.output.connect(input);
+    this.pressingInputNode = input;
+  }
+
+  private readonly handleDspTelemetry = (): void => {
+    if (this.telemetrySubscribers.size === 0) return;
+    const snapshot = this.getTelemetry();
+    if (telemetryKey(snapshot) === this.lastTelemetryKey) return;
+    this.publishTelemetry(snapshot);
+  };
 
   private readonly handleCtxStateChange = (): void => {
     if (!this.ctx || this.suspending === this.ctx || this.pendingResumes.has(this.ctx)) return;
@@ -548,7 +782,11 @@ export class OpenBrainAudioEngine {
     }
   }
 
-  private ensureGraph(): AudioContext {
+  /**
+   * Creates the shared AudioContext (WASM and legacy) and the Sone Pressings player.
+   * Never called on the native backend.
+   */
+  private ensureContext(): AudioContext {
     if (this.ctx) {
       return this.ctx;
     }
@@ -559,6 +797,22 @@ export class OpenBrainAudioEngine {
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
     }
     this.ctx = ctx;
+
+    // Sone Pressings curated audio stream player. Legacy: -> musicSumGain -> Neural DSP -> mixMasterGain.
+    // WASM: -> the worklet input (the DSP core mixes it in its chain).
+    const pressingsPlayer = new PressingsPlayer(ctx);
+    void pressingsPlayer.loadManifest();
+    this.pressingsPlayer = pressingsPlayer;
+
+    return ctx;
+  }
+
+  /** Builds the legacy Web Audio graph once on the shared AudioContext. */
+  private ensureGraph(): AudioContext {
+    const ctx = this.ensureContext();
+    if (this.safetyCeiling) {
+      return ctx;
+    }
 
     // Master buses (strictly stereo)
     const musicSumGain = ctx.createGain();
@@ -642,10 +896,6 @@ export class OpenBrainAudioEngine {
     // Lazy background micro-sample loader (graceful fallback to synth while decoding)
     const sampleLoader = new SampleLoader(ctx);
 
-    // Sone Pressings curated audio stream player (routes through musicSumGain -> Neural DSP -> mixMasterGain)
-    const pressingsPlayer = new PressingsPlayer(ctx);
-    void pressingsPlayer.loadManifest();
-
     // Master Ear-Warmth Tilt (Baxandall-style dual shelf) + 8-hour Psychoacoustic Comfort Stage + Sleep Fade
     const sleepFadeGain = ctx.createGain();
     sleepFadeGain.gain.value = this.sleepFadeMultiplier;
@@ -717,11 +967,9 @@ export class OpenBrainAudioEngine {
     this.masterAnalyser = masterAnalyser;
 
     this.sampleLoader = sampleLoader;
-    this.pressingsPlayer = pressingsPlayer;
     this.noiseMixer = noiseMixer;
 
     this.applyMasterWarmthFilters(ctx.currentTime, 0.01);
-
 
     return ctx;
   }
@@ -1002,15 +1250,77 @@ export class OpenBrainAudioEngine {
     this.clearChimeSuspendTimer();
     this.clearNativeRetry();
 
+    const backend = this.resolveBackendKind();
+    if (backend === 'native') {
+      await this.startNative();
+      return;
+    }
+
+    const ctx = await this.openContextForStart(seq, backend === 'legacy');
+    if (!ctx) return;
+
+    if (backend === 'wasm' && (await this.startWasm(seq, ctx))) return;
+
+    // Legacy graph (directly, or after a WASM start failure on the same running context)
+    if (seq !== this.startSequence || this.ctx !== ctx) return;
+    this.ensureGraph();
+    this.startLegacyPlayback(ctx);
+  }
+
+  private async startNative(): Promise<void> {
+    const native = this.ensureNativeBackend();
+    this.sleepFadeMultiplier = 1;
+    this.refreshSessionArc();
+    this.isPlaying = true;
+    await native.start(this.buildDspParams());
+    this.emitTelemetry();
+  }
+
+  /**
+   * Starts the WASM DSP core. Returns false only when it failed for a still-current start,
+   * so the caller continues on the legacy graph.
+   */
+  private async startWasm(seq: number, ctx: AudioContext): Promise<boolean> {
+    if (!WasmDspBackend.isSupported(ctx)) {
+      this.fallBackToLegacy(new Error('AudioWorklet is not available in this context'));
+      return false;
+    }
+
+    const wasm = this.ensureWasmBackend(ctx);
+    this.sleepFadeMultiplier = 1;
+    this.refreshSessionArc();
+    try {
+      await wasm.start(this.buildDspParams());
+    } catch (error) {
+      // A rejection from our own dispose() or a superseded start is not a WASM failure.
+      if (this.wasmBackend === wasm && this.ctx === ctx) this.fallBackToLegacy(error);
+      return seq !== this.startSequence || this.ctx !== ctx;
+    }
+
+    if (seq !== this.startSequence || this.ctx !== ctx) return true;
+    if (this.wasmBackend !== wasm) return false;
+
+    this.connectPressingInput(wasm);
+    this.isPlaying = true;
+    if (this.activePressingId && !this.isPureMode()) this.applyActivePressing();
+    this.emitTelemetry();
+    return true;
+  }
+
+  /**
+   * Unlocks the iOS audio session and resumes the AudioContext inside the user gesture.
+   * Returns null when the start is stale or iOS kept the context suspended.
+   */
+  private async openContextForStart(seq: number, buildGraph: boolean): Promise<AudioContext | null> {
     let ctx: AudioContext;
     try {
       // All iOS/mobile unlock actions run synchronously inside the user gesture.
       this.primeMobileAudioSession();
-      ctx = this.ensureGraph();
+      ctx = buildGraph ? this.ensureGraph() : this.ensureContext();
       this.fireSilentUnlockPulse(ctx);
       await this.resumeContext(ctx);
     } catch (error) {
-      if (seq !== this.startSequence) return;
+      if (seq !== this.startSequence) return null;
       this.wantsPlayback = false;
       this.pauseKeepAlive();
       this.suspendIfIdle();
@@ -1043,8 +1353,8 @@ export class OpenBrainAudioEngine {
     }
 
     // Abort if stop() or dispose() or a newer start() ran while awaiting resume()
-    if (seq !== this.startSequence || !this.ctx) {
-      return;
+    if (seq !== this.startSequence || this.ctx !== ctx) {
+      return null;
     }
 
     // Never claim isPlaying = true if iOS kept AudioContext suspended (keeps UI 100% honest)
@@ -1052,9 +1362,13 @@ export class OpenBrainAudioEngine {
       this.wantsPlayback = false;
       this.pauseKeepAlive();
       this.emitTelemetry();
-      return;
+      return null;
     }
 
+    return ctx;
+  }
+
+  private startLegacyPlayback(ctx: AudioContext): void {
     this.isPlaying = true;
     const now = ctx.currentTime;
     const { noise, noiseTone, masterVolume } = this.config;
@@ -1099,6 +1413,11 @@ export class OpenBrainAudioEngine {
   }
 
   stop(): void {
+    if (this.resolveBackendKind() === 'native') {
+      this.stopNative();
+      return;
+    }
+
     const wasPlaying = this.isPlaying;
     const hidden = typeof document !== 'undefined' && document.hidden;
     if (!wasPlaying && !hidden && this.suspendTimer !== null) {
@@ -1116,8 +1435,17 @@ export class OpenBrainAudioEngine {
     this.clearSkipTimer();
     this.pauseKeepAlive();
 
+    if (this.wasmBackend) {
+      // `isPlaying: false` starts the DSP core's own ~240 ms fade-out.
+      this.stopPressing(hidden || !wasPlaying);
+      this.patchDsp({ isPlaying: false, ...this.buildPressingPatch() });
+    }
+
     if (hidden || !wasPlaying) {
+      // Hidden pages may freeze timers, so suspend now (WASM finishes its fade on next resume).
       this.finishPause();
+    } else if (this.wasmBackend) {
+      this.suspendTimer = setTimeout(() => this.finishPause(), WASM_FADE_OUT_MS);
     } else {
       this.stopMusicSubsystems(false);
       this.noiseMixer?.stop();
@@ -1133,6 +1461,14 @@ export class OpenBrainAudioEngine {
       }
       this.suspendTimer = setTimeout(() => this.finishPause(), 240);
     }
+    this.emitTelemetry();
+  }
+
+  private stopNative(): void {
+    this.startSequence++;
+    this.wantsPlayback = false;
+    this.isPlaying = false;
+    this.patchDsp({ isPlaying: false });
     this.emitTelemetry();
   }
 
@@ -1210,6 +1546,11 @@ export class OpenBrainAudioEngine {
   }
 
   updateConfig(config: AudioMixConfig): void {
+    if (this.resolveBackendKind() !== 'legacy') {
+      this.updateDspConfig(config);
+      return;
+    }
+
     const prevMode = this.config.mode;
     const wasPure = this.isPureMode();
     const prevKeyIndex = this.config.music.keyIndex;
@@ -1310,6 +1651,36 @@ export class OpenBrainAudioEngine {
     this.emitTelemetry();
   }
 
+  /**
+   * Native / WASM: the DSP core owns key locking (WasmDspBackend mirrors the native rule),
+   * mode morphs, Pure power-down and all ramps, so the engine only forwards the new mix.
+   */
+  private updateDspConfig(config: AudioMixConfig): void {
+    const wasPure = this.isPureMode();
+    const prev = this.config;
+    this.config = cloneConfig(config);
+    // Same rule as WasmDspBackend / SoneNativeAudioEngine: a key pick locks, a mode change
+    // unlocks. Kept here so a key picked before the first Play reaches `start()`.
+    if (prev.mode !== this.config.mode) {
+      this.userLockedLabKey = false;
+    } else if (prev.music.keyIndex !== this.config.music.keyIndex) {
+      this.userLockedLabKey = true;
+    }
+    this.refreshSessionArc();
+    const isNowPure = this.isPureMode();
+
+    // Pure mode has no music bus, so a streaming pressing stops (and resumes when leaving Pure).
+    if (isNowPure && !wasPure) this.stopPressing(false);
+    this.patchDsp({
+      ...this.buildMixPatch(),
+      ...this.buildArcPatch(),
+      ...this.buildPressingPatch(),
+    });
+    if (wasPure && !isNowPure && this.activePressingId) this.applyActivePressing();
+
+    this.emitTelemetry();
+  }
+
   private refreshSessionArc(): SessionArcState {
     this.sessionArc = computeSessionArc(
       this.config.mode,
@@ -1351,6 +1722,14 @@ export class OpenBrainAudioEngine {
     const phaseChanged = next.phase !== prev.phase || next.active !== prev.active;
     const progressChanged = Math.abs(next.progress - prev.progress) >= 0.002;
 
+    if (this.dspBackend) {
+      if (phaseChanged || beatChanged || progressChanged) {
+        this.patchDsp(this.buildArcPatch());
+        this.emitTelemetry();
+      }
+      return;
+    }
+
     if (
       this.ctx &&
       this.isPlaying &&
@@ -1387,6 +1766,7 @@ export class OpenBrainAudioEngine {
     const next = clamp(multiplier, 0, 1);
     if (Math.abs(next - this.sleepFadeMultiplier) < 0.002) return;
     this.sleepFadeMultiplier = next;
+    this.patchDsp({ sleepFadeGain: next });
     if (this.ctx && this.sleepFadeGain) {
       smoothParam(this.sleepFadeGain.gain, next, this.ctx.currentTime, 0.35);
     }
@@ -1425,6 +1805,7 @@ export class OpenBrainAudioEngine {
   setMasterWarmth(tilt: number): void {
     const next = clamp(tilt, -1, 1);
     this.masterWarmthTilt = next;
+    this.patchDsp({ masterWarmth: next });
     if (this.ctx) {
       this.applyMasterWarmthFilters(this.ctx.currentTime, 0.07);
     }
@@ -1440,6 +1821,7 @@ export class OpenBrainAudioEngine {
   setAudioOutputRoute(route: AudioOutputRoute): void {
     if (route === this.audioOutputRoute) return;
     this.audioOutputRoute = route;
+    this.patchDsp({ outputRoute: route });
     this.binaural?.setOutputRoute(route);
     this.masterComfort?.setOutputRoute(route);
     this.noiseMixer?.setOutputRoute(route);
@@ -1453,13 +1835,24 @@ export class OpenBrainAudioEngine {
   setNeuralBypass(bypassed: boolean): void {
     this.neuralBypass = Boolean(bypassed);
     this.neuralDsp?.setBypass(this.neuralBypass);
+    this.patchDsp({ neuralBypass: this.neuralBypass });
   }
 
   /**
    * Gentle harmonic singing-bowl chime for Pomodoro & countdown transitions.
    * Works smoothly both while audio is playing and while paused.
    */
-  triggerChime(kind: 'focus-end' | 'break-end' = 'focus-end'): void {
+  triggerChime(kind: ChimeKind = 'focus-end'): void {
+    const backend = this.resolveBackendKind();
+    if (backend === 'native') {
+      this.ensureNativeBackend().triggerChime(kind);
+      return;
+    }
+    if (backend === 'wasm') {
+      this.triggerWasmChime(kind);
+      return;
+    }
+
     let ctx: AudioContext;
     try {
       ctx = this.ensureGraph();
@@ -1548,7 +1941,59 @@ export class OpenBrainAudioEngine {
   }
 
   /**
+   * WASM chime, also while paused: resumes the context if needed, boots the worklet if it never
+   * started (with `isPlaying` from engine state), rings, then `suspendIfIdle()` suspends again
+   * after the tail if playback is still paused.
+   */
+  private triggerWasmChime(kind: ChimeKind): void {
+    let ctx: AudioContext;
+    try {
+      ctx = this.ensureContext();
+    } catch {
+      return;
+    }
+    if (!WasmDspBackend.isSupported(ctx)) {
+      this.fallBackToLegacy(new Error('AudioWorklet is not available in this context'));
+      this.triggerChime(kind);
+      return;
+    }
+
+    const wasm = this.ensureWasmBackend(ctx);
+    this.clearChimeSuspendTimer();
+    this.pendingChimes++;
+    const complete = (): void => {
+      if (this.ctx !== ctx) return;
+      this.pendingChimes--;
+      if (this.suspendTimer === null) this.suspendIfIdle();
+    };
+
+    const ring = async (): Promise<void> => {
+      try {
+        await this.resumeContext(ctx);
+      } catch {
+        return;
+      }
+      try {
+        // Resolves at once when the worklet already runs; never hands a chime to a node
+        // that has not reported ready.
+        await wasm.start(this.buildDspParams());
+      } catch (error) {
+        if (this.wasmBackend !== wasm || this.ctx !== ctx) return;
+        this.fallBackToLegacy(error);
+        this.triggerChime(kind);
+        return;
+      }
+      if (this.wasmBackend !== wasm || this.ctx !== ctx) return;
+      this.connectPressingInput(wasm);
+      wasm.triggerChime(kind);
+      this.chimeUntil = Math.max(this.chimeUntil, ctx.currentTime + CHIME_TAIL_SEC);
+    };
+    void ring().finally(complete);
+  }
+
+  /**
    * Returns curated Sone Pressings loaded from `/pressings/manifest.json`.
+   * Empty on the native backend: the native host has no pressing input and no AudioContext.
    */
   getPressings(): PressingTrack[] {
     return this.pressingsPlayer?.getTracks() ?? [];
@@ -1568,15 +2013,14 @@ export class OpenBrainAudioEngine {
     const id = this.activePressingId;
     if (!id) {
       this.stopPressing(false);
-      this.syncGenerativeSources();
-      this.syncHarmonicLockAndNotify();
+      this.syncPressingSources(true);
       return;
     }
 
     const player = this.pressingsPlayer;
     const sequence = ++this.pressingSequence;
     this.pressingPending = true;
-    this.syncGenerativeSources();
+    this.syncPressingSources(false);
     const play = async (): Promise<void> => {
       const tracks = player.getTracks();
       const available = tracks.length > 0 ? tracks : await player.loadManifest();
@@ -1587,10 +2031,20 @@ export class OpenBrainAudioEngine {
       this.pressingPending = false;
       this.pressingStreaming = ok;
       if (!ok) player.stop(0.35);
-      this.syncGenerativeSources();
-      this.syncHarmonicLockAndNotify();
+      this.syncPressingSources(true);
     };
     void play();
+  }
+
+  /** Mutes or restores generative music around a pressing (legacy synths, or the DSP core). */
+  private syncPressingSources(notify: boolean): void {
+    if (this.wasmBackend) {
+      this.patchDsp(this.buildPressingPatch());
+      if (notify) this.emitTelemetry();
+      return;
+    }
+    this.syncGenerativeSources();
+    if (notify) this.syncHarmonicLockAndNotify();
   }
 
   private syncGenerativeSources(): void {
@@ -1639,6 +2093,12 @@ export class OpenBrainAudioEngine {
    * Safe no-op when AudioContext is not running (never wakes suspended contexts unexpectedly).
    */
   playUiFoley(kind: UiFoleyKind): void {
+    if (this.nativeBackend || this.wasmBackend) {
+      if (!this.isPlaying) return;
+      if (this.wasmBackend && this.ctx?.state !== 'running') return;
+      this.dspBackend?.triggerFoley(kind);
+      return;
+    }
     if (!this.ctx || this.ctx.state !== 'running' || !this.chimeBus) return;
     synthUiFoley(this.ctx, this.chimeBus, kind, this.config.masterVolume, this.chimeVoices);
   }
@@ -1649,6 +2109,12 @@ export class OpenBrainAudioEngine {
    */
   nextVariation(): void {
     if (this.isPureMode()) return;
+    if (this.dspBackend) {
+      // The DSP core runs its own dip -> swap -> bloom skip crossfade.
+      this.dspBackend.nextVariation();
+      this.emitTelemetry();
+      return;
+    }
     this.clearSkipTimer();
 
     if (this.ctx && this.isPlaying && this.musicBusGain) {
@@ -1685,63 +2151,99 @@ export class OpenBrainAudioEngine {
     this.emitTelemetry();
   }
 
-  getTelemetry(): AudioTelemetry {
-    const harmony = this.getActiveHarmony();
-
-    let leftEarHz: number;
-    let rightEarHz: number;
-    let activeCarrierHz: number;
-    let activeBeatHz: number;
-    let activeDeliveryMode: 'binaural' | 'isochronic';
-
-    if (this.binaural) {
-      const state = this.binaural.getState();
-      leftEarHz = state.leftEarHz;
-      rightEarHz = state.rightEarHz;
-      activeCarrierHz = state.activeCarrierHz;
-      activeBeatHz = state.activeBeatHz;
-      activeDeliveryMode = state.activeDeliveryMode;
-    } else {
-      const effectiveBeat = this.sessionArc.active
-        ? this.sessionArc.currentBeatHz
-        : this.config.binaural.beatHz;
-      activeBeatHz = clamp(effectiveBeat, 1, 45);
-      activeCarrierHz = this.config.binaural.harmonicLock
-        ? computeHarmonicCarrierHz(harmony.rootHz, 140, 240)
-        : clamp(this.config.binaural.carrierHz, 100, 350);
-      const deliverySetting = this.config.binaural.deliveryMode ?? 'auto';
-      activeDeliveryMode =
-        deliverySetting === 'binaural' || deliverySetting === 'isochronic'
-          ? deliverySetting
-          : isSpeakerOutputRoute(this.audioOutputRoute)
-            ? 'isochronic'
-            : 'binaural';
-      leftEarHz =
-        activeDeliveryMode === 'isochronic'
-          ? activeCarrierHz
-          : Math.max(40, activeCarrierHz - activeBeatHz * 0.5);
-      rightEarHz =
-        activeDeliveryMode === 'isochronic'
-          ? activeCarrierHz
-          : activeCarrierHz + activeBeatHz * 0.5;
-    }
-
+  /** Binaural ear frequencies derived from config (before a live binaural voice reports state). */
+  private estimateBinauralState(
+    rootHz: number
+  ): Pick<
+    AudioTelemetry,
+    'leftEarHz' | 'rightEarHz' | 'activeCarrierHz' | 'activeBeatHz' | 'activeDeliveryMode'
+  > {
+    const effectiveBeat = this.sessionArc.active
+      ? this.sessionArc.currentBeatHz
+      : this.config.binaural.beatHz;
+    const activeBeatHz = clamp(effectiveBeat, 1, 45);
+    const activeCarrierHz = this.config.binaural.harmonicLock
+      ? computeHarmonicCarrierHz(rootHz, 140, 240)
+      : clamp(this.config.binaural.carrierHz, 100, 350);
+    const deliverySetting = this.config.binaural.deliveryMode ?? 'auto';
+    const activeDeliveryMode =
+      deliverySetting === 'binaural' || deliverySetting === 'isochronic'
+        ? deliverySetting
+        : isSpeakerOutputRoute(this.audioOutputRoute)
+          ? 'isochronic'
+          : 'binaural';
+    const isochronic = activeDeliveryMode === 'isochronic';
     return {
-      isPlaying: this.isPlaying,
-      leftEarHz,
-      rightEarHz,
+      leftEarHz: isochronic ? activeCarrierHz : Math.max(40, activeCarrierHz - activeBeatHz * 0.5),
+      rightEarHz: isochronic ? activeCarrierHz : activeCarrierHz + activeBeatHz * 0.5,
       activeCarrierHz,
       activeBeatHz,
       activeDeliveryMode,
+    };
+  }
+
+  getTelemetry(): AudioTelemetry {
+    const backend = this.resolveBackendKind();
+    if (backend !== 'legacy') {
+      return this.getDspTelemetry(backend);
+    }
+
+    const harmony = this.getActiveHarmony();
+    const binaural = this.binaural?.getState() ?? this.estimateBinauralState(harmony.rootHz);
+
+    return {
+      isPlaying: this.isPlaying,
+      leftEarHz: binaural.leftEarHz,
+      rightEarHz: binaural.rightEarHz,
+      activeCarrierHz: binaural.activeCarrierHz,
+      activeBeatHz: binaural.activeBeatHz,
+      activeDeliveryMode: binaural.activeDeliveryMode,
       audioOutputRoute: this.audioOutputRoute,
       musicalRootHz: harmony.rootHz,
       currentChordName: harmony.chordName,
       sampleKitLoaded: this.sampleLoader?.isLoaded() ?? false,
       macroPhaseLabel: this.macroPhaseLabel,
+      engineBackend: 'legacy',
       sessionArc: { ...this.sessionArc },
       leftAnalyser: this.leftAnalyser,
       rightAnalyser: this.rightAnalyser,
       masterAnalyser: this.masterAnalyser,
+    };
+  }
+
+  /**
+   * DSP core telemetry merged with engine state: playback state, route and Session Arc come from
+   * the engine (they are what the UI asked for); harmony and ear frequencies from the DSP core.
+   */
+  private getDspTelemetry(backend: EngineBackendKind): AudioTelemetry {
+    const dsp = this.dspBackend;
+    const t: DspTelemetry | null = dsp?.getTelemetry() ?? null;
+    const pressing = this.pressingStreaming ? this.pressingsPlayer?.getActiveTrack() : null;
+    // Config-derived harmony until the DSP core reports its own.
+    const harmony = this.getActiveHarmony();
+    const rootHz =
+      pressing?.rootHz ?? (t && t.musicalRootHz > 0 ? t.musicalRootHz : harmony.rootHz);
+    const binaural = t ?? this.estimateBinauralState(rootHz);
+
+    return {
+      isPlaying: this.isPlaying,
+      leftEarHz: binaural.leftEarHz,
+      rightEarHz: binaural.rightEarHz,
+      activeCarrierHz: binaural.activeCarrierHz,
+      activeBeatHz: binaural.activeBeatHz,
+      activeDeliveryMode: binaural.activeDeliveryMode,
+      audioOutputRoute: this.audioOutputRoute,
+      musicalRootHz: rootHz,
+      currentChordName: pressing?.title ?? (t?.chordName || harmony.chordName),
+      keyLabel: t?.keyLabel || undefined,
+      modalFamily: t?.modalFamily || undefined,
+      sampleKitLoaded: t?.sampleKitLoaded ?? false,
+      macroPhaseLabel: t?.macroPhaseLabel || this.macroPhaseLabel,
+      engineBackend: backend,
+      sessionArc: { ...this.sessionArc },
+      leftAnalyser: dsp?.scope.leftAnalyser ?? null,
+      rightAnalyser: dsp?.scope.rightAnalyser ?? null,
+      masterAnalyser: dsp?.scope.masterAnalyser ?? null,
     };
   }
 
@@ -1762,13 +2264,26 @@ export class OpenBrainAudioEngine {
 
   private emitTelemetry(): void {
     if (this.telemetrySubscribers.size === 0) return;
-    const snapshot = this.getTelemetry();
+    this.publishTelemetry(this.getTelemetry());
+  }
+
+  private publishTelemetry(snapshot: AudioTelemetry): void {
+    this.lastTelemetryKey = telemetryKey(snapshot);
     for (const cb of this.telemetrySubscribers) {
       cb(snapshot);
     }
   }
 
   dispose(): void {
+    if (this.nativeBackend) {
+      // NativeBridgeBackend.dispose() alone leaves native playback running.
+      this.nativeBackend.updateConfig({ isPlaying: false });
+      this.nativeBackend.dispose();
+      this.nativeBackend = null;
+    }
+    this.disposeWasmBackend();
+    this.clearDspSubscriptions();
+
     this.startSequence++;
     this.pressingSequence++;
     this.wantsPlayback = false;

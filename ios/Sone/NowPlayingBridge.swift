@@ -11,14 +11,28 @@ final class NowPlayingBridge {
     var onTogglePlay: (() -> Void)?
     var onNextVariation: (() -> Void)?
 
+    private var isEnabled = true
+    private var lastRemoteToggleAt: TimeInterval = 0
     private var cachedArtworkKey: String?
     private var cachedArtwork: MPMediaItemArtwork?
 
     init() {
         registerRemoteCommands()
+        setEnabled(true)
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        let commands = MPRemoteCommandCenter.shared()
+        commands.playCommand.isEnabled = enabled
+        commands.pauseCommand.isEnabled = enabled
+        commands.togglePlayPauseCommand.isEnabled = enabled
+        commands.nextTrackCommand.isEnabled = enabled
+        if !enabled { clear() }
     }
 
     func update(state: SoneState) {
+        guard isEnabled else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: "Sone — \(state.modeName)",
             MPMediaItemPropertyArtist: artistLine(for: state),
@@ -70,34 +84,37 @@ final class NowPlayingBridge {
     private func registerRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
 
-        center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.onPlay?()
+                guard let self, self.isEnabled else { return }
+                self.onPlay?()
             }
             return .success
         }
 
-        center.pauseCommand.isEnabled = true
         center.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.onPause?()
+                guard let self, self.isEnabled else { return }
+                self.onPause?()
             }
             return .success
         }
 
-        center.togglePlayPauseCommand.isEnabled = true
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.onTogglePlay?()
+                guard let self, self.isEnabled else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - self.lastRemoteToggleAt > 0.3 else { return }
+                self.lastRemoteToggleAt = now
+                self.onTogglePlay?()
             }
             return .success
         }
 
-        center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.onNextVariation?()
+                guard let self, self.isEnabled else { return }
+                self.onNextVariation?()
             }
             return .success
         }

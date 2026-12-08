@@ -35,6 +35,7 @@
 		F10000272B00000100000127 /* CourierPrime-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000282B00000200000228 /* CourierPrime-Regular.ttf */; };
 		F10000282B00000100000128 /* CourierPrime-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000292B00000200000229 /* CourierPrime-Bold.ttf */; };
 		F10000302B00000100000130 /* SoneWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F20000202B00000200000220 /* SoneWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F10000312B00000100000131 /* SoneAudioHost in Frameworks */ = {isa = PBXBuildFile; productRef = FA0000022B00000A00000A02 /* SoneAudioHost */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -98,6 +99,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F10000312B00000100000131 /* SoneAudioHost in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -196,6 +198,9 @@
 				F90000012B00000900000901 /* PBXTargetDependency */,
 			);
 			name = Sone;
+			packageProductDependencies = (
+				FA0000022B00000A00000A02 /* SoneAudioHost */,
+			);
 			productName = Sone;
 			productReference = F20000002B00000200000200 /* Sone.app */;
 			productType = "com.apple.product-type.application";
@@ -244,6 +249,9 @@
 				Base,
 			);
 			mainGroup = F40000012B00000400000401;
+			packageReferences = (
+				FA0000012B00000A00000A01 /* XCLocalSwiftPackageReference "../shared/SoneAudio" */,
+			);
 			productRefGroup = F40000032B00000400000403 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -503,6 +511,21 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		FA0000012B00000A00000A01 /* XCLocalSwiftPackageReference "../shared/SoneAudio" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../shared/SoneAudio;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		FA0000022B00000A00000A02 /* SoneAudioHost */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = FA0000012B00000A00000A01 /* XCLocalSwiftPackageReference "../shared/SoneAudio" */;
+			productName = SoneAudioHost;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = F50000022B00000500000502 /* Project object */;
 }

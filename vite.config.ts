@@ -86,7 +86,7 @@ export default defineConfig({
         // Precache only the app shell (JS, CSS, HTML, SVG, fonts, JSON manifests).
         // PNG icons, OG cards, and every audio file are fetched on demand and runtime-cached
         // below, so a new deploy never re-downloads megabytes of unchanged audio at SW install.
-        globPatterns: ['**/*.{js,css,html,svg,woff2,json}'],
+        globPatterns: ['**/*.{js,css,html,svg,woff2,json,wasm}'],
         globIgnores: [
           '_routes.json',
           'og/**',

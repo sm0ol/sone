@@ -46,6 +46,7 @@ import {
   postNativeCloudPull,
   postNativeCloudPush,
   postNativeHaptic,
+  postNativeMixWithOtherAudio,
   postNativeNotificationPermissionRequest,
   postNativeToast,
   registerMacBridgeActions,
@@ -102,6 +103,7 @@ import {
   readAutoRelaxOnBreak,
   readLiveActivitiesEnabled,
   readMasterWarmth,
+  readMixWithOtherAudio,
   readNotificationsEnabled,
   readSleepFadeEnabled,
   readUse24HourClock,
@@ -113,6 +115,7 @@ import {
   writeAutoRelaxOnBreak,
   writeLiveActivitiesEnabled,
   writeMasterWarmth,
+  writeMixWithOtherAudio,
   writeNotificationsEnabled,
   writeSleepFadeEnabled,
   writeUse24HourClock,
@@ -467,6 +470,9 @@ export function App() {
   const [liveActivitiesEnabled, setLiveActivitiesEnabled] = useState<boolean>(
     () => readLiveActivitiesEnabled(),
   );
+  const [mixWithOtherAudio, setMixWithOtherAudio] = useState<boolean>(() =>
+    readMixWithOtherAudio(),
+  );
   const [use24HourClock, setUse24HourClock] = useState<boolean>(() =>
     readUse24HourClock(),
   );
@@ -633,6 +639,8 @@ export function App() {
     persistence.lastConfig,
     persistence.saveLastConfig,
     persistence.modeConfigs,
+    undefined,
+    isNative,
   );
 
   // Refs for timer callbacks so they always read fresh config & handlers
@@ -1177,6 +1185,25 @@ export function App() {
     },
     [showToast],
   );
+
+  const handleToggleMixWithOtherAudio = useCallback(
+    (enabled: boolean) => {
+      postNativeHaptic('tap');
+      writeMixWithOtherAudio(enabled);
+      setMixWithOtherAudio(enabled);
+      postNativeMixWithOtherAudio(enabled);
+      showToast(
+        enabled ? 'Mixing under other audio enabled' : 'Primary audio mode',
+      );
+    },
+    [showToast],
+  );
+
+  useEffect(() => {
+    if (isIOSNative) {
+      postNativeMixWithOtherAudio(mixWithOtherAudio);
+    }
+  }, [isIOSNative, mixWithOtherAudio]);
 
   const handleSetAutoRelaxOnBreak = useCallback((enabled: boolean) => {
     postNativeHaptic('tap');
@@ -2991,6 +3018,8 @@ export function App() {
             }}
             liveActivitiesEnabled={liveActivitiesEnabled}
             onToggleLiveActivities={handleToggleLiveActivities}
+            mixWithOtherAudio={mixWithOtherAudio}
+            onToggleMixWithOtherAudio={handleToggleMixWithOtherAudio}
             masterWarmth={masterWarmth}
             onMasterWarmthChange={handleMasterWarmthChange}
             webOutputRoutePref={webOutputRoutePref}
@@ -3264,6 +3293,8 @@ export function App() {
                     }}
                     liveActivitiesEnabled={liveActivitiesEnabled}
                     onToggleLiveActivities={handleToggleLiveActivities}
+                    mixWithOtherAudio={mixWithOtherAudio}
+                    onToggleMixWithOtherAudio={handleToggleMixWithOtherAudio}
                     masterWarmth={masterWarmth}
                     onMasterWarmthChange={handleMasterWarmthChange}
                     webOutputRoutePref={webOutputRoutePref}

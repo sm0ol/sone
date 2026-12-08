@@ -18,3 +18,8 @@
   Cache-Control: no-cache
 /og/*
   Cache-Control: public, max-age=86400
+/audio/*.wasm
+  Content-Type: application/wasm
+  Cache-Control: public, max-age=86400
+/audio/*.js
+  Cache-Control: public, max-age=86400
