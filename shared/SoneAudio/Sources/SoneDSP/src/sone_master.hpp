@@ -67,6 +67,7 @@ class MasterComfortAndCeiling {
     float sr = 48000, tilt = 0, last_stamp = -1;
     double age = 0, tone_age = -100;
     int route = -1;
+    unsigned music_idle = 0, noise_idle = 0;
 
     // Monotone minimum queue keeps *every* necessary gain through its delayed
     // transient. A short moving average supplies a finite-time linear attack.
@@ -182,19 +183,38 @@ public:
         age += 1. / sr;
         if (age - tone_age >= 15 && tone_age < 21600)
             refresh();
-        music.low.process(ml, mr);
-        music.high.process(ml, mr);
-        for (auto &f : hp)
-            f.process(ml, mr);
-        music.polish(ml, mr);
-        glue.process(ml, mr);
-        float trim = headroom.next();
-        ml *= trim;
-        mr *= trim;
-        protector.process(ml, mr);
-        noise.low.process(nl, nr);
-        noise.high.process(nl, nr);
-        noise.polish(nl, nr);
+        const float trim = headroom.next();
+        if (ml == 0.0f && mr == 0.0f) {
+            if (music_idle < 8192u)
+                ++music_idle;
+        } else {
+            music_idle = 0;
+        }
+        if (music_idle < 8192u) {
+            music.low.process(ml, mr);
+            music.high.process(ml, mr);
+            for (auto &f : hp)
+                f.process(ml, mr);
+            music.polish(ml, mr);
+            glue.process(ml, mr);
+            ml *= trim;
+            mr *= trim;
+            protector.process(ml, mr);
+        } else {
+            glue.gain = 1.0;
+            protector.gain = 1.0;
+        }
+        if (nl == 0.0f && nr == 0.0f) {
+            if (noise_idle < 8192u)
+                ++noise_idle;
+        } else {
+            noise_idle = 0;
+        }
+        if (noise_idle < 8192u) {
+            noise.low.process(nl, nr);
+            noise.high.process(nl, nr);
+            noise.polish(nl, nr);
+        }
         delay[0][time & mask] = sanitize_f32(ml + nl);
         delay[1][time & mask] = sanitize_f32(mr + nr);
         constexpr double ceiling = .8912509381337456;
@@ -237,8 +257,10 @@ class ChimeAndFoleyEngine {
     Rng rng;
     double sr = 48000;
     unsigned cursor = 0;
+    bool any_active = false;
 
     Voice &start(float hz, float amp, float attack, float duration, float offset, float pan) {
+        any_active = true;
         // Prefer a free voice; under a burst steal the oldest scheduled slot.
         for (unsigned i = 0; i < 32; ++i) {
             unsigned pos = (cursor + i) & 31;
@@ -320,9 +342,13 @@ public:
     }
     void process(float &l, float &r) {
         l = r = 0;
+        if (!any_active)
+            return;
+        bool still_active = false;
         for (auto &v : voices) {
             if (v.age >= v.length)
                 continue;
+            still_active = true;
             if (v.age < 0) {
                 ++v.age;
                 continue;
@@ -346,6 +372,7 @@ public:
             r += v.pan_r * sample;
             ++v.age;
         }
+        any_active = still_active;
     }
 };
 

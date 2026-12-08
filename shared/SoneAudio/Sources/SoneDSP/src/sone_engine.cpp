@@ -117,6 +117,9 @@ struct SoneEngine {
     /* Running session play age (seconds) & RMS meters */
     double play_age_sec = 0.0;
     float last_cfg_age = -1.0f;
+    float last_sync_root_hz = -1.0f;
+    float last_sync_locked_am = -1.0f;
+    double last_sync_noise_age_sec = -100.0;
     float rms_l_sq = 0.0f;
     float rms_r_sq = 0.0f;
     float peak_hold = 0.0f;
@@ -141,6 +144,9 @@ struct SoneEngine {
         fault_count = 0;
         play_age_sec = 0.0;
         last_cfg_age = -1.0f;
+        last_sync_root_hz = -1.0f;
+        last_sync_locked_am = -1.0f;
+        last_sync_noise_age_sec = -100.0;
         rms_l_sq = 0.0f;
         rms_r_sq = 0.0f;
         peak_hold = 0.0f;
@@ -253,10 +259,19 @@ struct SoneEngine {
         sleep_gain.set_target(clampf(sanitize_f32(cfg.sleep_fade_gain, 1.0f), 0.0f, 1.0f));
 
         const float mvol = is_pure ? 0.0f : clampf(sanitize_f32(cfg.music_volume, 0.72f), 0.0f, 1.0f);
-        music_bus_gain.set_target(mvol);
+        if (play_env.current < 1e-4f) {
+            music_bus_gain.reset(mvol);
+        } else {
+            music_bus_gain.set_target(mvol);
+        }
         const float bright = clampf(sanitize_f32(cfg.brightness, 0.55f), 0.0f, 1.0f);
         music_presence_shelf.set_highshelf(1350.0, 2.0 + 3.2 * static_cast<double>(bright), sample_rate, 0.85);
-        bin_bus_gain.set_target((is_pure || !cfg.binaural_enabled) ? 0.0f : 1.0f);
+        const float bin_target = (is_pure || !cfg.binaural_enabled) ? 0.0f : 1.0f;
+        if (play_env.current < 1e-4f) {
+            bin_bus_gain.reset(bin_target);
+        } else {
+            bin_bus_gain.set_target(bin_target);
+        }
         atmos_bus_gain.set_target(is_pure ? 1.58f : 1.08f);
         noise_bus_gain.set_target(is_pure ? 1.0f : 0.62f);
 
@@ -275,6 +290,9 @@ struct SoneEngine {
         binaural.configure(eff, root_hz);
         noise.configure(eff, root_hz);
         master.configure(eff);
+        last_sync_root_hz = root_hz;
+        last_sync_locked_am = locked_am;
+        last_sync_noise_age_sec = play_age_sec;
     }
 
     void drain_commands_rt() {
@@ -305,6 +323,8 @@ struct SoneEngine {
             play_age_sec = 0.0;
             active_cfg.session_age_sec = 0.0f;
             master.configure(active_cfg);
+            noise.configure(active_cfg, last_sync_root_hz > 20.0f ? last_sync_root_hz : 196.0f);
+            last_sync_noise_age_sec = 0.0;
         }
 
         uint32_t nv = __atomic_load_n(&cmd_next_var_req, __ATOMIC_ACQUIRE);
@@ -407,18 +427,38 @@ struct SoneEngine {
             );
         }
 
-        /* Sync harmonic root & rhythm-locked AM rate smoothly to binaural / neural / bowl */
-        float live_root_hz = 196.0f;
-        composer.get_harmony_telemetry(live_root_hz, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0);
-        if (active_cfg.pressing_active && active_cfg.pressing_root_hz > 20.0f) {
+        /* Sync harmonic root & rhythm-locked AM rate only when changed or at 15s comfort ticks */
+        float live_root_hz = last_sync_root_hz > 20.0f ? last_sync_root_hz : 196.0f;
+        if (want_music) {
+            composer.get_harmony_telemetry(live_root_hz, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0);
+        } else if (active_cfg.pressing_active && active_cfg.pressing_root_hz > 20.0f) {
             live_root_hz = active_cfg.pressing_root_hz;
         }
-        SoneEngineConfig eff = active_cfg;
-        eff.session_age_sec = static_cast<float>(play_age_sec);
-        float locked_am = composer.get_rhythm_locked_am_hz(eff.neural_mod_rate_hz, eff.mode);
-        binaural.configure(eff, live_root_hz);
-        neural.configure(eff, locked_am);
-        noise.configure(eff, live_root_hz);
+        const bool root_changed = absf(live_root_hz - last_sync_root_hz) > 0.05f;
+        const float locked_am = want_music
+            ? composer.get_rhythm_locked_am_hz(active_cfg.neural_mod_rate_hz, active_cfg.mode)
+            : last_sync_locked_am;
+        const bool am_changed = absf(locked_am - last_sync_locked_am) > 0.01f;
+        const bool noise_age_due = active_cfg.is_playing &&
+            (play_age_sec - last_sync_noise_age_sec >= 15.0) &&
+            (play_age_sec <= 21700.0);
+
+        if (root_changed || am_changed || noise_age_due) {
+            SoneEngineConfig eff = active_cfg;
+            eff.session_age_sec = static_cast<float>(play_age_sec);
+            if (root_changed) {
+                binaural.configure(eff, live_root_hz);
+                last_sync_root_hz = live_root_hz;
+            }
+            if (am_changed) {
+                neural.configure(eff, locked_am);
+                last_sync_locked_am = locked_am;
+            }
+            if (root_changed || noise_age_due) {
+                noise.configure(eff, live_root_hz);
+                last_sync_noise_age_sec = play_age_sec;
+            }
+        }
 
         const bool use_pressing = active_cfg.pressing_active && pressing_l != nullptr && pressing_r != nullptr;
         int active_voices = 0;
@@ -441,7 +481,7 @@ struct SoneEngine {
             if (use_pressing) {
                 mus_l = audio_input(pressing_l[i]);
                 mus_r = audio_input(pressing_r[i]);
-            } else if (!is_pure || p_env > 1e-4f) {
+            } else if (mus_fader > 1e-5f && p_env > 1e-5f) {
                 float dry_l = 0.0f, dry_r = 0.0f;
                 float send_l = 0.0f, send_r = 0.0f;
                 instruments.process(samples, dry_l, dry_r, send_l, send_r, active_voices);
