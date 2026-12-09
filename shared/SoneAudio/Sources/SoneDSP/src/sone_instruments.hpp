@@ -312,6 +312,7 @@ private:
 
     struct Layer {
         const float* pcm;
+        const float* pcm_r;
         uint32_t len;
         bool on;
         double pos, inc, step, end;
@@ -336,9 +337,10 @@ private:
         float env, atk_inc, rel_coef, gain, gl, gr, send, body_send, level, steal;
         float midi, hz, vel, bright, hard;
         ZdfSvf filt, filt2, nfilt;
-        float hp_x, hp_y;
+        float hp_x, hp_y, hp_x2, hp_y2;
         /* noise burst */
         float nb_env, nb_atk, nb_decay, nb_gain, nb_mod, nb_mod_target;
+        float nb_pink;
         /* sample layers + modal tail */
         Layer lay[kMaxLayers];
         float tail_lo, tail_hi;
@@ -471,6 +473,8 @@ private:
         if (!e || !e->pcm_left || e->num_frames < 8u || v.n_layers >= kMaxLayers) return nullptr;
         Layer& L = v.lay[v.n_layers++];
         L.pcm = e->pcm_left;
+        L.pcm_r = (e->channels >= 2 && e->pcm_right) ? e->pcm_right : nullptr;
+        if (L.pcm_r) v.stereo = true;
         L.len = e->num_frames;
         L.on = true;
         L.pos = 0.0;
@@ -618,7 +622,7 @@ private:
         const bool speaker = (ev.flags & kFlagSpeaker) != 0u;
         switch (ev.kind) {
             case FELT_PIANO: setup_piano(v, smp); break;
-            case MODELED_RHODES: setup_rhodes(v); break;
+            case MODELED_RHODES: setup_rhodes(v, smp); break;
             case WURLITZER: setup_wurlitzer(v, smp); break;
             case CHAMBER_CELLO: setup_cello(v, smp); break;
             case NYLON_GUITAR: setup_string(v, smp, false); break;
@@ -647,12 +651,15 @@ private:
 
     void setup_piano(Voice& v, const SampleBankRegistry& smp) {
         const bool has = add_pair(v, smp, SONE_BANK_PIANO, 1.0f, false);
-        v.tail_lo = has ? 0.30f : 1.0f;
-        v.tail_hi = has ? 0.85f : 1.0f;
-        const int want = has ? 6 : 11;
+        /* When the real stereo Salamander Yamaha C5 Grand samples are loaded, let the
+         * acoustic recording carry 100% of the attack & body (no synthetic sine overlay!),
+         * keeping only an imperceptible sustain cushion if pedal-held past 4.5s. */
+        v.tail_lo = has ? 0.0f : 1.0f;
+        v.tail_hi = has ? 0.05f : 1.0f;
+        const int want = has ? 3 : 11;
         const double b_inharm = 7e-5 * pow2_d((static_cast<double>(v.midi) - 33.0) / 11.5);
-        const float t60_1 = static_cast<float>(clampd(7.5 * pow2_d(-(static_cast<double>(v.midi) - 48.0) / 18.0), 1.2, 12.0));
-        const double corner = 500.0 + 3600.0 * v.hard;
+        const float t60_1 = static_cast<float>(clampd(8.5 * pow2_d(-(static_cast<double>(v.midi) - 48.0) / 18.0), 1.4, 13.0));
+        const double corner = 550.0 + 3800.0 * v.hard;
         for (int k = 1; k <= want; ++k) {
             const double fk = static_cast<double>(v.hz) * k * sqrt_d((1.0 + b_inharm * k * k) / (1.0 + b_inharm));
             if (fk > 0.42 * sr_) break;
@@ -670,61 +677,83 @@ private:
             }
         }
         normalize_modes(v, 0.9f);
-        /* Felt hammer: a short dark noise burst. */
-        set_noise(v, 0, 380.0f + 520.0f * v.hard, 0.6f, 0.001f, 0.030f, (has ? 0.035f : 0.10f) * (0.4f + 0.6f * v.vel));
-        set_main_filter(v, 650.0f * static_cast<float>(pow2_d(3.4 * v.hard)) + 2.5f * v.hz, 0.62f);
-        v.gain = (has ? 0.30f : 0.45f) * vel_curve(v.vel);
-        v.atk_inc = 1.0f / (0.0015f * sr_);
-        v.rel_coef = t60_mul(0.24f);
+        /* Only synthesize a felt-hammer thump when falling back to modeled piano;
+         * the real Yamaha C5 samples already have authentic felt/hammer acoustics. */
+        if (!has) {
+            set_noise(v, 0, 380.0f + 520.0f * v.hard, 0.6f, 0.001f, 0.030f, 0.10f * (0.4f + 0.6f * v.vel));
+        }
+        /* Open, natural acoustic velocity filter so real wood/string presence breathes. */
+        const float lp_hz = has
+            ? (1950.0f * static_cast<float>(pow2_d(2.55 * v.hard)) + 2.6f * v.hz)
+            : (850.0f * static_cast<float>(pow2_d(3.2 * v.hard)) + 2.5f * v.hz);
+        set_main_filter(v, lp_hz, 0.56f);
+        /* Real grand pianos have much bigger bass-string weight than peak-normalized samples. */
+        const float bass_weight = 1.0f + 0.58f * clampf((58.0f - v.midi) / 22.0f, 0.0f, 1.0f);
+        /* Pianist-perspective stereo image: bass strings slightly left, treble slightly right. */
+        const float key_pan = clampf((v.midi - 60.0f) / 30.0f, -1.0f, 1.0f) * 0.32f;
+        const float cur_pan = clampf((v.gr * v.gr - v.gl * v.gl) * 0.5f + key_pan, -0.75f, 0.75f);
+        const float angle = (cur_pan + 1.0f) * 0.25f * kPiF;
+        v.gl = cos_f(angle);
+        v.gr = sin_f(angle);
+        v.gain = (has ? 0.44f : 0.48f) * vel_curve(v.vel) * bass_weight;
+        v.atk_inc = 1.0f / (0.0012f * sr_);
+        v.rel_coef = t60_mul(0.28f);
         v.body = kBodyPiano;
-        v.body_send = has ? 0.22f : 0.5f;
+        v.body_send = has ? 0.30f : 0.52f;
         v.symp = true;
     }
 
-    void setup_rhodes(Voice& v) {
+    void setup_rhodes(Voice& v, const SampleBankRegistry& smp) {
+        const bool has = add_pair(v, smp, SONE_BANK_RHODES, 1.0f, false);
+        v.tail_lo = has ? 0.0f : 1.0f;
+        v.tail_hi = has ? 0.08f : 1.0f;
         const float pitch = clampf((v.midi - 36.0f) / 48.0f, 0.0f, 1.0f);
         const float t60 = static_cast<float>(clampd(9.0 * pow2_d(-(static_cast<double>(v.midi) - 40.0) / 16.0), 1.5, 10.0));
         add_mode(v, v.hz, t60, 1.0f);                                       /* tine fundamental */
-        /* Bell: the 6.27 x f beam partial. -20 dB in 90..220 ms. */
+        /* Bell: the 6.27 x f beam partial. Subtle Rhodes tine sparkle over real EP body. */
         const float bell_t60 = 3.0f * (0.22f - 0.13f * pitch);
-        add_mode(v, 6.27f * v.hz, bell_t60, 0.30f * v.vel * sqrt_f(v.vel) * (0.4f + 0.6f * v.bright));
-        add_mode(v, 17.55f * v.hz, 0.12f, 0.07f * v.vel * v.vel);
-        /* Pickup: y = (x + d) / (1 + (x + d)^2). Velocity moves the tine off axis. */
+        add_mode(v, 6.27f * v.hz, bell_t60, (has ? 0.16f : 0.28f) * v.vel * sqrt_f(v.vel) * (0.45f + 0.55f * v.bright));
+        if (!has) add_mode(v, 17.55f * v.hz, 0.12f, 0.06f * v.vel * v.vel);
+        /* Pickup: y = (x + d) / (1 + (x + d)^2). Gentle warm suitcase tube bloom + bark on samples. */
         v.algo = kAlgoRhodes;
-        v.sh_drive = 0.35f + 0.75f * v.vel;
-        v.sh_bias = 0.10f + 0.42f * v.vel;
+        v.sh_drive = has ? (0.40f + 0.55f * v.vel) : (0.35f + 0.70f * v.vel);
+        v.sh_bias = has ? (0.08f + 0.20f * v.vel) : (0.10f + 0.40f * v.vel);
         const float d2 = v.sh_bias * v.sh_bias;
         v.sh_dc = v.sh_bias / (1.0f + d2);
         v.sh_norm = (1.0f + d2) * (1.0f + d2) / ((1.0f - d2) * v.sh_drive);
-        set_noise(v, 0, 620.0f, 0.6f, 0.0008f, 0.022f, 0.06f * v.vel);     /* hammer pulse */
-        set_main_filter(v, 1700.0f + 5400.0f * v.hard, 0.6f);
+        if (!has) {
+            set_noise(v, 0, 620.0f, 0.6f, 0.0008f, 0.022f, 0.06f * v.vel);  /* hammer pulse */
+        }
+        set_main_filter(v, (has ? 2100.0f : 1700.0f) + 5400.0f * v.hard, 0.58f);
         v.use_hp = true;
         v.trem = 1;
-        v.gain = 0.26f * vel_curve(v.vel);
+        const float bass_weight = 1.0f + 0.44f * clampf((56.0f - v.midi) / 20.0f, 0.0f, 1.0f);
+        v.gain = (has ? 0.36f : 0.30f) * vel_curve(v.vel) * bass_weight;
         v.atk_inc = 1.0f / (0.001f * sr_);
-        v.rel_coef = t60_mul(0.14f);
+        v.rel_coef = t60_mul(0.18f);
     }
 
     void setup_wurlitzer(Voice& v, const SampleBankRegistry& smp) {
         const bool has = add_pair(v, smp, SONE_BANK_RHODES, 1.0f, false);
-        v.tail_lo = has ? 0.25f : 1.0f;
-        v.tail_hi = has ? 0.80f : 1.0f;
-        /* Reed spectrum: strong odd harmonics. This is the sustain after the sample ends. */
+        v.tail_lo = has ? 0.0f : 1.0f;
+        v.tail_hi = has ? 0.08f : 1.0f;
+        /* Reed spectrum: strong odd harmonics. Only sustains after the sample ends. */
         static constexpr float kReed[5] = {1.0f, 0.22f, 0.42f, 0.08f, 0.14f};
         const float t60 = static_cast<float>(clampd(4.5 * pow2_d(-(static_cast<double>(v.midi) - 48.0) / 20.0), 1.2, 6.0));
         for (int k = 1; k <= 5; ++k)
             add_mode(v, v.hz * k, t60 / (1.0f + 0.5f * (k - 1)), kReed[k - 1] * (k > 1 ? 0.4f + 0.6f * v.hard : 1.0f));
         normalize_modes(v, 0.9f);
         v.algo = kAlgoWurli;
-        v.sh_drive = 0.5f + 0.9f * v.vel;
-        v.sh_bias = 0.10f + 0.20f * v.vel;
+        v.sh_drive = has ? (0.34f + 0.52f * v.vel) : (0.5f + 0.85f * v.vel);
+        v.sh_bias = has ? (0.06f + 0.12f * v.vel) : (0.10f + 0.20f * v.vel);
         v.sh_dc = fast_tanh_f(v.sh_bias);
         v.sh_norm = 1.0f / (v.sh_drive * (1.0f - v.sh_dc * v.sh_dc));
-        set_main_filter(v, 1500.0f + 4600.0f * v.hard, 0.6f);
+        set_main_filter(v, 1900.0f + 5000.0f * v.hard, 0.58f);
         v.use_hp = true;
         v.trem = 2;
-        v.gain = (has ? 0.26f : 0.46f) * vel_curve(v.vel);
-        v.rel_coef = t60_mul(0.12f);
+        const float bass_weight = 1.0f + 0.42f * clampf((56.0f - v.midi) / 20.0f, 0.0f, 1.0f);
+        v.gain = (has ? 0.34f : 0.46f) * vel_curve(v.vel) * bass_weight;
+        v.rel_coef = t60_mul(0.16f);
     }
 
     void setup_mallet(Voice& v, const SampleBankRegistry& smp) {
@@ -803,20 +832,20 @@ private:
             v.rel_coef = t60_mul(0.16f);
         } else {
             const bool has = add_pair(v, smp, SONE_BANK_BASS, 1.0f, false);
-            v.tail_lo = has ? 0.30f : 1.0f;
-            v.tail_hi = has ? 0.90f : 1.0f;
+            v.tail_lo = has ? 0.05f : 1.0f;
+            v.tail_hi = has ? 0.28f : 1.0f;
             static constexpr float kPluck[5] = {1.0f, 0.354f, 0.192f, 0.125f, 0.089f};
             const float t60 = static_cast<float>(clampd(3.2 * pow2_d(-(static_cast<double>(v.midi) - 36.0) / 20.0), 1.2, 4.0));
             const float upper = (0.35f + 0.65f * v.hard) * (speaker ? 1.7f : 1.0f);
             for (int k = 1; k <= 5; ++k) add_mode(v, v.hz * k, t60 / k, kPluck[k - 1] * (k > 1 ? upper : 1.0f));
             normalize_modes(v, 0.9f);
-            set_noise(v, 0, 280.0f, 0.6f, 0.001f, 0.018f, (has ? 0.03f : 0.12f) * v.vel);   /* finger */
-            set_main_filter(v, 900.0f + 2600.0f * v.hard + (speaker ? 600.0f : 0.0f), 0.6f);
-            v.gain = (has ? 0.34f : 0.50f) * vel_curve(v.vel);
+            if (!has) set_noise(v, 0, 280.0f, 0.6f, 0.001f, 0.018f, 0.12f * v.vel);
+            set_main_filter(v, 1100.0f + 2800.0f * v.hard + (speaker ? 600.0f : 0.0f), 0.58f);
+            v.gain = (has ? 0.44f : 0.52f) * vel_curve(v.vel);
             v.atk_inc = 1.0f / (0.002f * sr_);
-            v.rel_coef = t60_mul(0.18f);
+            v.rel_coef = t60_mul(0.22f);
             v.body = kBodyBass;
-            v.body_send = has ? 0.2f : 0.5f;
+            v.body_send = has ? 0.22f : 0.5f;
         }
         if (from != 0.0f && absf(from) <= 7.01f) {
             const float seconds = 0.045f + 0.040f * absf(from) / 7.0f;     /* 45..85 ms */
@@ -850,9 +879,9 @@ private:
                 L->gr = i == 0 ? 1.0f - spread : 1.0f + spread;
                 L->vib_off = i == 0 ? 1.7f : 3.9f;
             }
-            set_main_filter(v, 1300.0f + 5200.0f * v.hard, 0.6f);
-            v.body_send = 0.18f;
-            v.gain = 0.15f * vel_curve(v.vel);
+            set_main_filter(v, 1600.0f + 5200.0f * v.hard, 0.58f);
+            v.body_send = 0.22f;
+            v.gain = 0.21f * vel_curve(v.vel);
         } else {
             /* Fallback: bowed saws into the body formants. */
             v.algo = kAlgoCelloSaw;
@@ -1059,7 +1088,7 @@ private:
             else if (kind == SONE_DRUM_HAT_OPEN) { kind = kDrumBrushSwirl; long_swirl = true; }
         }
         v.drum = static_cast<uint8_t>(kind);
-        static constexpr float kLevel[kDrumKinds] = {0.55f, 0.36f, 0.28f, 0.20f, 0.18f, 0.30f, 0.22f, 0.30f};
+        static constexpr float kLevel[kDrumKinds] = {0.55f, 0.36f, 0.28f, 0.20f, 0.18f, 0.30f, 0.12f, 0.24f};
         const float vc = vel_curve(v.vel);
         v.gain = kLevel[kind] * vc;
         v.atk_inc = 1.0f / (0.0005f * sr_);
@@ -1079,18 +1108,33 @@ private:
         if (kind <= SONE_DRUM_SHAKER) {
             const SampleEntry* e = smp.find_drum_round_robin(kind, v.vel, rng_, rr_last_[kind]);
             if (e) {
-                Layer* L = add_layer(v, e, static_cast<float>(e->midi_note), 1.0f, -e->tune_cents + 6.0f * rng_.next_bipolar(), false);
+                Layer* L = add_layer(v, e, static_cast<float>(e->midi_note), 1.0f, -e->tune_cents + 10.0f * rng_.next_bipolar(), false);
                 if (L) {
                     /* Keep the recorded level, only tame a sample that is hotter than full scale. */
                     L->gain = e->peak > 1.0f ? 1.0f / e->peak : 1.0f;
                     L->fade_inv = 1.0f / maxf(8.0f, 0.02f * e->source_sample_rate);
-                    static constexpr float kSampleLevel[6] = {0.50f, 0.34f, 0.28f, 0.16f, 0.14f, 0.14f};
+                    static constexpr float kSampleLevel[6] = {0.54f, 0.34f, 0.28f, 0.15f, 0.13f, 0.13f};
                     v.gain = kSampleLevel[kind] * vc;
                     return;
                 }
             }
         }
-        /* Synthesized fallbacks and brushes. */
+        /* Real studio soft-snare sample for brush taps: authentic coated head + shell body! */
+        if (kind == kDrumBrushTap) {
+            const SampleEntry* e = smp.find_drum_round_robin(SONE_DRUM_SNARE, 0.15f, rng_, rr_last_[SONE_DRUM_SNARE]);
+            if (e) {
+                Layer* L = add_layer(v, e, static_cast<float>(e->midi_note), 1.0f, -e->tune_cents + 28.0f * rng_.next_bipolar(), false);
+                if (L) {
+                    L->gain = e->peak > 1.0f ? 1.0f / e->peak : 1.0f;
+                    L->fade_inv = 1.0f / maxf(8.0f, 0.03f * e->source_sample_rate);
+                    set_main_filter(v, 2200.0f + 1800.0f * v.vel, 0.55f);
+                    v.atk_inc = 1.0f / (0.0028f * sr_); /* softer brush-bristle contact */
+                    v.gain = 0.24f * vc;
+                    return;
+                }
+            }
+        }
+        /* Synthesized fallbacks and warm coated-head brush swirl. */
         switch (kind) {
             case SONE_DRUM_KICK:
                 /* Velvet kick: 110 -> 48 Hz in 60 ms, sine start (no click), soft beater. */
@@ -1121,19 +1165,21 @@ private:
                 v.tick |= kTickDrum;
                 break;
             case kDrumBrushSwirl: {
-                /* 2..6 kHz noise, stirred by a slow amplitude and filter motion. */
-                set_noise(v, 1, 3400.0f, 0.55f, 0.07f, 0.0f, 1.0f);
+                /* Warm coated-snare brush sweep: pink-tilted low-passed bristle friction
+                 * (1.3..2.1 kHz, zero thin 3.4 kHz fizz) + gentle 195 Hz snare shell warmth. */
+                add_mode(v, 195.0f + 18.0f * rng_.next_bipolar(), 0.09f, 0.12f);
+                set_noise(v, 0, 1450.0f + 550.0f * rng_.next_f32(), 0.52f, 0.11f, 0.0f, 1.0f);
                 v.stir_phase = kTwoPiF * rng_.next_f32();
-                v.stir_inc = kTwoPiF * (3.2f + 2.3f * rng_.next_f32()) * ctl_dt_;
-                v.atk_inc = 1.0f / (0.07f * sr_);
-                v.hold = static_cast<uint32_t>((long_swirl ? 0.62f : 0.20f) * sr_);
-                v.rel_coef = t60_mul(long_swirl ? 0.5f : 0.3f);
+                v.stir_inc = kTwoPiF * (1.2f + 1.1f * rng_.next_f32()) * ctl_dt_;
+                v.atk_inc = 1.0f / ((long_swirl ? 0.14f : 0.09f) * sr_);
+                v.hold = static_cast<uint32_t>((long_swirl ? 0.85f : 0.38f) * sr_);
+                v.rel_coef = t60_mul(long_swirl ? 0.65f : 0.42f);
                 v.tick |= kTickDrum;
                 break;
             }
-            default: /* kDrumBrushTap */
-                add_mode(v, 190.0f, 0.07f, 0.35f);
-                set_noise(v, 0, 3000.0f, 0.6f, 0.0004f, 0.07f, 0.8f);
+            default: /* kDrumBrushTap fallback */
+                add_mode(v, 185.0f + 12.0f * rng_.next_bipolar(), 0.09f, 0.42f);
+                set_noise(v, 0, 1900.0f + 400.0f * rng_.next_f32(), 0.55f, 0.0015f, 0.08f, 0.65f);
                 break;
         }
     }
@@ -1251,8 +1297,9 @@ private:
                 v.stir_phase += v.stir_inc;
                 if (v.stir_phase > kTwoPiF) v.stir_phase -= kTwoPiF;
                 const float s = sin_f(v.stir_phase);
-                v.nb_mod = 0.55f + 0.45f * s;
-                if (slow) v.nfilt.set(3400.0f * (1.0f + 0.30f * sin_f(0.5f * v.stir_phase + 1.1f)), 0.55f, sr_);
+                const float s2 = sin_f(0.618f * v.stir_phase + 1.3f);
+                v.nb_mod = clampf(0.58f + 0.26f * s + 0.16f * s2, 0.20f, 1.0f);
+                if (slow) v.nfilt.set(1650.0f * (1.0f + 0.24f * s2), 0.52f, sr_);
             }
         }
     }
@@ -1338,7 +1385,8 @@ private:
             for (int i = 0; i < v.n_layers; ++i) {
                 Layer& L = v.lay[i];
                 if (!L.on) continue;
-                float s = sample_hermite(L.pcm, L.len, L.pos);
+                float sl = sample_hermite(L.pcm, L.len, L.pos);
+                float sr_s = L.pcm_r ? sample_hermite(L.pcm_r, L.len, L.pos) : sl;
                 float g = L.gain;
                 if (L.loop_len > 0.0) {
                     /* Pitch-synchronous sustain loop with a correlation-aware crossfade. */
@@ -1346,8 +1394,15 @@ private:
                     if (to_seam < static_cast<double>(L.xfade)) {
                         const float b = clampf(1.0f - static_cast<float>(to_seam) * L.xfade_inv, 0.0f, 1.0f);
                         const float a = 1.0f - b;
-                        const float early = sample_hermite(L.pcm, L.len, L.pos - L.loop_len);
-                        s = (a * s + b * early) / sqrt_f(a * a + b * b + 2.0f * L.rho * a * b);
+                        const float norm = 1.0f / sqrt_f(a * a + b * b + 2.0f * L.rho * a * b);
+                        const float early_l = sample_hermite(L.pcm, L.len, L.pos - L.loop_len);
+                        sl = (a * sl + b * early_l) * norm;
+                        if (L.pcm_r) {
+                            const float early_r = sample_hermite(L.pcm_r, L.len, L.pos - L.loop_len);
+                            sr_s = (a * sr_s + b * early_r) * norm;
+                        } else {
+                            sr_s = sl;
+                        }
                     }
                     L.pos += L.step;
                     if (L.pos >= L.loop_end) L.pos -= L.loop_len;
@@ -1360,9 +1415,8 @@ private:
                     L.pos += L.step;
                     if (L.pos >= L.end) L.on = false; else ++alive;
                 }
-                s *= g;
-                xl += s * L.gl;
-                xr += s * L.gr;
+                xl += sl * g * L.gl;
+                xr += sr_s * g * L.gr;
             }
             if (alive == 0) v.n_layers = 0;
         }
@@ -1384,13 +1438,21 @@ private:
 
         switch (v.algo) {
             case kAlgoRhodes: {
-                const float t = modal * v.sh_drive + v.sh_bias;
-                xl += (t / (1.0f + t * t) - v.sh_dc) * v.sh_norm;
+                const float tl = (xl + modal) * v.sh_drive + v.sh_bias;
+                xl = (tl / (1.0f + tl * tl) - v.sh_dc) * v.sh_norm;
+                if (v.stereo) {
+                    const float tr = (xr + modal) * v.sh_drive + v.sh_bias;
+                    xr = (tr / (1.0f + tr * tr) - v.sh_dc) * v.sh_norm;
+                }
                 break;
             }
             case kAlgoWurli: {
-                const float t = (xl + modal) * v.sh_drive + v.sh_bias;
-                xl = (fast_tanh_f(t) - v.sh_dc) * v.sh_norm;
+                const float tl = (xl + modal) * v.sh_drive + v.sh_bias;
+                xl = (fast_tanh_f(tl) - v.sh_dc) * v.sh_norm;
+                if (v.stereo) {
+                    const float tr = (xr + modal) * v.sh_drive + v.sh_bias;
+                    xr = (fast_tanh_f(tr) - v.sh_dc) * v.sh_norm;
+                }
                 break;
             }
             case kAlgoString: {
@@ -1454,6 +1516,11 @@ private:
 
         if (v.nb_gain != 0.0f) {
             float n = lcg(v);
+            if (v.kind == DRUM_KIT && (v.drum == kDrumBrushSwirl || v.drum == kDrumBrushTap)) {
+                /* Warm pink-tilted coated-skin brush friction instead of harsh raw white noise */
+                v.nb_pink = flush_denormal(0.72f * v.nb_pink + 0.28f * n);
+                n = v.nb_pink * 1.45f;
+            }
             n = v.nb_mode == 0 ? v.nfilt.process_lp(n) : (v.nb_mode == 1 ? v.nfilt.process_bp(n) : v.nfilt.process_hp(n));
             float e = v.nb_env;
             if (v.nb_up) {
@@ -1474,6 +1541,12 @@ private:
             v.hp_x = xl;
             v.hp_y = flush_denormal(y);
             xl = y;
+            if (v.stereo) {
+                const float y2 = xr - v.hp_x2 + hp_r_ * v.hp_y2;
+                v.hp_x2 = xr;
+                v.hp_y2 = flush_denormal(y2);
+                xr = y2;
+            }
         }
         if (v.use_filt) {
             xl = v.filt.process_lp(xl);
@@ -1554,11 +1627,11 @@ private:
         symp_tail_ = static_cast<uint32_t>(8.0f * sr_);
         struct Spec { float hz, q, g; };
         static constexpr Spec kSpec[kBodyCount][4] = {
-            {{92.0f, 5.0f, 0.50f}, {178.0f, 6.0f, 0.40f}, {305.0f, 7.0f, 0.30f}, {0.0f, 1.0f, 0.0f}},        /* piano soundboard */
-            {{104.0f, 6.0f, 0.55f}, {185.0f, 7.0f, 0.60f}, {520.0f, 5.0f, 0.40f}, {2100.0f, 2.5f, 0.30f}},  /* cello */
-            {{105.0f, 8.0f, 0.60f}, {205.0f, 7.0f, 0.45f}, {395.0f, 6.0f, 0.30f}, {0.0f, 1.0f, 0.0f}},        /* guitar */
-            {{140.0f, 5.0f, 0.45f}, {260.0f, 5.0f, 0.35f}, {520.0f, 5.0f, 0.25f}, {0.0f, 1.0f, 0.0f}},        /* harp */
-            {{78.0f, 4.0f, 0.50f}, {142.0f, 5.0f, 0.40f}, {250.0f, 5.0f, 0.25f}, {0.0f, 1.0f, 0.0f}},         /* double bass */
+            {{98.0f, 1.35f, 0.52f}, {192.0f, 1.55f, 0.36f}, {340.0f, 1.80f, 0.20f}, {0.0f, 1.0f, 0.0f}},      /* grand piano soundboard */
+            {{104.0f, 4.0f, 0.55f}, {185.0f, 4.5f, 0.55f}, {520.0f, 3.5f, 0.35f}, {2100.0f, 2.2f, 0.25f}},   /* cello */
+            {{105.0f, 4.5f, 0.55f}, {205.0f, 4.5f, 0.40f}, {395.0f, 4.0f, 0.25f}, {0.0f, 1.0f, 0.0f}},        /* guitar */
+            {{140.0f, 3.5f, 0.45f}, {260.0f, 3.5f, 0.35f}, {520.0f, 3.5f, 0.22f}, {0.0f, 1.0f, 0.0f}},        /* harp */
+            {{78.0f, 2.2f, 0.52f}, {142.0f, 2.5f, 0.40f}, {250.0f, 2.8f, 0.24f}, {0.0f, 1.0f, 0.0f}},         /* double bass */
         };
         for (int b = 0; b < kBodyCount; ++b) {
             Body& body = bodies_[b];

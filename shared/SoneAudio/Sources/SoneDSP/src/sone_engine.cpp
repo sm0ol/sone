@@ -130,6 +130,7 @@ struct SoneEngine {
     InstrumentEngine instruments{};
     HadamardReverb reverb{};
     TapeWarmth tape{};
+    StereoBiquad music_body_shelf{};
     StereoBiquad music_presence_shelf{};
     NeuralDspRack neural{};
     BinauralEngine binaural{};
@@ -176,8 +177,10 @@ struct SoneEngine {
         instruments.init(sample_rate, master_seed ^ 0x2222ull);
         reverb.init(sample_rate, master_seed ^ 0x3333ull);
         tape.init(sample_rate, master_seed ^ 0x4444ull);
+        music_body_shelf.reset_state();
+        music_body_shelf.set_lowshelf(185.0, 2.8, sample_rate, 0.72);
         music_presence_shelf.reset_state();
-        music_presence_shelf.set_highshelf(1450.0, 2.8, sample_rate, 0.85);
+        music_presence_shelf.set_highshelf(3000.0, 0.6, sample_rate, 0.75);
         neural.init(sample_rate, master_seed ^ 0x5555ull);
         binaural.init(sample_rate, master_seed ^ 0x6666ull);
         noise.init(sample_rate, master_seed ^ 0x7777ull);
@@ -211,8 +214,10 @@ struct SoneEngine {
         instruments.init(sample_rate, master_seed ^ 0x2222ull);
         reverb.init(sample_rate, master_seed ^ 0x3333ull);
         tape.init(sample_rate, master_seed ^ 0x4444ull);
+        music_body_shelf.reset_state();
+        music_body_shelf.set_lowshelf(185.0, 2.8, sample_rate, 0.72);
         music_presence_shelf.reset_state();
-        music_presence_shelf.set_highshelf(1450.0, 2.8, sample_rate, 0.85);
+        music_presence_shelf.set_highshelf(3000.0, 0.6, sample_rate, 0.75);
         neural.init(sample_rate, master_seed ^ 0x5555ull);
         binaural.init(sample_rate, master_seed ^ 0x6666ull);
         noise.init(sample_rate, master_seed ^ 0x7777ull);
@@ -265,7 +270,9 @@ struct SoneEngine {
             music_bus_gain.set_target(mvol);
         }
         const float bright = clampf(sanitize_f32(cfg.brightness, 0.55f), 0.0f, 1.0f);
-        music_presence_shelf.set_highshelf(1350.0, 2.0 + 3.2 * static_cast<double>(bright), sample_rate, 0.85);
+        const bool small_spk = cfg.output_route == SONE_ROUTE_PHONE || cfg.output_route == SONE_ROUTE_LAPTOP;
+        music_body_shelf.set_lowshelf(185.0, small_spk ? 2.2 : 3.4, sample_rate, 0.72);
+        music_presence_shelf.set_highshelf(2100.0, 1.0 + 2.6 * static_cast<double>(bright), sample_rate, 0.72);
         const float bin_target = (is_pure || !cfg.binaural_enabled) ? 0.0f : 1.0f;
         if (play_env.current < 1e-4f) {
             bin_bus_gain.reset(bin_target);
@@ -487,9 +494,10 @@ struct SoneEngine {
                 instruments.process(samples, dry_l, dry_r, send_l, send_r, active_voices);
                 float rev_l = 0.0f, rev_r = 0.0f;
                 reverb.process(send_l, send_r, rev_l, rev_r);
-                mus_l = dry_l + rev_l * 0.82f;
-                mus_r = dry_r + rev_r * 0.82f;
+                mus_l = dry_l * 1.18f + rev_l * 0.62f;
+                mus_r = dry_r * 1.18f + rev_r * 0.62f;
                 tape.process(mus_l, mus_r);
+                music_body_shelf.process(mus_l, mus_r);
                 music_presence_shelf.process(mus_l, mus_r);
             }
 

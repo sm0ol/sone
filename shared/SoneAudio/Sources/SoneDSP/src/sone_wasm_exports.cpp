@@ -7,7 +7,7 @@
 namespace {
 
 constexpr uint32_t kEngineArenaBytes = 4u * 1024u * 1024u;
-constexpr uint32_t kSampleArenaFloats = 11u * 1024u * 1024u;
+constexpr uint32_t kSampleArenaFloats = 15u * 1024u * 1024u;
 constexpr uint32_t kSampleStageFrames = 512u * 1024u;
 constexpr uint32_t kPackedConfigFloats = 80u;
 constexpr uint32_t kPackedTelemetryFloats = 24u;

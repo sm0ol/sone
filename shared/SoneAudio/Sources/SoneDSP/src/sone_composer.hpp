@@ -356,17 +356,17 @@ private:
         {"Tide", HARP, csArp, VIBRAPHONE, CHAMBER_CELLO, SUB_BASS, bsSustain, CELESTA, txDroplets, dfNone, 32,
             48, 76, 72, 55, 86, 0.00f, 1.00f, 0x0C, 0.00f, 1.15f, 5.8f, 0.35f, 0.18f, 0.30f, 30.0f, 4200.0f, 11000.0f, {0.5f, 0.0f, 0.0f, 0.0f, -5.0f}},
         {"Felt", FELT_PIANO, csBlock, FELT_PIANO, CHAMBER_CELLO, UPRIGHT_BASS, bsSparse, HARP, txFill, dfNone, 16,
-            45, 74, 74, 57, 67, 0.30f, 0.45f, 0x0F, 0.00f, 1.00f, 3.6f, 0.08f, 0.22f, 0.22f, 24.0f, 4800.0f, 12000.0f, {0.0f, 0.5f, 0.5f, 0.0f, -4.5f}},
+            43, 72, 72, 55, 67, 0.30f, 0.45f, 0x0F, 0.00f, 0.85f, 3.2f, 0.06f, 0.20f, 0.18f, 28.0f, 5200.0f, 12500.0f, {0.0f, 0.5f, 0.5f, 0.0f, -4.5f}},
         {"Hearth", WURLITZER, csStabs, NYLON_GUITAR, FELT_PIANO, UPRIGHT_BASS, bsLofi, KALIMBA, txFill, dfBrush, 16,
-            50, 74, 67, 74, 78, 0.82f, 0.30f, 0x00, 0.14f, 0.80f, 2.4f, 0.00f, 0.42f, 0.38f, 20.0f, 5200.0f, 9500.0f, {-0.5f, -2.0f, -2.0f, 0.0f, 2.0f}},
+            45, 72, 67, 72, 76, 0.82f, 0.30f, 0x00, 0.14f, 0.72f, 2.2f, 0.00f, 0.36f, 0.30f, 24.0f, 5400.0f, 10500.0f, {-0.5f, -2.0f, -2.0f, 0.0f, 2.0f}},
         {"Lattice", MARIMBA, csLattice, KALIMBA, VIBRAPHONE, SUB_BASS, bsSustain, VIBRAPHONE, txInterlock, dfShaker, 16,
-            52, 79, 76, 72, 72, 0.50f, 0.35f, 0x0A, 0.00f, 0.90f, 3.0f, 0.15f, 0.15f, 0.12f, 22.0f, 6500.0f, 14000.0f, {0.0f, 0.0f, 0.0f, -2.5f, 0.0f}},
+            50, 77, 74, 70, 72, 0.50f, 0.35f, 0x0A, 0.00f, 0.82f, 2.8f, 0.14f, 0.15f, 0.12f, 24.0f, 6500.0f, 14000.0f, {0.0f, 0.0f, 0.0f, -2.5f, 0.0f}},
         {"Ember", MODELED_RHODES, csStabs, FELT_PIANO, VIBRAPHONE, UPRIGHT_BASS, bsLofi, NYLON_GUITAR, txOffbeat, dfBoomBap, 16,
-            50, 74, 72, 76, 64, 1.00f, 0.25f, 0x00, 0.20f, 0.75f, 2.2f, 0.00f, 0.50f, 0.45f, 20.0f, 4800.0f, 8500.0f, {-0.5f, -2.5f, -2.5f, 0.5f, 3.0f}},
+            45, 72, 70, 74, 62, 1.00f, 0.25f, 0x00, 0.20f, 0.68f, 2.1f, 0.00f, 0.42f, 0.36f, 24.0f, 5000.0f, 9500.0f, {-0.5f, -2.5f, -2.5f, 0.5f, 3.0f}},
         {"Halo", HARP, csArp, CELESTA, VIBRAPHONE, SUB_BASS, bsSustain, CHAMBER_CELLO, txSwell, dfNone, 32,
-            52, 79, 84, 72, 52, 0.12f, 1.00f, 0x0F, 0.00f, 1.25f, 6.5f, 0.60f, 0.12f, 0.18f, 32.0f, 6000.0f, 13500.0f, {0.5f, 0.0f, 0.0f, -1.0f, -5.0f}},
+            50, 77, 82, 70, 50, 0.12f, 1.00f, 0x0F, 0.00f, 1.15f, 6.0f, 0.55f, 0.12f, 0.16f, 34.0f, 6200.0f, 13500.0f, {0.5f, 0.0f, 0.0f, -1.0f, -5.0f}},
         {"Nocturne", FELT_PIANO, csBlock, FELT_PIANO, MODELED_RHODES, UPRIGHT_BASS, bsSparse, CHAMBER_CELLO, txSwell, dfBrush, 16,
-            47, 74, 72, 69, 55, 0.62f, 0.35f, 0x03, 0.10f, 0.95f, 3.2f, 0.05f, 0.30f, 0.28f, 26.0f, 4600.0f, 10500.0f, {-0.5f, -1.5f, -1.5f, 0.5f, 0.0f}}
+            43, 72, 70, 67, 53, 0.62f, 0.35f, 0x03, 0.10f, 0.85f, 3.0f, 0.04f, 0.26f, 0.22f, 28.0f, 5000.0f, 11500.0f, {-0.5f, -1.5f, -1.5f, 0.5f, 0.0f}}
     };
     /* Ensemble weight per SoneMode (PURE, RELAX, FOCUS, ADHD_BETA, ADHD_GAMMA). */
     static constexpr float kEnsMode[5][kEnsCount] = {
@@ -399,8 +399,8 @@ private:
          {0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0, 5, 0}, {0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0}},
         {{9, 0, 0, 3, 0, 0, 5, 0, 0, 2, 6, 0, 0, 0, 0, 2}, {0, 0, 0, 0, 8, 0, 0, 2, 0, 1, 0, 0, 8, 0, 0, 2},
          {6, 3, 5, 3, 6, 3, 5, 3, 6, 3, 5, 3, 6, 3, 5, 3}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
-        {{6, 0, 0, 0, 0, 0, 0, 0, 2, 0, 3, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 6, 0, 0, 1, 0, 0, 0, 0, 6, 0, 1, 0},
-         {7, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0}},
+        {{6, 0, 0, 0, 0, 0, 0, 0, 2, 0, 3, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 5, 0, 0, 1, 0, 0, 1, 0, 5, 0, 1, 0},
+         {6, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0}},
         {{4, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
          {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {7, 2, 5, 2, 6, 2, 5, 3, 7, 2, 5, 2, 6, 2, 5, 3}}
     };
@@ -1671,6 +1671,30 @@ private:
             else if (hit == 0 && (st & 1) && kSkel[fam][lane][st & 14] > 0 && lane != 0) hit = static_cast<uint8_t>(26 + r.range_int(0, 10));
             else if (hit >= 50 && (st & 3) != 0) hit = static_cast<uint8_t>(clampi(hit + r.range_int(-12, 12), 50, 122));
         }
+        if (fam == dfBrush) {
+            /* Organic multi-bar jazz brush variation: never play the same 1-bar loop twice */
+            const bool quiet_bar = (bar & 3) == 2 && r.chance(0.45f);
+            if (quiet_bar) {
+                /* Let the piano & upright bass breathe with just a single gentle brush whisper */
+                for (int st = 0; st < 16; ++st) { bar_drum_[1][st] = 0; bar_drum_[2][st] = 0; }
+                bar_drum_[2][0] = static_cast<uint8_t>(48 + r.range_int(0, 16));
+                if (r.chance(0.5f)) bar_drum_[1][12] = static_cast<uint8_t>(38 + r.range_int(0, 14));
+            } else {
+                /* Vary swirl placement & swell length across bars */
+                if ((bar & 1) == 1 && r.chance(0.55f)) {
+                    bar_drum_[2][0] = 0;
+                    bar_drum_[2][4] = static_cast<uint8_t>(56 + r.range_int(0, 18));
+                } else {
+                    bar_drum_[2][0] = static_cast<uint8_t>(54 + r.range_int(0, 24));
+                }
+                if (r.chance(0.35f)) bar_drum_[1][4] = 0;
+                else bar_drum_[1][4] = static_cast<uint8_t>(44 + r.range_int(0, 24));
+                if (r.chance(0.30f)) bar_drum_[1][12] = 0;
+                else bar_drum_[1][12] = static_cast<uint8_t>(42 + r.range_int(0, 26));
+                /* Occasional swung jazz skip ghost note */
+                if (r.chance(0.45f)) bar_drum_[1][r.chance(0.5f) ? 7 : 15] = static_cast<uint8_t>(26 + r.range_int(0, 14));
+            }
+        }
         const bool fill = bar == ph.bars - 1 && fam != dfNone;
         const bool do_fill = r.chance(0.75f);
         if (fill && do_fill) {
@@ -1686,8 +1710,9 @@ private:
             } else if (fam == dfMinimal) {
                 for (int st = 12; st < 16; ++st) bar_drum_[2][st] = static_cast<uint8_t>(36 + 6 * (st - 12));
             } else if (fam == dfBrush) {
-                bar_drum_[2][12] = 80;
-                if (r.chance(0.5f)) bar_drum_[1][14] = 40;
+                bar_drum_[2][12] = static_cast<uint8_t>(78 + r.range_int(0, 12));
+                if (r.chance(0.55f)) bar_drum_[1][14] = static_cast<uint8_t>(34 + r.range_int(0, 14));
+                if (r.chance(0.35f)) bar_drum_[1][15] = static_cast<uint8_t>(44 + r.range_int(0, 14));
             } else if (fam == dfShaker) {
                 for (int st = 12; st < 16; ++st) bar_drum_[3][st] = static_cast<uint8_t>(60 + 8 * (st - 12));
             }
@@ -1951,18 +1976,38 @@ private:
         const float dur_step = step_sec_;
 
         /* --- comp */
-        const float comp_vel = (0.42f + 0.30f * en) * fade;
+        const float comp_vel = (0.48f + 0.30f * en) * fade;
+        const bool is_keys = e.comp == FELT_PIANO || e.comp == MODELED_RHODES || e.comp == WURLITZER;
         switch (e.comp_style) {
             case csBlock: {
                 const bool upper = !slot_start && st == 8 && (sl.len > 16 || rg.chance(0.35f * en));
                 if (slot_start || upper) {
                     const int first = upper ? (sl.n > 2 ? sl.n - 2 : 0) : 0;
                     const float roll = 0.012f + 0.014f * (1.0f - en);
+                    const float dur = static_cast<float>(sl.len - (s - sl.start)) * dur_step * 0.98f;
+                    /* Real pianist left-hand anchor in the resonant C2..C3 register on chord downbeats */
+                    float rh_offset = 0.0f;
+                    if (slot_start && is_keys && sl.n > 0) {
+                        int lh = sl.bass_midi;
+                        while (lh > 48) lh -= 12;
+                        while (lh < 36) lh += 12;
+                        if (sl.v[0] > lh + 3) {
+                            inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(lh),
+                                human(comp_vel * 0.96f), dur, -0.24f, bright, 0.20f * e.wet, speaker,
+                                when(base, rComp, st, 0.0f));
+                            rh_offset = roll;
+                            if (e.comp == FELT_PIANO && sl.len >= 16 && sl.v[0] >= lh + 10) {
+                                inst.trigger_note(FELT_PIANO, static_cast<float>(lh + 7),
+                                    human(comp_vel * 0.66f), dur, -0.14f, bright, 0.20f * e.wet, speaker,
+                                    when(base, rComp, st, roll * 0.65f));
+                                rh_offset = roll * 1.35f;
+                            }
+                        }
+                    }
                     for (int i = first; i < sl.n; ++i) {
-                        const float v = comp_vel * (upper ? 0.7f : 1.0f) * (i == sl.n - 1 ? 1.08f : 0.84f + 0.04f * i);
-                        const float dur = static_cast<float>(sl.len - (s - sl.start)) * dur_step * 0.98f;
-                        inst.trigger_note(static_cast<InstrumentKind>(e.comp), sl.v[i], human(v), dur, -0.18f + 0.09f * i, bright,
-                            0.25f * e.wet, speaker, when(base, rComp, st, roll * (i - first)));
+                        const float v = comp_vel * (upper ? 0.7f : 1.0f) * (i == sl.n - 1 ? 1.08f : 0.86f + 0.04f * i);
+                        inst.trigger_note(static_cast<InstrumentKind>(e.comp), sl.v[i], human(v), dur, -0.16f + 0.11f * i, bright,
+                            0.22f * e.wet, speaker, when(base, rComp, st, rh_offset + roll * (i - first)));
                     }
                 }
                 break;
@@ -1972,11 +2017,23 @@ private:
                 if (v == 0) break;
                 int gap = 1;
                 while (gap < 8 && ph.comp[(st + gap) & 15] == 0) ++gap;
-                const float dur = static_cast<float>(gap > 6 ? 6 : gap) * dur_step * 0.85f;
+                const float dur = static_cast<float>(gap > 6 ? 6 : gap) * dur_step * 0.88f;
+                /* Warm left-hand chord root anchor on downbeats for Rhodes / Wurlitzer */
+                if (slot_start && is_keys && sl.n > 0) {
+                    int lh = sl.bass_midi;
+                    while (lh > 48) lh -= 12;
+                    while (lh < 36) lh += 12;
+                    if (sl.v[0] > lh + 3) {
+                        const float lh_dur = minf(static_cast<float>(sl.len) * dur_step * 0.85f, maxf(dur, 4.0f * dur_step));
+                        inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(lh),
+                            human(comp_vel * 0.90f), lh_dur, -0.22f, bright, 0.18f * e.wet, speaker,
+                            when(base, rComp, st, 0.0f));
+                    }
+                }
                 for (int i = 0; i < sl.n; ++i) {
                     const float vel = comp_vel * (static_cast<float>(v) / 96.0f) * (i == sl.n - 1 ? 1.05f : 0.88f);
-                    inst.trigger_note(static_cast<InstrumentKind>(e.comp), sl.v[i], human(vel), dur, -0.25f + 0.12f * i, bright,
-                        0.22f * e.wet, speaker, when(base, rComp, st, 0.004f * i));
+                    inst.trigger_note(static_cast<InstrumentKind>(e.comp), sl.v[i], human(vel), dur, -0.22f + 0.13f * i, bright,
+                        0.20f * e.wet, speaker, when(base, rComp, st, 0.005f * (i + 1)));
                 }
                 break;
             }

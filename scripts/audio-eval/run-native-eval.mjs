@@ -87,20 +87,39 @@ function buildSamplePack() {
   for (const [bankName, list] of Object.entries(manifest.instruments ?? {})) {
     const bank = bankMap[bankName];
     if (bank === undefined) continue;
+    const stereo = bankName === 'piano' || bankName === 'rhodes';
     for (const item of list) {
       const mp3 = path.join(SAMPLES_DIR, item.url.replace(/^\/samples\//, ''));
       if (!fs.existsSync(mp3)) continue;
-      const mono = decodeMp3ToFloat(mp3, 1);
-      entries.push({
-        bank,
-        midi: item.midi,
-        vel: item.vel === 'soft' ? 0 : 1,
-        tuneCents: item.tuneCents ?? 0,
-        sr: 44100,
-        ch: 1,
-        left: mono,
-        right: null,
-      });
+      if (stereo) {
+        const inter = decodeMp3ToFloat(mp3, 2);
+        const frames = Math.floor(inter.length / 2);
+        const left = new Float32Array(frames);
+        const right = new Float32Array(frames);
+        for (let i = 0; i < frames; i++) { left[i] = inter[i * 2]; right[i] = inter[i * 2 + 1]; }
+        entries.push({
+          bank,
+          midi: item.midi,
+          vel: item.vel === 'soft' ? 0 : 1,
+          tuneCents: item.tuneCents ?? 0,
+          sr: 44100,
+          ch: 2,
+          left,
+          right,
+        });
+      } else {
+        const mono = decodeMp3ToFloat(mp3, 1);
+        entries.push({
+          bank,
+          midi: item.midi,
+          vel: item.vel === 'soft' ? 0 : 1,
+          tuneCents: item.tuneCents ?? 0,
+          sr: 44100,
+          ch: 1,
+          left: mono,
+          right: null,
+        });
+      }
     }
   }
   for (const [drumName, list] of Object.entries(manifest.drums ?? {})) {
@@ -109,16 +128,20 @@ function buildSamplePack() {
     for (const item of list) {
       const mp3 = path.join(SAMPLES_DIR, item.url.replace(/^\/samples\//, ''));
       if (!fs.existsSync(mp3)) continue;
-      const mono = decodeMp3ToFloat(mp3, 1);
+      const inter = decodeMp3ToFloat(mp3, 2);
+      const frames = Math.floor(inter.length / 2);
+      const left = new Float32Array(frames);
+      const right = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) { left[i] = inter[i * 2]; right[i] = inter[i * 2 + 1]; }
       entries.push({
         bank: 6,
         midi: kind,
         vel: item.vel === 'soft' ? 0 : 1,
         tuneCents: 0,
         sr: 44100,
-        ch: 1,
-        left: mono,
-        right: null,
+        ch: 2,
+        left,
+        right,
       });
     }
   }

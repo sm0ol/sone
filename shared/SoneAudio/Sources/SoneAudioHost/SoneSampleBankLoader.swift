@@ -6,9 +6,9 @@ import SoneDSP
 /// regions during render. The host retains it until after DSP destruction.
 final class SoneSampleArena: @unchecked Sendable {
     #if os(iOS)
-    static let capacity = 24_000_000
-    #else
     static let capacity = 32_000_000
+    #else
+    static let capacity = 40_000_000
     #endif
 
     let buffer = UnsafeMutableBufferPointer<Float>.allocate(capacity: capacity)
@@ -123,7 +123,11 @@ final class SoneSampleBankLoader: Sendable {
               file.length > 0 else { return nil }
         let input = file.processingFormat
         let isAtmosphere = asset.bank == SONE_BANK_ATMOSPHERE
-        let channels = isAtmosphere ? min(input.channelCount, 2) : 1
+        let keepStereo = isAtmosphere
+            || asset.bank == SONE_BANK_PIANO
+            || asset.bank == SONE_BANK_RHODES
+            || asset.bank == SONE_BANK_DRUMS
+        let channels = keepStereo ? min(input.channelCount, 2) : 1
         #if os(iOS)
         let instrumentRate: Double = asset.bank == SONE_BANK_DRUMS ? 44_100 : 32_000
         #else

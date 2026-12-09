@@ -55,16 +55,16 @@ for src in "${SOURCES[@]}"; do
   OBJS+=("$obj")
 done
 
-# Fixed linear memory: 64 MiB initial & max (1024 x 64 KiB pages) — plenty for DSP engine arena
-# (~2.5 MiB) + decoded micro-sample PCM bank (~48 MiB) + zero dynamic growth pauses!
+# Fixed linear memory: 80 MiB initial & max (1280 x 64 KiB pages) — plenty for DSP engine arena
+# (~2.5 MiB) + decoded stereo piano/rhodes/atmosphere micro-sample PCM bank (~60 MiB) + zero dynamic growth pauses!
 WASM_OUT="$OUT_DIR/sone-dsp.wasm"
 "$WASM_LD" \
   --no-entry \
   --export-dynamic \
   --gc-sections \
   --strip-all \
-  --initial-memory=67108864 \
-  --max-memory=67108864 \
+  --initial-memory=83886080 \
+  --max-memory=83886080 \
   "${OBJS[@]}" \
   -o "$WASM_OUT"
 

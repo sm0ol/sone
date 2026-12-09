@@ -158,9 +158,9 @@ public:
         if (route != c.output_route) {
             route = c.output_route;
             bool small = ComfortTone::speaker(route);
-            hp[0].set_highpass(small ? 92 : 34, kInvSqrt2, sr);
-            hp[1].set_highpass(small ? 82 : 26, kInvSqrt2, sr);
-            headroom.set_target(small ? .8f : .95f);
+            hp[0].set_highpass(small ? 74 : 30, kInvSqrt2, sr);
+            hp[1].set_highpass(small ? 62 : 24, kInvSqrt2, sr);
+            headroom.set_target(small ? .84f : .96f);
         }
         tilt = clampf(sanitize_f32(c.master_warmth_tilt), -1, 1);
         float stamp = clampf(sanitize_f32(c.session_age_sec), 0, 1e9f);

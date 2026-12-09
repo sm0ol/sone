@@ -27,7 +27,7 @@ const READY_TIMEOUT_MS = 8000;
 const SAMPLE_FETCH_CONCURRENCY = 2;
 
 /** Mirrors `kSampleArenaFloats` in sone_wasm_exports.cpp. */
-const SAMPLE_ARENA_FLOATS = 11 * 1024 * 1024;
+const SAMPLE_ARENA_FLOATS = 15 * 1024 * 1024;
 /**
  * Headroom kept free in the arena. `SampleRegistry::register_sample()` in
  * sone_samples.hpp uses exactly frames x channels floats per sample (no padding),
@@ -67,9 +67,9 @@ interface BankBudget {
 }
 
 const BANK_BUDGET: Readonly<Record<SoneSampleBankName, BankBudget>> = {
-  drums: { stereo: false, minRate: 44100, maxSec: 1.5, fadeSec: 0.02 },
-  piano: { stereo: false, minRate: 22050, maxSec: 3.2, fadeSec: 0.12 },
-  rhodes: { stereo: false, minRate: 22050, maxSec: 2.4, fadeSec: 0.12 },
+  drums: { stereo: true, minRate: 44100, maxSec: 1.5, fadeSec: 0.02 },
+  piano: { stereo: true, minRate: 22050, maxSec: 3.4, fadeSec: 0.12 },
+  rhodes: { stereo: true, minRate: 22050, maxSec: 2.6, fadeSec: 0.12 },
   bass: { stereo: false, minRate: 22050, maxSec: 2.6, fadeSec: 0.12 },
   shimmer: { stereo: false, minRate: 22050, maxSec: 3.0, fadeSec: 0.12 },
   guitar: { stereo: false, minRate: 22050, maxSec: 2.8, fadeSec: 0.12 },

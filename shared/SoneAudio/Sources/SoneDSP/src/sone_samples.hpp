@@ -139,7 +139,12 @@ public:
             e.pcm_left = dst_l;
             if (stereo) {
                 float* dst_r = dst_l + num_frames;
-                for (uint32_t i = 0; i < num_frames; ++i) dst_r[i] = clampf(sanitize_f32(pcm_right[i]), -8.0f, 8.0f);
+                for (uint32_t i = 0; i < num_frames; ++i) {
+                    const float vr = clampf(sanitize_f32(pcm_right[i]), -8.0f, 8.0f);
+                    dst_r[i] = vr;
+                    const float ar = absf(vr);
+                    if (ar > peak) peak = ar;
+                }
                 e.pcm_right = dst_r;
             }
             arena_used_ += static_cast<uint32_t>(need);
@@ -147,6 +152,12 @@ public:
             for (uint32_t i = 0; i < num_frames; ++i) {
                 const float a = absf(pcm_left[i]);
                 if (a > peak && is_finite_f32(a)) peak = a;
+            }
+            if (stereo) {
+                for (uint32_t i = 0; i < num_frames; ++i) {
+                    const float ar = absf(pcm_right[i]);
+                    if (ar > peak && is_finite_f32(ar)) peak = ar;
+                }
             }
             e.pcm_left = pcm_left;
             e.pcm_right = stereo ? pcm_right : nullptr;
