@@ -241,14 +241,15 @@ export function buildMetadata(preset, opts) {
 
   const para = [];
   para.push(aboutText(preset));
+  // Every render draws the wave from the audio itself, so this line always holds.
+  const waveLine = 'The ink wave on screen is the same live wave Sone draws while it plays, traced from this audio frame by frame.';
   if (opts.loop) {
     para.push(
-      `This stream repeats one ${durAdj} recording from the Sone audio engine. All audio comes from procedural synthesis and open-licensed instrument recordings, with no AI audio models. On the site, the same engine keeps generating new sound for as long as you listen.`,
+      `This stream repeats one ${durAdj} recording from the Sone audio engine. All audio comes from procedural synthesis and open-licensed instrument recordings, with no AI audio models. On the site, the same engine keeps generating new sound for as long as you listen. ${waveLine}`,
     );
   } else {
     para.push(
-      `The audio is ${/^[8]|^11-|^18-/.test(durAdj) ? 'an' : 'a'} ${durAdj} recording taken straight from the Sone audio engine, the same one that plays on the site. It builds the sound from procedural synthesis and open-licensed instrument recordings, with no AI audio models. You will not hear a loop point.` +
-        (opts.waveFollowsAudio ? ' The ink wave on screen rises and falls with the level of the audio.' : ''),
+      `The audio is ${/^[8]|^11-|^18-/.test(durAdj) ? 'an' : 'a'} ${durAdj} recording taken straight from the Sone audio engine, the same one that plays on the site. It builds the sound from procedural synthesis and open-licensed instrument recordings, with no AI audio models. You will not hear a loop point. ${waveLine}`,
     );
   }
   if (opts.pomodoro) {

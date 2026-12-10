@@ -4,15 +4,19 @@
  * The paper, mark, seal, glyph, and hero-wave painters are ported from
  * scripts/generate-og-cards.mjs (paintCottonCanvas, drawDampedSineMark,
  * drawHankoSeal, drawSkyGlyph, drawCapillaryHeroWave, SKIES, MODES).
- * The animated wave follows src/components/BinauralVisualizer.tsx: a calm
- * Sanctuary sine (or the Pure ribbon for noise presets) whose amplitude
- * breathes with the smoothed RMS of the real rendered audio.
+ *
+ * Chrome paints only static assets. The live wave, sky cross-fades, sky label
+ * fades, and the bottom-left row are composited per frame by the native
+ * sone_video_frames.cpp, straight into YUV420p.
  *
  * Job kinds (window.__SONE_VISUAL_JOB__.kind):
- *   thumbnail  1280x720 PNG -> POST /png/<id>
- *   frames     exact 1920x1080 RGBA frames -> POST /frame/<id>?i=<n>
- *   cycle      one seamless wave cycle for one sky (no bottom-left row)
- *   strip      bottom-left clock row as small RGBA frames at 1 fps
+ *   thumbnail      1280x720 PNG
+ *   assets         thumbnail.png, plate-<sky>.rgba (1920x1080 paper with the
+ *                  top-left mark and sone.audio), label-<sky>.rgba (280x50),
+ *                  hud-atlas.rgba + hud-manifest.json (bottom-left row glyphs),
+ *                  skies.json (accent and ink colours per sky)
+ *   hud-reference  the bottom-left row drawn by drawBottomRow(), for parity checks
+ * Every asset is POSTed to /png/<jobId>?k=<file name>.
  */
 (() => {
   'use strict';
@@ -451,9 +455,6 @@
     ctx.restore();
   }
 
-  /** During a sky fade the old label fades out before the midpoint, the new one in after it. */
-  const labelAlpha = (w) => clamp((w - 0.5) * 4, 0, 1);
-
   // ---------------------------------------------------------------------------
   // Bottom-left row: mode, Hz, clock (and pomodoro hairline)
   // ---------------------------------------------------------------------------
@@ -541,188 +542,6 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Animated wave (Sanctuary sine or Pure ribbon), smoothed and calm
-  // ---------------------------------------------------------------------------
-  const TAU = Math.PI * 2;
-
-  /** Snaps an angular speed so it completes whole cycles over `period` seconds. */
-  function makeQuantizer(period) {
-    return (omega) => {
-      if (!period || !omega) return omega;
-      const cycles = Math.max(1, Math.round((Math.abs(omega) * period) / TAU));
-      return (Math.sign(omega) * cycles * TAU) / period;
-    };
-  }
-
-  function makeWaveModel(job, period) {
-    const q = makeQuantizer(period);
-    if (job.waveMode === 'pure') {
-      const warmth = job.noiseTone.warmth;
-      const motion = job.noiseTone.motion;
-      const breathSpeed = q(0.24 + motion * 0.42);
-      const swaySpeed = q(0.14 + motion * 0.48);
-      const arch = q((0.24 + motion * 0.42) * 0.7);
-      const driftSpeed = q(0.28 + motion * 0.35);
-      const rippleSpeed = q(0.55 + motion * 0.55);
-      const mistSpeed = q(0.18 + motion * 0.3);
-      const lowSwellCycles = 0.75 + warmth * 0.45;
-      const rippleCycles = 4.2 + warmth * 2.2;
-      return {
-        primary(u, t, energy) {
-          const taper = Math.pow(Math.sin(u * Math.PI), 0.72);
-          const breath = 0.76 + 0.24 * Math.sin(t * breathSpeed);
-          const lift = 0.72 + energy * 0.56;
-          const lowSwell = Math.sin(u * TAU * lowSwellCycles - t * swaySpeed) * (0.68 - warmth * 0.16);
-          const gentleArch = 0.34 * Math.sin(u * Math.PI) * Math.cos(t * arch);
-          const driftSway = motion * 0.3 * Math.sin(u * TAU * 1.45 + t * driftSpeed);
-          const airy = Math.pow(warmth, 1.15) * 0.22 * Math.sin(u * TAU * rippleCycles - t * rippleSpeed);
-          return (lowSwell + gentleArch + driftSway + airy) * 0.95 * breath * lift * taper;
-        },
-        secondary(u, t, energy) {
-          const taper = Math.pow(Math.sin(u * Math.PI), 0.88);
-          const mist = Math.sin(u * Math.PI * 1.6 + t * mistSpeed + 0.9) * (0.45 + motion * 0.25) * (0.8 + energy * 0.35);
-          return (mist - 0.12) * taper;
-        },
-      };
-    }
-    const m = MODES[job.waveMode] || MODES.focus;
-    const carrier = q(job.carrierOmega);
-    const beat = q(0.17);
-    const ghost = q(0.23);
-    return {
-      primary(u, t) {
-        const taper = Math.pow(Math.sin(u * Math.PI), 0.68);
-        const beatEnv = 0.58 + 0.42 * Math.cos(u * m.beatCycles * Math.PI - 0.55 - t * beat);
-        return Math.sin(u * m.cycles * TAU - 0.35 - t * carrier) * beatEnv * taper;
-      },
-      secondary(u, t) {
-        const taper = Math.pow(Math.sin(u * Math.PI), 0.68);
-        return Math.sin(u * 1.55 * TAU + 0.9 - t * ghost) * 0.38 * taper;
-      },
-    };
-  }
-
-  const WAVE_PTS = 520;
-  const PAD_X = Math.round((W * 0.14) / 2); // wave spans ~86% of frame width
-  const WAVE_Y = 548;
-  const BASE_AMP = 172;
-  const primaryX = new Float32Array(WAVE_PTS);
-  const primaryY = new Float32Array(WAVE_PTS);
-  const secondaryY = new Float32Array(WAVE_PTS);
-  for (let i = 0; i < WAVE_PTS; i++) primaryX[i] = PAD_X + (i / (WAVE_PTS - 1)) * (W - PAD_X * 2);
-
-  const halo = document.createElement('canvas');
-  halo.width = W / 2;
-  halo.height = H / 2;
-  const haloCtx = halo.getContext('2d');
-
-  function traceInto(ctx, ys, s) {
-    ctx.beginPath();
-    ctx.moveTo(primaryX[0] * s, ys[0] * s);
-    for (let i = 1; i < WAVE_PTS - 1; i++) {
-      const mx = ((primaryX[i] + primaryX[i + 1]) / 2) * s;
-      const my = ((ys[i] + ys[i + 1]) / 2) * s;
-      ctx.quadraticCurveTo(primaryX[i] * s, ys[i] * s, mx, my);
-    }
-    ctx.lineTo(primaryX[WAVE_PTS - 1] * s, ys[WAVE_PTS - 1] * s);
-  }
-
-  /**
-   * Multi-layer capillary ink-bleed wave at 1080p. The wide soak halos are
-   * drawn at half resolution (blur hides the scale), the crisp core at full.
-   */
-  function drawVideoWave(ctx, model, t, energy, amp, accentRgb, inkRgb) {
-    for (let i = 0; i < WAVE_PTS; i++) {
-      const u = i / (WAVE_PTS - 1);
-      primaryY[i] = WAVE_Y - model.primary(u, t, energy) * amp;
-      secondaryY[i] = WAVE_Y - model.secondary(u, t, energy) * amp;
-    }
-    const mix = (k) => rgb(lerpRgb(inkRgb, accentRgb, k));
-
-    // Half-resolution soak halos
-    haloCtx.setTransform(1, 0, 0, 1, 0, 0);
-    haloCtx.clearRect(0, 0, halo.width, halo.height);
-    haloCtx.lineCap = 'round';
-    haloCtx.lineJoin = 'round';
-    const haloLayers = [
-      { blur: 34, width: 54, alpha: 0.085, k: 0.42, ys: primaryY },
-      { blur: 18, width: 30, alpha: 0.12, k: 0.58, ys: primaryY },
-      { blur: 7.5, width: 16, alpha: 0.16, k: 0.74, ys: primaryY },
-    ];
-    for (const l of haloLayers) {
-      haloCtx.filter = 'blur(' + l.blur / 2 + 'px)';
-      haloCtx.strokeStyle = 'rgba(' + mix(l.k) + ', ' + l.alpha + ')';
-      haloCtx.lineWidth = l.width / 2;
-      traceInto(haloCtx, l.ys, 0.5);
-      haloCtx.stroke();
-    }
-    haloCtx.filter = 'none';
-
-    ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(halo, 0, 0, W, H);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    const crisp = [
-      { blur: 6.5, width: 11, alpha: 0.13, k: 0.8, ys: secondaryY },
-      { blur: 2.6, width: 5, alpha: 0.34, k: 0.92, ys: primaryY },
-    ];
-    for (const l of crisp) {
-      ctx.filter = 'blur(' + l.blur + 'px)';
-      ctx.strokeStyle = 'rgba(' + mix(l.k) + ', ' + l.alpha + ')';
-      ctx.lineWidth = l.width;
-      traceInto(ctx, l.ys, 1);
-      ctx.stroke();
-    }
-    ctx.filter = 'blur(0.9px)';
-    ctx.strokeStyle = 'rgba(' + rgb(accentRgb) + ', 0.5)';
-    ctx.lineWidth = 2.5;
-    traceInto(ctx, primaryY, 1);
-    ctx.stroke();
-    ctx.filter = 'none';
-    ctx.restore();
-  }
-
-  // ---------------------------------------------------------------------------
-  // Sky schedule (circadian blend weights over time)
-  // ---------------------------------------------------------------------------
-  /** Returns [{key, w}] for time t. Linear crossfades centred on phase boundaries. */
-  function skyWeights(job, t) {
-    if (job.skyKeys.length === 1) return [{ key: job.skyKeys[0], w: 1 }];
-    const n = job.skyKeys.length;
-    const D = job.durationSec;
-    const seg = D / n;
-    const fade = seg * 0.34;
-    const tt = job.loop ? ((t % D) + D) % D : clamp(t, 0, D);
-    const idx = Math.min(n - 1, Math.floor(tt / seg));
-    const local = tt - idx * seg;
-    const nextIdx = job.loop ? (idx + 1) % n : idx + 1;
-    const prevIdx = job.loop ? (idx - 1 + n) % n : idx - 1;
-    if (local > seg - fade / 2 && nextIdx < n) {
-      const w = (local - (seg - fade / 2)) / fade;
-      return [{ key: job.skyKeys[idx], w: 1 - w }, { key: job.skyKeys[nextIdx], w }];
-    }
-    if (local < fade / 2 && prevIdx >= 0) {
-      const w = 0.5 + local / fade;
-      return [{ key: job.skyKeys[prevIdx], w: 1 - w }, { key: job.skyKeys[idx], w }];
-    }
-    return [{ key: job.skyKeys[idx], w: 1 }];
-  }
-
-  function blendedColors(weights) {
-    let accent = [0, 0, 0];
-    let ink = [0, 0, 0];
-    for (const { key, w } of weights) {
-      const s = SKIES[key];
-      accent = accent.map((v, i) => v + s.accentRgb[i] * w);
-      ink = ink.map((v, i) => v + s.inkRgb[i] * w);
-    }
-    return { accent: accent.map(Math.round), ink: ink.map(Math.round) };
-  }
-
-  // ---------------------------------------------------------------------------
   // Transport
   // ---------------------------------------------------------------------------
   async function post(path, body) {
@@ -730,111 +549,139 @@
     if (!res.ok) throw new Error('POST ' + path + ' -> ' + res.status);
   }
 
-  function energyAt(job, frame) {
-    const env = job.energy;
-    if (!env || env.length === 0) return 0.45;
-    return env[Math.min(env.length - 1, Math.max(0, frame))];
-  }
-
-  function ampFor(energy, t, period) {
-    const q = makeQuantizer(period);
-    const slowBreath = 1 + 0.045 * Math.sin(t * q(TAU / 9.6));
-    return BASE_AMP * (0.8 + 0.34 * energy) * slowBreath;
-  }
+  const postAsset = (job, name, body) => post('/png/' + job.jobId + '?k=' + encodeURIComponent(name), body);
+  const rawPixels = (ctx, w, h) => ctx.getImageData(0, 0, w, h).data;
 
   // ---------------------------------------------------------------------------
-  // Job runners
+  // Static assets for the native frame compositor (sone_video_frames.cpp)
   // ---------------------------------------------------------------------------
-  async function runFrames(job, canvas) {
+  /** Characters the bottom-left row can show in Courier Prime. */
+  function monoCharset(job) {
+    let s = '0123456789:' + (job.hzLabel || '');
+    if (job.pomodoro) s += 'Block of Focus Break';
+    return [...new Set(s.split(''))].filter((c) => c !== ' ' && c.charCodeAt(0) < 128).sort();
+  }
+
+  /**
+   * Bottom-left row glyph atlas on transparent: the native compositor reads
+   * coverage from alpha and tints it with the blended ink. The glyphs are
+   * drawn in the ink colour, not white, because Skia picks the glyph mask
+   * gamma from the text luminance; white masks come out about 20% heavier.
+   * Row 0 holds the mode title (EB Garamond 20px). Every other row holds one
+   * Courier Prime 14px glyph at HUD_PHASES subpixel x offsets (Skia positions
+   * glyphs on a quarter-pixel grid too).
+   */
+  const HUD_PHASES = 4;
+  function buildHudAtlas(job) {
+    const serifFont = '400 20px ' + SERIF;
+    const monoFont = '400 14px ' + MONO;
+    const probe = document.createElement('canvas').getContext('2d');
+    const chars = monoCharset(job);
+
+    const titleAdvance = measure(probe, job.modeName, serifFont, 0);
+    const titleCell = { w: Math.ceil(titleAdvance) + 16, h: 48, padL: 8, padT: 24 };
+    const advances = {};
+    for (const ch of [...chars, ' ']) advances[ch] = measure(probe, ch, monoFont, 0.5);
+    const glyphCell = { w: Math.ceil(Math.max(...Object.values(advances))) + 16, h: 40, padL: 8, padT: 20 };
+
+    const atlasW = Math.max(titleCell.w, glyphCell.w * HUD_PHASES);
+    const atlasH = titleCell.h + glyphCell.h * chars.length;
+    const canvas = document.createElement('canvas');
+    canvas.width = atlasW;
+    canvas.height = atlasH;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const plates = {};
-    job.skyKeys.forEach((k, i) => {
-      plates[k] = buildVideoPlate(k, job.seed + i * 97);
+    ctx.fillStyle = 'rgb(' + rgb(SKIES[job.skyKeys[0]].inkRgb) + ')';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    ctx.font = serifFont;
+    ctx.fillText(job.modeName, titleCell.padL, titleCell.padT);
+    const title = { sx: 0, sy: 0, w: titleCell.w, h: titleCell.h, dx: -titleCell.padL, dy: -titleCell.padT, advance: titleAdvance };
+
+    ctx.font = monoFont;
+    const glyphs = [];
+    chars.forEach((ch, row) => {
+      const sy = titleCell.h + row * glyphCell.h;
+      for (let p = 0; p < HUD_PHASES; p++) {
+        const sx = p * glyphCell.w;
+        ctx.fillText(ch, sx + glyphCell.padL + p / HUD_PHASES, sy + glyphCell.padT);
+        glyphs.push({ code: ch.charCodeAt(0), phase: p, sx, sy, w: glyphCell.w, h: glyphCell.h, dx: -glyphCell.padL, dy: -glyphCell.padT });
+      }
     });
-    const period = job.loop ? job.durationSec : 0;
-    const model = makeWaveModel(job, period);
-    const total = job.frameCount;
-    for (let f = 0; f < total; f++) {
-      const t = f / job.fps;
-      const weights = skyWeights(job, t);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(plates[weights[0].key], 0, 0);
-      for (let i = 1; i < weights.length; i++) {
-        ctx.globalAlpha = weights[i].w;
-        ctx.drawImage(plates[weights[i].key], 0, 0);
-      }
-      ctx.globalAlpha = 1;
-      const colors = blendedColors(weights);
-      const energy = energyAt(job, f);
-      drawVideoWave(ctx, model, t, energy, ampFor(energy, t, period), colors.accent, colors.ink);
-      for (const { key, w } of weights) drawSkyLabel(ctx, key, labelAlpha(w), 0, 0);
-      drawBottomRow(ctx, job, t, colors.ink, 0, 0);
-      const img = ctx.getImageData(0, 0, W, H);
-      await post('/frame/' + job.jobId + '?i=' + f, img.data);
+
+    // The compositor sums per-glyph advances; check that matches Chrome's own string layout.
+    const samples = ['00:00:00', '12 Hz', 'Focus 49:59', 'Block 10 of 12'].filter((s) => s.split('').every((c) => c in advances));
+    let maxLayoutError = 0;
+    for (const s of samples) {
+      const sum = s.split('').reduce((a, c) => a + advances[c], 0);
+      maxLayoutError = Math.max(maxLayoutError, Math.abs(sum - measure(probe, s, monoFont, 0.5)));
     }
+
+    return {
+      pixels: rawPixels(ctx, atlasW, atlasH),
+      manifest: {
+        atlasW,
+        atlasH,
+        phases: HUD_PHASES,
+        title,
+        glyphs,
+        advances: Object.fromEntries(Object.entries(advances).map(([c, a]) => [c.charCodeAt(0), a])),
+        layout: { x0: 64, ySerif: 1030, yMono: 1031, gap: 24, alpha: 0.64 },
+        rule: { x: 64, y: 1008, w: 420, baseAlpha: 0.16, fillAlpha: 0.52 },
+        maxLayoutError,
+      },
+    };
   }
 
-  /** Long path: one transparent PNG per sky label, overlaid by ffmpeg with timed fades. */
-  async function runLabels(job, canvas) {
-    canvas.width = LABEL_BOX.w;
-    canvas.height = LABEL_BOX.h;
-    const ctx = canvas.getContext('2d');
+  /**
+   * One Chrome pass for everything static: the thumbnail, one 1080p paper
+   * plate per sky (no wave, no sky label, no bottom-left row), one sky label
+   * sprite per sky, and the bottom-left row glyph atlas.
+   */
+  async function runAssets(job, canvas) {
+    await runThumbnail(job, canvas);
+
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    for (let i = 0; i < job.skyKeys.length; i++) {
+      const key = job.skyKeys[i];
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.drawImage(buildVideoPlate(key, job.seed + i * 97), 0, 0);
+      await postAsset(job, 'plate-' + key + '.rgba', rawPixels(ctx, W, H));
+    }
+
+    const label = document.createElement('canvas');
+    label.width = LABEL_BOX.w;
+    label.height = LABEL_BOX.h;
+    const lctx = label.getContext('2d', { willReadFrequently: true });
     for (const key of job.skyKeys) {
-      ctx.clearRect(0, 0, LABEL_BOX.w, LABEL_BOX.h);
-      drawSkyLabel(ctx, key, 1, LABEL_BOX.x, LABEL_BOX.y);
-      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
-      await post('/png/' + job.jobId + '?k=' + key, blob);
+      lctx.clearRect(0, 0, LABEL_BOX.w, LABEL_BOX.h);
+      drawSkyLabel(lctx, key, 1, LABEL_BOX.x, LABEL_BOX.y);
+      await postAsset(job, 'label-' + key + '.rgba', rawPixels(lctx, LABEL_BOX.w, LABEL_BOX.h));
     }
+
+    const skyColors = {};
+    for (const key of job.skyKeys) skyColors[key] = { accentRgb: SKIES[key].accentRgb, inkRgb: SKIES[key].inkRgb };
+    await postAsset(job, 'skies.json', JSON.stringify(skyColors));
+
+    const hud = buildHudAtlas(job);
+    await postAsset(job, 'hud-atlas.rgba', hud.pixels);
+    await postAsset(job, 'hud-manifest.json', JSON.stringify(hud.manifest));
   }
 
-  async function runCycle(job, canvas) {
+  /**
+   * Parity check: the bottom-left row drawn by drawBottomRow() on a sky plate
+   * at time job.referenceT, cropped to the row box (x 0..960, y 980..1060).
+   */
+  async function runHudReference(job, canvas) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const sky = SKIES[job.skyKeys[0]];
-    const plate = buildVideoPlate(job.skyKeys[0], job.seed);
-    const period = job.cycleSec;
-    const model = makeWaveModel(job, period);
-    for (let f = 0; f < job.frameCount; f++) {
-      const t = f / job.fps;
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(plate, 0, 0);
-      const energy = energyAt(job, f);
-      drawVideoWave(ctx, model, t, energy, ampFor(energy, t, period), sky.accentRgb, sky.inkRgb);
-      const img = ctx.getImageData(0, 0, W, H);
-      await post('/frame/' + job.jobId + '?i=' + f, img.data);
-    }
-  }
-
-  async function runStrip(job, canvas) {
-    const { x, y, w, h } = job.strip;
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    for (let s = 0; s < job.frameCount; s++) {
-      const t = s; // 1 fps
-      ctx.clearRect(0, 0, w, h);
-      const colors = blendedColors(stripWeights(job, t));
-      drawBottomRow(ctx, job, t, colors.ink, x, y);
-      const img = ctx.getImageData(0, 0, w, h);
-      await post('/frame/' + job.jobId + '?i=' + s, img.data);
-    }
-  }
-
-  /** Ink colour for the strip follows the long-path phase plan (xfade windows). */
-  function stripWeights(job, t) {
-    const plan = job.phasePlan;
-    if (!plan || plan.length === 1) return [{ key: job.skyKeys[0], w: 1 }];
-    for (let k = plan.length - 1; k >= 0; k--) {
-      const p = plan[k];
-      if (t < p.start) continue;
-      if (k > 0 && t < p.start + p.fadeIn) {
-        const w = (t - p.start) / p.fadeIn;
-        return [{ key: plan[k - 1].key, w: 1 - w }, { key: p.key, w }];
-      }
-      return [{ key: p.key, w: 1 }];
-    }
-    return [{ key: plan[0].key, w: 1 }];
+    const key = job.skyKeys[0];
+    ctx.drawImage(buildVideoPlate(key, job.seed), 0, 0);
+    drawBottomRow(ctx, job, job.referenceT, SKIES[key].inkRgb, 0, 0);
+    const img = ctx.getImageData(0, 980, 960, 80);
+    await postAsset(job, 'hud-reference.rgba', img.data);
   }
 
   async function runThumbnail(job, canvas) {
@@ -871,7 +718,7 @@
     }
 
     const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
-    await post('/png/' + job.jobId, blob);
+    await postAsset(job, 'thumbnail.png', blob);
   }
 
   async function main() {
@@ -881,10 +728,8 @@
     canvas.width = W;
     canvas.height = H;
     if (job.kind === 'thumbnail') await runThumbnail(job, canvas);
-    else if (job.kind === 'frames') await runFrames(job, canvas);
-    else if (job.kind === 'cycle') await runCycle(job, canvas);
-    else if (job.kind === 'strip') await runStrip(job, canvas);
-    else if (job.kind === 'labels') await runLabels(job, canvas);
+    else if (job.kind === 'assets') await runAssets(job, canvas);
+    else if (job.kind === 'hud-reference') await runHudReference(job, canvas);
     else throw new Error('Unknown visual job kind ' + job.kind);
     await post('/job-done/' + job.jobId, 'ok');
     document.title = 'DONE';

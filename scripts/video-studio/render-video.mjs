@@ -12,19 +12,20 @@
  *   node scripts/video-studio/render-video.mjs --preset pulse --hours 4 --pomodoro 50/10
  *   node scripts/video-studio/render-video.mjs --preset rain --minutes 60 --loop
  *
- * Pipeline:
+ * Pipeline (the same for every length):
  *   1. Audio: sone_video_audio.cpp runs Sone's shared C++20 DSP core
  *      (shared/SoneAudio/Sources/SoneDSP) natively and streams ONE continuous
- *      48 kHz stereo render to raw s16le PCM in 4096-frame blocks, with the
- *      per-video-frame RMS envelope computed on the fly. Memory stays constant
- *      for any length and there are no chunk seams. Engine configs come from
- *      the app's own packEngineConfig(), with the headphones output route.
- *   2. Thumbnail: one Canvas 2D render in Chrome, posted back as PNG.
- *   3. Video, short (<= 3 min): every frame drawn in Chrome, RMS-synced to the
- *      audio, streamed as raw RGBA over local HTTP into ffmpeg stdin.
- *      Video, long (> 3 min): one seamless 60 s wave cycle per sky phase,
- *      looped and cross-faded by an ffmpeg filtergraph, with the bottom-left
- *      clock row overlaid from a 1 fps RGBA strip that Chrome draws.
+ *      48 kHz stereo render to raw s16le PCM in 4096-frame blocks. Memory stays
+ *      constant for any length and there are no chunk seams. Engine configs
+ *      come from the app's own packEngineConfig(), with the headphones route.
+ *   2. Static assets: one headless Chrome pass paints the thumbnail, one paper
+ *      plate per sky, the sky label sprites, and a glyph atlas for the
+ *      bottom-left row (real EB Garamond and Courier Prime).
+ *   3. Video: sone_video_frames.cpp composites every frame natively in
+ *      BT.709 YUV420p: plate cross-fades, the live playing wave from
+ *      BinauralVisualizer.tsx driven by each frame's 512-sample PCM window,
+ *      the sky label, and the clock or Pomodoro row. Its stdout feeds ffmpeg
+ *      directly (h264_videotoolbox, or libx264 as the fallback).
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -39,6 +40,7 @@ import {
   ensureSamplePack,
   renderNativeAudio,
 } from './nativeAudio.mjs';
+import { ENCODERS, chooseEncoder, encoderArgs, ensureFrameRenderer, renderVideoFrames, writeFrameJob } from './nativeFrames.mjs';
 import {
   PRESET_IDS,
   SKY_IDS,
@@ -56,8 +58,6 @@ const FFMPEG = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ff
 const SAMPLE_RATE = 48000;
 const W = 1920;
 const H = 1080;
-const SHORT_PATH_MAX_SEC = 180;
-const CYCLE_SEC = 60;
 const LOOP_XFADE_SEC = 8;
 // The engine eases playback in over about 2.4 s. A loop discards this much
 // render first, so the ease-in never lands inside the looped head.
@@ -65,9 +65,10 @@ const LOOP_WARMUP_SEC = 6;
 // Pomodoro and sky events closer than this to the end of the programme are skipped.
 const EVENT_END_GUARD_SEC = 3;
 const CHIME = { 'focus-end': 0, 'break-end': 1 }; // SoneChimeKind
-const STRIP = { x: 0, y: 980, w: 960, h: 80 };
 const LABEL_BOX = { x: 1600, y: 30, w: 280, h: 50 }; // must match visual.js
 const LABEL_FADE_SEC = 1.5;
+// Metadata chapters (one per sky) only for videos at least this long.
+const CHAPTER_MIN_SEC = 180;
 
 // -----------------------------------------------------------------------------
 // CLI
@@ -84,6 +85,7 @@ function usage(msg) {
   --fps      <N>                           (default 24)
   --out      <dir>                         (default scripts/video-studio/out/<preset>-<dur>)
   --seed     <N>                           engine seed (default: fixed per preset)
+  --encoder  ${ENCODERS.join('|')}            H.264 encoder (default auto: VideoToolbox, else libx264)
   --audio-only                             render audio.flac + envelope.json only (no video)
   --keep-work                              keep intermediate files
 `);
@@ -91,7 +93,7 @@ function usage(msg) {
 }
 
 function parseArgs(argv) {
-  const o = { preset: 'steady', minutes: null, hours: null, sky: null, pomodoro: null, loop: false, fps: 24, out: null, seed: null, audioOnly: false, keepWork: false };
+  const o = { preset: 'steady', minutes: null, hours: null, sky: null, pomodoro: null, loop: false, fps: 24, out: null, seed: null, encoder: 'auto', audioOnly: false, keepWork: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -107,6 +109,7 @@ function parseArgs(argv) {
     else if (a === '--fps') o.fps = Number(next());
     else if (a === '--out') o.out = next();
     else if (a === '--seed') o.seed = Number(next());
+    else if (a === '--encoder') o.encoder = next();
     else if (a === '--keep-work') o.keepWork = true;
     else if (a === '--audio-only') o.audioOnly = true;
     else if (a === '--help' || a === '-h') usage();
@@ -115,6 +118,7 @@ function parseArgs(argv) {
   if (!PRESET_IDS.includes(o.preset)) usage(`--preset must be one of ${PRESET_IDS.join(', ')}`);
   if (o.sky && !SKY_IDS.includes(o.sky)) usage(`--sky must be one of ${SKY_IDS.join(', ')}`);
   if (!Number.isFinite(o.fps) || o.fps < 1 || o.fps > 60) usage('--fps must be 1..60');
+  if (!ENCODERS.includes(o.encoder)) usage(`--encoder must be one of ${ENCODERS.join(', ')}`);
   if (o.seed !== null && !(Number.isInteger(o.seed) && o.seed >= 0 && o.seed <= 0xffffffff)) usage('--seed must be an integer 0..4294967295');
   let sec = 60;
   if (o.hours !== null) sec = o.hours * 3600;
@@ -180,8 +184,7 @@ class Bridge {
       }
       job.touch?.();
       const route = parts[0];
-      if (route === 'frame') await job.onFrame(Number(url.searchParams.get('i')), body);
-      else if (route === 'png') await job.onPng(body, url.searchParams.get('k'));
+      if (route === 'png') await job.onPng(body, url.searchParams.get('k'));
       else if (route === 'job-done') job.onDone();
       else if (route === 'job-error') job.onError(new Error(body.toString('utf8')));
       else {
@@ -223,7 +226,7 @@ const nextJobId = (kind) => `${kind}-${++jobCounter}-${Math.random().toString(36
 
 /**
  * Opens a page in its own headless Chrome process and resolves once the page
- * reports done. `handlers` receive frames or PNGs posted by the page.
+ * reports done. `handlers.onPng(body, name)` receives each posted asset.
  */
 function runChromeJob(bridge, workDir, { id, html, handlers = {}, idleTimeoutMs = 90000 }) {
   return new Promise((resolve, reject) => {
@@ -259,7 +262,6 @@ function runChromeJob(bridge, workDir, { id, html, handlers = {}, idleTimeoutMs 
       id,
       html,
       touch,
-      onFrame: handlers.onFrame ?? (async () => {}),
       onPng: handlers.onPng ?? (async () => {}),
       onDone: () => finish(null, true),
       onError: (err) => finish(err),
@@ -314,6 +316,10 @@ function presetSeed(id) {
  *   "auto relax on break", music presets swap to MODE_PRESETS.relax for the
  *   break, keeping the master volume. Brown noise, rain, and Drift keep their
  *   own mix and only chime, so a noise video stays a noise video.
+ *
+ * `beats` is the wave's beat Hz over time from the same events, so the wave
+ * and the sound switch together. Like BinauralVisualizer.tsx it uses the mix's
+ * beat Hz when binaural is on, else 8 Hz.
  */
 function buildAudioTimeline(tables, opts, skySchedule) {
   const workMix = buildPresetMix(tables, opts.preset);
@@ -336,9 +342,15 @@ function buildAudioTimeline(tables, opts, skySchedule) {
   const lastAt = opts.durationSec - EVENT_END_GUARD_SEC;
   changes.sort((a, b) => a.at - b.at);
 
+  const beatOf = (state) => {
+    const mix = state.phase === 'break' && breakMix ? breakMix : workMix;
+    return mix.binaural.enabled ? mix.binaural.beatHz : 8;
+  };
+
   const state = { sky: skySchedule[0].key, phase: 'work' };
   const initialConfig = pack(state);
   const events = [];
+  const beats = [{ at: 0, hz: beatOf(state) }];
   let current = initialConfig;
   for (const c of changes) {
     if (c.at <= 0 || c.at > lastAt) continue;
@@ -350,8 +362,10 @@ function buildAudioTimeline(tables, opts, skySchedule) {
     if (c.chime !== undefined) ev.chime = c.chime;
     current = next;
     if (ev.config || ev.chime !== undefined) events.push(ev);
+    const hz = beatOf(state);
+    if (hz !== beats[beats.length - 1].hz) beats.push({ at: c.at, hz });
   }
-  return { workMix, breakMix, initialConfig, events };
+  return { workMix, breakMix, initialConfig, events, beats };
 }
 
 /**
@@ -430,76 +444,33 @@ async function renderAudio(workDir, opts, tables, skySchedule) {
   for (const v of env) peakEnv = Math.max(peakEnv, v);
   if (peakEnv < 1e-4) fail(`rendered silence (peak frame RMS ${peakEnv})`);
 
-  return { env, stats, elapsedMs: Date.now() - t0, breakMix: timeline.breakMix ? 'relax' : null, binaural: bin.enabled && isMusic };
-}
-
-/**
- * Smooths the raw per-frame RMS into a calm 0..1 "energy" curve: dB domain,
- * one-pole attack/release, normalised around the median, then a second gentle
- * pass. Loop renders smooth circularly so the curve wraps without a jump.
- */
-function smoothEnergy(rawEnv, fps, loop) {
-  const n = rawEnv.length;
-  const db = Array.from(rawEnv, (v) => 20 * Math.log10(v + 1e-7));
-  const skip = Math.min(n - 1, Math.round(fps * 1.0));
-  const sorted = db.slice(skip).sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)] ?? -40;
-  const aAtk = 1 - Math.exp(-1 / (fps * 0.3));
-  const aRel = 1 - Math.exp(-1 / (fps * 0.9));
-  const aPost = 1 - Math.exp(-1 / (fps * 0.45));
-  const passes = loop ? 2 : 1;
-  let s = db[loop ? n - 1 : 0];
-  let e = 0.5;
-  const out = new Float32Array(n);
-  for (let p = 0; p < passes; p++) {
-    for (let i = 0; i < n; i++) {
-      const target = db[i];
-      s += (target - s) * (target > s ? aAtk : aRel);
-      const norm = Math.min(1, Math.max(0, 0.5 + (s - median) / 9));
-      e += (norm - e) * aPost;
-      if (p === passes - 1) out[i] = e;
-    }
-  }
-  return out;
+  return {
+    env,
+    stats,
+    elapsedMs: Date.now() - t0,
+    programFrames,
+    beats: timeline.beats,
+    breakMix: timeline.breakMix ? 'relax' : null,
+    binaural: bin.enabled && isMusic,
+  };
 }
 
 // -----------------------------------------------------------------------------
 // ffmpeg helpers
 // -----------------------------------------------------------------------------
-const COLOR_OUT = ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'];
-const TO_709 = 'scale=out_color_matrix=bt709:out_range=tv:flags=bicubic,format=yuv420p';
-
-function x264Final(fps) {
-  return [
-    '-c:v', 'libx264', '-preset', 'fast', '-tune', 'stillimage', '-crf', '22', '-pix_fmt', 'yuv420p',
-    '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
-    ...COLOR_OUT,
-  ];
-}
 const AAC = ['-c:a', 'aac', '-b:a', '256k', '-ar', String(SAMPLE_RATE), '-ac', '2'];
 
-function startFfmpeg(args, label) {
-  const proc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['pipe', 'ignore', 'pipe'] });
-  let stderr = '';
-  proc.stderr.on('data', (d) => {
-    stderr += d.toString();
-  });
-  proc.stdin.on('error', () => {});
-  const exited = new Promise((resolve, reject) => {
-    proc.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg (${label}) exited ${code}\n${stderr}`))));
+function runFfmpeg(args, label) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    proc.stderr.on('data', (d) => (stderr += d));
     proc.on('error', reject);
+    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg (${label}) exited ${code}\n${stderr}`))));
   });
-  return { proc, exited };
 }
 
-/** Writes a buffer to ffmpeg stdin, waiting for drain (backpressure to Chrome). */
-function writeFrame(proc, buf) {
-  return new Promise((resolve, reject) => {
-    if (proc.stdin.destroyed) return reject(new Error('ffmpeg stdin closed'));
-    if (proc.stdin.write(buf)) resolve();
-    else proc.stdin.once('drain', resolve);
-  });
-}
+const flacArgs = (pcmPath, out) => ['-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', pcmPath, '-c:a', 'flac', out];
 
 function visualHtml(job) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8" />
@@ -512,84 +483,22 @@ function visualHtml(job) {
 <script src="/visual.js"></script></body></html>`;
 }
 
-/** Runs a frames/cycle/strip page and streams every frame into ffmpeg stdin. */
-async function streamFramesToFfmpeg(bridge, workDir, job, ffArgs, label, { frameBytes, onProgress } = {}) {
-  const ff = startFfmpeg(ffArgs, label);
-  let expected = 0;
-  const jobPromise = runChromeJob(bridge, workDir, {
+/** Runs a Chrome job whose page posts named assets; `dest(name)` picks each file path. */
+async function runAssetJob(bridge, workDir, job, dest) {
+  const written = {};
+  await runChromeJob(bridge, workDir, {
     id: job.jobId,
     html: visualHtml(job),
     handlers: {
-      onFrame: async (i, buf) => {
-        if (i !== expected) throw new Error(`${label}: frame ${i} arrived, expected ${expected}`);
-        if (frameBytes && buf.length !== frameBytes) throw new Error(`${label}: frame ${i} has ${buf.length} bytes`);
-        expected++;
-        await writeFrame(ff.proc, buf);
-        onProgress?.(expected);
+      onPng: async (buf, name) => {
+        if (!name || name.includes('/') || name.includes('..')) throw new Error(`bad asset name ${name}`);
+        const file = dest(name);
+        await fs.promises.writeFile(file, buf);
+        written[name] = file;
       },
     },
   });
-  let jobFinished = false;
-  const earlyExit = ff.exited.then(() => {
-    if (!jobFinished) throw new Error(`ffmpeg (${label}) ended before Chrome sent every frame`);
-  });
-  earlyExit.catch(() => {});
-  try {
-    await Promise.race([jobPromise.then(() => (jobFinished = true)), earlyExit]);
-  } catch (err) {
-    ff.proc.kill('SIGKILL');
-    throw err;
-  }
-  ff.proc.stdin.end();
-  await ff.exited;
-  if (expected !== job.frameCount) throw new Error(`${label}: got ${expected} of ${job.frameCount} frames`);
-}
-
-function progressPrinter(label, total) {
-  const t0 = Date.now();
-  let last = 0;
-  return (done) => {
-    const now = Date.now();
-    if (done !== total && now - last < 500) return;
-    last = now;
-    const rate = done / Math.max(0.001, (now - t0) / 1000);
-    process.stdout.write(`\r  ${label}: ${done}/${total} (${rate.toFixed(1)}/s)   `);
-    if (done === total) process.stdout.write('\n');
-  };
-}
-
-// -----------------------------------------------------------------------------
-// Phase plan for the long path
-// -----------------------------------------------------------------------------
-/**
- * Splits the programme into whole 60 s cycles per sky phase. Phase k plays
- * L_k cycles; consecutive phases overlap by one cycle (the xfade), so every
- * xfade offset is a multiple of the cycle and both sides show the same wave.
- */
-function planPhases(skyKeys, durationSec) {
-  const n = skyKeys.length;
-  const cycles = Math.ceil(durationSec / CYCLE_SEC - 1e-9);
-  const totalUnits = cycles + (n - 1);
-  const base = Math.floor(totalUnits / n);
-  let rem = totalUnits - base * n;
-  const plan = [];
-  let cursor = 0; // output time in cycles
-  for (let k = 0; k < n; k++) {
-    const len = base + (rem > 0 ? 1 : 0);
-    if (rem > 0) rem--;
-    const start = k === 0 ? 0 : cursor - 1; // starts during previous phase's last cycle
-    plan.push({
-      key: skyKeys[k],
-      cycles: len,
-      start: start * CYCLE_SEC,
-      fadeIn: k === 0 ? 0 : CYCLE_SEC,
-      end: (start + len) * CYCLE_SEC,
-      fadeOutStart: (start + len - 1) * CYCLE_SEC,
-      chapterStart: k === 0 ? 0 : (start + 0.5) * CYCLE_SEC,
-    });
-    cursor = start + len;
-  }
-  return { plan, cycles };
+  return written;
 }
 
 // -----------------------------------------------------------------------------
@@ -604,13 +513,7 @@ async function main() {
 
   const skyArg = opts.sky ?? preset.defaultSky;
   const pinnedSky = skyArg === 'circadian' ? null : skyArg;
-  const isLong = opts.durationSec > SHORT_PATH_MAX_SEC;
 
-  if (opts.loop && isLong && opts.durationSec % CYCLE_SEC !== 0) {
-    const rounded = Math.ceil(opts.durationSec / CYCLE_SEC) * CYCLE_SEC;
-    log(`  Note: --loop rounds ${opts.durationSec}s up to ${rounded}s so the 60 s wave cycle wraps cleanly.`);
-    opts.durationSec = rounded;
-  }
   if (opts.loop && opts.durationSec <= LOOP_XFADE_SEC * 1.5) usage('--loop needs more than 12 seconds');
   if (opts.pomodoro) {
     const period = opts.pomodoro.workSec + opts.pomodoro.breakSec;
@@ -630,22 +533,13 @@ async function main() {
   log(`\n[Sone Video Studio] ${preset.modeName} (${opts.preset}), ${formatDurationWords(opts.durationSec)}, sky=${skyArg}` +
     `${opts.pomodoro ? `, pomodoro ${opts.pomodoro.workMin}/${opts.pomodoro.breakMin}` : ''}${opts.loop ? ', loop' : ''}, ${opts.fps} fps`);
   log(`  Output: ${outDir}`);
-  log(`  Video path: ${isLong ? 'long (60 s cycles + ffmpeg filtergraph)' : 'short (exact frame-by-frame)'}`);
 
-  // Sky plan: decided before the audio so the engine's circadian phase follows the sky on screen.
+  // One sky schedule feeds the engine's circadian phase, the on-screen sky
+  // cross-fades (centred on these times), and the metadata chapters.
   const circadianKeys = ['dawn', 'day', 'golden', 'moonlit'];
-  let skyKeys = pinnedSky ? [pinnedSky] : circadianKeys.slice();
-  let useLong = isLong;
-  if (useLong && !pinnedSky) {
-    if (opts.loop) skyKeys = [...circadianKeys, 'dawn'];
-    const cycles = Math.ceil(opts.durationSec / CYCLE_SEC - 1e-9);
-    if (cycles < skyKeys.length + 1) useLong = false; // too short for one full cycle per phase
-  }
-  const phasePlan = useLong ? planPhases(skyKeys, opts.durationSec).plan : null;
-  let skySchedule;
-  if (pinnedSky) skySchedule = [{ at: 0, key: pinnedSky }];
-  else if (phasePlan) skySchedule = phasePlan.map((p) => ({ at: p.chapterStart, key: p.key }));
-  else skySchedule = circadianKeys.map((key, k) => ({ at: (k * opts.durationSec) / circadianKeys.length, key }));
+  const skyKeys = pinnedSky ? [pinnedSky] : circadianKeys;
+  const skySchedule = skyKeys.map((key, k) => ({ at: (k * opts.durationSec) / skyKeys.length, key }));
+  const chapterPlan = !pinnedSky && opts.durationSec >= CHAPTER_MIN_SEC ? skySchedule.map((s) => ({ key: s.key, chapterStart: s.at })) : null;
 
   const bridge = new Bridge();
   await bridge.listen();
@@ -656,21 +550,20 @@ async function main() {
     let t0 = Date.now();
     const audio = await renderAudio(workDir, opts, tables, skySchedule);
     timings.audio = Date.now() - t0;
-    const energy = smoothEnergy(audio.env, opts.fps, opts.loop);
     fs.writeFileSync(
       path.join(outDir, 'envelope.json'),
       JSON.stringify({
         fps: opts.fps,
-        frames: energy.length,
-        note: 'rms: raw mono RMS per video frame of the final audio; energy: smoothed 0..1 curve that drives the wave',
+        frames: audio.env.length,
+        note: 'rms: raw mono RMS per video frame of the final audio (the wave itself reads the 512-sample PCM window that ends each frame)',
         rms: Array.from(audio.env, (v) => Number(v.toFixed(5))),
-        energy: Array.from(energy, (v) => Number(v.toFixed(4))),
       }),
     );
     fs.writeFileSync(path.join(outDir, 'audio-stats.json'), JSON.stringify({ engine: 'SoneDSP C++20 native', ...audio.stats }, null, 2));
     const st = audio.stats;
+    const audioX = opts.durationSec / Math.max(1e-3, timings.audio / 1000);
     log(
-      `  Audio done in ${fmtSec(timings.audio)} (DSP ${st.renderSec.toFixed(2)}s, ${st.realtimeX.toFixed(0)}x real time)` +
+      `  Audio done in ${fmtSec(timings.audio)} (${audioX.toFixed(0)}x real time end to end; DSP ${st.renderSec.toFixed(2)}s, ${st.realtimeX.toFixed(0)}x)` +
         `, peak ${st.peakDb.toFixed(2)} dBFS, RMS ${st.rmsDb.toFixed(1)} dBFS, ${st.faultCount} faults` +
         (!audio.binaural
           ? ''
@@ -679,220 +572,145 @@ async function main() {
             : `, ${preset.hzLabel} quadrature AM delivery on a ${st.leftEarHz.toFixed(1)} Hz carrier`),
     );
 
+    const audioPath = path.join(workDir, 'audio.s16le');
     if (opts.audioOnly) {
       const flacPath = path.join(outDir, 'audio.flac');
-      const ff = startFfmpeg(['-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', path.join(workDir, 'audio.s16le'), '-c:a', 'flac', flacPath], 'flac');
-      ff.proc.stdin.end();
-      await ff.exited;
+      await runFfmpeg(flacArgs(audioPath, flacPath), 'flac');
       if (!opts.keepWork) await fs.promises.rm(workDir, { recursive: true, force: true });
       log(`\n  Done in ${fmtSec(Date.now() - tStart)} (audio only)\n  audio.flac     ${flacPath}\n  envelope.json  ${path.join(outDir, 'envelope.json')}`);
       return;
     }
 
-    // Shared visual job fields
-    const baseVisual = {
-      fps: opts.fps,
-      durationSec: opts.durationSec,
-      loop: opts.loop,
-      modeName: preset.modeName,
-      hzLabel: preset.hzLabel,
-      waveMode: preset.waveMode,
-      noiseTone: preset.noiseTone ?? null,
-      carrierOmega: preset.carrierOmega ?? 0.42,
-      pomodoro: opts.pomodoro,
-      seed: 9100 + PRESET_IDS.indexOf(opts.preset) * 131,
-    };
-
-    // 2. Thumbnail
+    // 2. Static assets: thumbnail, plates, label sprites, bottom-left row atlas
     t0 = Date.now();
-    const thumbPath = path.join(outDir, 'thumbnail.png');
     const thumbTags = [preset.tag];
     if (opts.loop) thumbTags.push('24/7');
     else if (opts.pomodoro) thumbTags.push(`${opts.pomodoro.workMin}/${opts.pomodoro.breakMin}`);
     else if (opts.durationSec >= 3600) thumbTags.push(formatDurationWords(opts.durationSec));
     thumbTags.push('Zero ads');
-    const thumbId = nextJobId('thumb');
-    await runChromeJob(bridge, workDir, {
-      id: thumbId,
-      html: visualHtml({
-        ...baseVisual,
-        kind: 'thumbnail',
-        jobId: thumbId,
+    const visualJob = {
+      fps: opts.fps,
+      durationSec: opts.durationSec,
+      loop: opts.loop,
+      modeName: preset.modeName,
+      hzLabel: preset.hzLabel,
+      pomodoro: opts.pomodoro,
+      seed: 9100 + PRESET_IDS.indexOf(opts.preset) * 131,
+    };
+    const assetsId = nextJobId('assets');
+    const assets = await runAssetJob(
+      bridge,
+      workDir,
+      {
+        ...visualJob,
+        kind: 'assets',
+        jobId: assetsId,
+        skyKeys,
         thumbSky: pinnedSky ?? 'golden',
         thumbTitle: preset.thumbTitle,
         thumbWaveMode: preset.thumbWaveMode,
         sealMode: preset.thumbWaveMode,
         thumbTags,
-      }),
-      handlers: { onPng: async (buf) => fs.writeFileSync(thumbPath, buf) },
-    });
-    timings.thumbnail = Date.now() - t0;
-    const thumbBytes = fs.statSync(thumbPath).size;
-    log(`  Thumbnail done in ${fmtSec(timings.thumbnail)} (${(thumbBytes / 1e6).toFixed(2)} MB${thumbBytes > 2e6 ? ', over the 2 MB YouTube limit' : ''})`);
-
-    // 3. Video
-    t0 = Date.now();
-    const videoPath = path.join(outDir, 'video.mp4');
-    const audioPath = path.join(workDir, 'audio.s16le');
-    const audioIn = ['-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', audioPath];
-
-    if (!useLong) {
-      const frameCount = Math.round(opts.durationSec * opts.fps);
-      const job = { ...baseVisual, kind: 'frames', jobId: nextJobId('frames'), skyKeys: pinnedSky ? [pinnedSky] : circadianKeys, frameCount, energy: Array.from(energy, (v) => Number(v.toFixed(4))) };
-      const args = [
-        '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-framerate', String(opts.fps), '-i', 'pipe:0',
-        ...audioIn,
-        '-map', '0:v', '-map', '1:a', '-vf', TO_709,
-        ...x264Final(opts.fps), ...AAC,
-        '-t', String(opts.durationSec), '-movflags', '+faststart', videoPath,
-      ];
-      await streamFramesToFfmpeg(bridge, workDir, job, args, 'frames', {
-        frameBytes: W * H * 4,
-        onProgress: progressPrinter('Frames', frameCount),
-      });
-    } else {
-      const plan = phasePlan;
-      const cycleFrames = CYCLE_SEC * opts.fps;
-      const uniqueKeys = [...new Set(plan.map((p) => p.key))];
-      log(`  Phase plan: ${plan.map((p) => `${p.key} x${p.cycles}`).join(', ')} (cycles of ${CYCLE_SEC}s, xfade ${CYCLE_SEC}s)`);
-
-      // 3a. One lossless seamless cycle per sky, rendered in parallel
-      const cyclePaths = {};
-      const cycleProgress = new Map();
-      const printCycles = () => {
-        const doneFrames = [...cycleProgress.values()].reduce((a, b) => a + b, 0);
-        process.stdout.write(`\r  Wave cycles: ${doneFrames}/${uniqueKeys.length * cycleFrames} frames across ${uniqueKeys.length} sky phase(s)   `);
-      };
-      // Every sky shares ONE periodic energy cycle, taken from the real audio
-      // after the intro and detrended so frame N wraps onto frame 0. Shared
-      // motion keeps a single wave on screen while two skies cross-fade.
-      const winStart = Math.round(Math.min(30, Math.max(0, opts.durationSec - CYCLE_SEC - 1)) * opts.fps);
-      const slice = Array.from({ length: cycleFrames }, (_, f) => energy[Math.min(energy.length - 1, winStart + f)] ?? 0.5);
-      const endNext = energy[Math.min(energy.length - 1, winStart + cycleFrames)] ?? slice[0];
-      const drift = endNext - slice[0];
-      const periodic = slice.map((v, f) => Number(Math.min(1, Math.max(0, v - (drift * f) / cycleFrames)).toFixed(4)));
-
-      await Promise.all(
-        uniqueKeys.map(async (key, idx) => {
-          const job = {
-            ...baseVisual,
-            kind: 'cycle',
-            jobId: nextJobId(`cycle-${key}`),
-            skyKeys: [key],
-            seed: baseVisual.seed + idx * 97,
-            cycleSec: CYCLE_SEC,
-            frameCount: cycleFrames,
-            energy: periodic,
-          };
-          const out = path.join(workDir, `cycle-${key}.mp4`);
-          cyclePaths[key] = out;
-          const args = [
-            '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${W}x${H}`, '-framerate', String(opts.fps), '-i', 'pipe:0',
-            '-vf', TO_709, '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '0', ...COLOR_OUT, out,
-          ];
-          await streamFramesToFfmpeg(bridge, workDir, job, args, `cycle ${key}`, {
-            frameBytes: W * H * 4,
-            onProgress: (n) => {
-              cycleProgress.set(key, n);
-              printCycles();
-            },
-          });
-        }),
+      },
+      (name) => path.join(name === 'thumbnail.png' ? outDir : workDir, name),
+    );
+    // Optional parity check: SONE_VIDEO_HUD_REFERENCE=<sec> also saves the
+    // bottom-left row as drawBottomRow() paints it (first sky, 960x80 RGBA at y 980).
+    if (process.env.SONE_VIDEO_HUD_REFERENCE) {
+      const refId = nextJobId('hud-ref');
+      await runAssetJob(
+        bridge,
+        workDir,
+        { ...visualJob, kind: 'hud-reference', jobId: refId, skyKeys, referenceT: Number(process.env.SONE_VIDEO_HUD_REFERENCE) },
+        (name) => path.join(outDir, name),
       );
-      process.stdout.write('\n');
-      timings.cycles = Date.now() - t0;
-      log(`  Wave cycles done in ${fmtSec(timings.cycles)}`);
-
-      // Sky label PNGs (one Chrome page, one PNG per sky)
-      const labelPaths = {};
-      const labelsId = nextJobId('labels');
-      await runChromeJob(bridge, workDir, {
-        id: labelsId,
-        html: visualHtml({ ...baseVisual, kind: 'labels', jobId: labelsId, skyKeys: uniqueKeys }),
-        handlers: {
-          onPng: async (buf, key) => {
-            labelPaths[key] = path.join(workDir, `label-${key}.png`);
-            fs.writeFileSync(labelPaths[key], buf);
-          },
-        },
-      });
-
-      // 3b. Final single-pass filtergraph: looped cycles + xfade chain + 1 fps clock strip + audio
-      const t1 = Date.now();
-      const stripFrames = Math.ceil(opts.durationSec) + 1;
-      const inputs = ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${STRIP.w}x${STRIP.h}`, '-framerate', '1', '-i', 'pipe:0'];
-      for (const p of plan) inputs.push('-stream_loop', '-1', '-t', String(p.cycles * CYCLE_SEC), '-i', cyclePaths[p.key]);
-      for (const p of plan) inputs.push('-loop', '1', '-framerate', String(opts.fps), '-t', String(opts.durationSec), '-i', labelPaths[p.key]);
-      inputs.push(...audioIn);
-      const labelBase = plan.length + 1;
-      const audioIndex = plan.length * 2 + 1;
-
-      const filters = [];
-      let last = '[1:v]';
-      let cumCycles = plan[0].cycles;
-      for (let k = 1; k < plan.length; k++) {
-        const offset = (cumCycles - 1) * CYCLE_SEC;
-        const label = `[x${k}]`;
-        filters.push(`${last}[${k + 1}:v]xfade=transition=fade:duration=${CYCLE_SEC}:offset=${offset}${label}`);
-        last = label;
-        cumCycles = cumCycles + plan[k].cycles - 1;
-      }
-      // Sky labels: label k shows from the midpoint of its fade-in to the midpoint
-      // of the next sky's fade-in, with short alpha fades and no overlap.
-      for (let k = 0; k < plan.length; k++) {
-        const a = k === 0 ? 0 : plan[k].start + CYCLE_SEC / 2;
-        const b = k === plan.length - 1 ? opts.durationSec + 1 : plan[k + 1].start + CYCLE_SEC / 2;
-        const fades = [];
-        if (k > 0) fades.push(`fade=t=in:st=${a}:d=${LABEL_FADE_SEC}:alpha=1`);
-        if (k < plan.length - 1) fades.push(`fade=t=out:st=${b - LABEL_FADE_SEC}:d=${LABEL_FADE_SEC}:alpha=1`);
-        filters.push(
-          `[${labelBase + k}:v]format=rgba${fades.length ? ',' + fades.join(',') : ''},scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[lab${k}]`,
-        );
-        filters.push(`${last}[lab${k}]overlay=x=${LABEL_BOX.x}:y=${LABEL_BOX.y}:enable='between(t,${a},${b})':format=yuv420[lo${k}]`);
-        last = `[lo${k}]`;
-      }
-      filters.push(`[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[strip]`);
-      filters.push(`${last}[strip]overlay=x=${STRIP.x}:y=${STRIP.y}:eof_action=repeat:format=yuv420,format=yuv420p[v]`);
-
-      const args = [
-        ...inputs,
-        '-filter_complex', filters.join(';'),
-        '-map', '[v]', '-map', `${audioIndex}:a`,
-        ...x264Final(opts.fps), ...AAC,
-        '-t', String(opts.durationSec), '-movflags', '+faststart', videoPath,
-      ];
-      const stripJob = {
-        ...baseVisual,
-        kind: 'strip',
-        jobId: nextJobId('strip'),
-        skyKeys,
-        strip: STRIP,
-        frameCount: stripFrames,
-        phasePlan: plan,
-      };
-      const encodeProgress = progressPrinter('Final encode (clock seconds)', stripFrames);
-      await streamFramesToFfmpeg(bridge, workDir, stripJob, args, 'final encode', {
-        frameBytes: STRIP.w * STRIP.h * 4,
-        onProgress: encodeProgress,
-      });
-      timings.encode = Date.now() - t1;
-      log(`  Final encode done in ${fmtSec(timings.encode)}`);
     }
-    timings.video = Date.now() - t0;
+    timings.assets = Date.now() - t0;
+    const thumbPath = assets['thumbnail.png'];
+    const thumbBytes = fs.statSync(thumbPath).size;
+    const hudManifest = JSON.parse(fs.readFileSync(assets['hud-manifest.json'], 'utf8'));
+    const skyColors = JSON.parse(fs.readFileSync(assets['skies.json'], 'utf8'));
+    log(
+      `  Static assets done in ${fmtSec(timings.assets)}: thumbnail (${(thumbBytes / 1e6).toFixed(2)} MB${thumbBytes > 2e6 ? ', over the 2 MB YouTube limit' : ''}), ` +
+        `${skyKeys.length} plate(s), ${skyKeys.length} label(s), ${hudManifest.glyphs.length / hudManifest.phases} row glyphs`,
+    );
+    if (hudManifest.maxLayoutError > 0.01) log(`  Note: bottom-left row glyph advances differ from Chrome's layout by ${hudManifest.maxLayoutError.toFixed(3)} px`);
 
-    // 3c. Loop streams: lossless gapless audio for the RTMP restreamer.
+    // 3. Video: native compositor -> ffmpeg
+    t0 = Date.now();
+    const frameBin = ensureFrameRenderer(log);
+    const encoder = chooseEncoder(opts.encoder, { width: W, height: H, fps: opts.fps });
+    log(`  Encoder: ${encoder.kind === 'videotoolbox' ? 'h264_videotoolbox (hardware)' : 'libx264 veryfast'} (${encoder.reason})`);
+
+    const frameCount = Math.round(opts.durationSec * opts.fps);
+    const jobPath = path.join(workDir, 'frames-job.txt');
+    writeFrameJob(jobPath, {
+      width: W,
+      height: H,
+      fps: opts.fps,
+      frameCount,
+      sampleRate: SAMPLE_RATE,
+      programFrames: audio.programFrames,
+      pcmPath: audioPath,
+      loop: opts.loop,
+      pure: preset.waveMode === 'pure',
+      noiseTone: preset.noiseTone ?? { warmth: 0.5, motion: 0.5 },
+      beats: audio.beats,
+      labelFadeSec: LABEL_FADE_SEC,
+      skies: skyKeys.map((key) => ({
+        platePath: assets[`plate-${key}.rgba`],
+        labelPath: assets[`label-${key}.rgba`],
+        labelBox: LABEL_BOX,
+        accentRgb: skyColors[key].accentRgb,
+        inkRgb: skyColors[key].inkRgb,
+      })),
+      skyOrder: skyKeys.map((_, i) => i),
+      hud: { atlasPath: assets['hud-atlas.rgba'], manifest: hudManifest },
+      hzLabel: preset.hzLabel,
+      pomodoro: opts.pomodoro,
+    });
+
+    const videoPath = path.join(outDir, 'video.mp4');
+    const colorIn = ['-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'];
+    const ffmpegArgs = [
+      '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-framerate', String(opts.fps), ...colorIn, '-i', 'pipe:0',
+      '-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', audioPath,
+      '-map', '0:v', '-map', '1:a',
+      ...encoderArgs(encoder.kind, opts.fps), ...AAC,
+      '-t', String(opts.durationSec), '-movflags', '+faststart', videoPath,
+    ];
+    let lastPrint = 0;
+    const videoStats = await renderVideoFrames({
+      binPath: frameBin,
+      jobPath,
+      ffmpegArgs,
+      onProgress: (done, total, el) => {
+        const now = Date.now();
+        if (done !== total && now - lastPrint < 1000) return;
+        lastPrint = now;
+        const fps = done / Math.max(1e-3, el);
+        process.stdout.write(
+          `\r  Video ${((100 * done) / total).toFixed(1)}% (${done}/${total} frames, ${fps.toFixed(0)} fps, ${(fps / opts.fps).toFixed(1)}x real time)   `,
+        );
+      },
+    });
+    process.stdout.write('\n');
+    timings.video = Date.now() - t0;
+    const videoX = opts.durationSec / Math.max(1e-3, timings.video / 1000);
+    const videoBytes = fs.statSync(videoPath).size;
+    log(
+      `  Video done in ${fmtSec(timings.video)} (${videoX.toFixed(1)}x real time, ${videoStats.fps.toFixed(0)} fps, ${videoStats.threads} compositor threads, ` +
+        `${((videoBytes * 8) / opts.durationSec / 1e6).toFixed(1)} Mbit/s)`,
+    );
+
+    // Loop streams: lossless gapless audio for the RTMP restreamer.
     // AAC adds encoder priming, so `-stream_loop -1 -c copy` on the MP4 drops
     // ~9 ms of audio at every wrap. FLAC loops sample-exact; the streamer
     // copies the video and re-encodes only this audio (negligible CPU).
-    if (opts.loop) {
-      const flacPath = path.join(outDir, 'stream-audio.flac');
-      const ff = startFfmpeg(['-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', audioPath, '-c:a', 'flac', flacPath], 'flac');
-      ff.proc.stdin.end();
-      await ff.exited;
-    }
+    if (opts.loop) await runFfmpeg(flacArgs(audioPath, path.join(outDir, 'stream-audio.flac')), 'flac');
 
     // 4. Metadata
-    const meta = buildMetadata(preset, { ...opts, phasePlan, breakMix: audio.breakMix, waveFollowsAudio: !useLong });
+    const meta = buildMetadata(preset, { ...opts, phasePlan: chapterPlan, breakMix: audio.breakMix });
     fs.writeFileSync(path.join(outDir, 'metadata.txt'), meta.text);
 
     if (!opts.keepWork) {
@@ -903,7 +721,10 @@ async function main() {
     }
 
     const total = Date.now() - tStart;
-    log(`\n  Done in ${fmtSec(total)} (audio ${fmtSec(timings.audio)}, video ${fmtSec(timings.video)})`);
+    log(
+      `\n  Done in ${fmtSec(total)} (${(opts.durationSec / (total / 1000)).toFixed(1)}x real time overall: ` +
+        `audio ${fmtSec(timings.audio)}, assets ${fmtSec(timings.assets)}, video ${fmtSec(timings.video)})`,
+    );
     log(`  video.mp4      ${videoPath}`);
     log(`  thumbnail.png  ${thumbPath}`);
     log(`  metadata.txt   ${path.join(outDir, 'metadata.txt')}`);
