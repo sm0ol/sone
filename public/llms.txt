@@ -7,9 +7,9 @@
 - Free and MIT-licensed. There is no paid tier and no subscription.
 - No account, no ads, and no tracking.
 - Plays offline. The web app installs as a PWA and caches its audio engine and samples. The macOS and iOS apps need no connection.
-- No AI audio. Sound comes from procedural WebAudio synthesis, music-theory voice leading, and open-licensed (CC0 or CC-BY) instrument and field recordings.
-- Binaural beats use two stereo sine oscillators and need headphones. Over speakers, Sone switches to soft isochronic pulses.
-- Noise layers avoid loop seams. Brown, pink, and white noise mix two uncorrelated streams. Recorded layers crossfade to a new random point every 8 to 16 seconds.
+- No AI audio. Sound runs on a shared C++20 DSP engine (WebAssembly AudioWorklet in the browser, native FFI on macOS and iOS) using procedural synthesis, music-theory voice leading, and open-licensed (CC0 or CC-BY) stereo instrument and field recordings.
+- Binaural beats use two stereo sine oscillators and need headphones. Over speakers, Sone switches to soft isochronic pulses and applies speaker-safe bass shaping.
+- Noise layers avoid loop seams. Brown, pink, and white noise use a Spectral IFFT engine with continuous drift. Recorded layers crossfade to a new random point every 8 to 16 seconds.
 - Sone is a focus and relaxation tool. It is not a medical device and makes no treatment claims.
 
 ## Listening modes

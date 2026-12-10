@@ -11,13 +11,13 @@ Free, open-source focus and white noise audio for the web, macOS, and iOS. No ac
 
 ## What it does
 
-Your browser or device generates all of Sone's audio locally using procedural WebAudio synthesis and open-licensed recordings. No AI audio models are used.
+Your browser or device generates all of Sone's audio locally on a shared C++20 DSP core, compiled to a 328 KB WebAssembly AudioWorklet on the web and native C/Swift FFI on macOS and iOS. No AI audio models are used.
 
 - Five listening modes: `Pure` (0 Hz atmosphere only), `Drift` (8 Hz alpha and theta calm), `Steady` (14 Hz sustained focus), `Pulse` (18 Hz rhythmic ADHD drive), and `Lucid` (40 Hz gamma clarity).
-- True stereo binaural beats: Discrete left and right sine oscillators (`ChannelMergerNode`) with Velvet Warm comfort shaping, Harmonic Carrier Lock tuned to the active musical key, and automatic speaker-safe isochronic fallback when playing without headphones.
+- True stereo binaural beats: Discrete left and right sine oscillators with Velvet Warm comfort shaping, Harmonic Carrier Lock tuned to the active musical key, and automatic speaker-safe isochronic fallback when playing without headphones.
 - Multiband neural amplitude modulation: A phase-coherent 3-band Linkwitz-Riley crossover keeps piano fundamentals and sub-bass steady while pulsing upper harmonics between 1.2 and 5.5 kHz.
-- Generative ambient and lo-fi engine: 12-key Markov harmony and voice leading played through an open-licensed studio sample kit (Salamander Yamaha C5 Grand, Wurlitzer EP200, upright double bass, vibraphone, and round-robin drums).
-- Ten seamless atmospheres: Brown, pink, and white noise, rain, vinyl, fire, wind, waves, thunder, and singing bowl, synthesized with macro-granular drift and an 8-hour comfort filter so you never hear repeating loop seams.
+- Generative ambient and lo-fi engine: 12-key Markov harmony, leitmotif composition, pianist left-hand bass, and organic brushes played through an open-licensed stereo studio sample kit (Salamander Yamaha C5 Grand, Wurlitzer EP200, upright double bass, vibraphone, acoustic guitar, bowed cello, and round-robin drums).
+- Ten seamless atmospheres: Spectral IFFT brown, pink, and white noise with speaker-safe output routing, plus rain, vinyl, fire, wind, waves, thunder, and a synthesized singing bowl mastered for 8-hour comfort with no repeating loop seams.
 - Living circadian cotton paper: Procedural cotton rag canvas and carbon ink blending (`EB Garamond` and `Courier Prime`) that shift across Dawn, Daylight, Golden, and Moonlit skies to match your local time of day.
 - Local-first and offline: IndexedDB persistence (`Dexie`), drift-free Pomodoro and countdown timers with session arcs, PWA offline caching, native Swift macOS desktop app with menu-bar controls and call auto-pause, and native iOS app with Lock Screen Live Activities and Home Screen widgets.
 

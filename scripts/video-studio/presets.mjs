@@ -2,7 +2,8 @@
  * Sone Video Studio presets and YouTube metadata.
  *
  * Audio values (beat Hz, BPM, noise tone) come from src/types/audio.ts and
- * src/routes/seoRoutes.ts at run time, so the video always matches the app.
+ * src/routes/seoRoutes.ts at run time, and engine configs are packed by the
+ * app's own src/audio/wasmConfigPack.ts, so the video always matches the app.
  */
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -19,7 +20,9 @@ export async function loadSoneTables(root) {
   const res = await esbuild.build({
     stdin: {
       contents:
-        "export { MODE_PRESETS } from './src/types/audio';\nexport { SEO_ROUTES } from './src/routes/seoRoutes';\n",
+        "export { MODE_PRESETS } from './src/types/audio';\n" +
+        "export { SEO_ROUTES } from './src/routes/seoRoutes';\n" +
+        "export { packEngineConfig } from './src/audio/wasmConfigPack';\n",
       resolveDir: root,
       loader: 'ts',
       sourcefile: 'sone-tables.ts',
@@ -172,7 +175,7 @@ function aboutText(p) {
     case 'pulse':
       return `Pulse pairs an ${p.hzLabel} beta beat with a steady lo-fi groove, warm brown noise, and a little vinyl texture. The beat gives a restless mind something regular to hold on to while you start a hard task.`;
     case 'lucid':
-      return `Lucid runs a ${p.hzLabel} gamma binaural beat under generative ambient and lo-fi music.`;
+      return `Lucid runs smooth ${p.hzLabel} gamma modulation under generative ambient and lo-fi music.`;
     case 'drift':
       return `Drift is the wind down mode in Sone: slow ambient pads, gentle rain, and an ${p.hzLabel} alpha beat for the end of the day.`;
     default:
@@ -182,6 +185,7 @@ function aboutText(p) {
 
 function headphonesText(p) {
   if (!p.hzLabel) return null;
+  if (p.id === 'lucid') return `Lucid uses smooth ${p.hzLabel} modulation so it works cleanly on both headphones and speakers.`;
   if (p.id === 'drift') return `Headphones bring out the ${p.hzLabel} beat. The pads and rain work fine on a speaker.`;
   return `Use headphones for the ${p.hzLabel} beat. Each ear needs its own tone for the beat to come through.`;
 }
@@ -209,7 +213,7 @@ function buildTitle(preset, opts) {
     rain: `${dur} of Rain with Soft Brown Noise, No Mid-Roll Ads`,
     steady: `${dur} of Steady Focus Music with 14 Hz Binaural Beats`,
     pulse: `ADHD Focus Music with 18 Hz Beta Beats and Brown Noise, ${dur}`,
-    lucid: `40 Hz Gamma Binaural Beats for Deep Work, ${dur}`,
+    lucid: `40 Hz Gamma Focus Music for Deep Work, ${dur}`,
     drift: `Drift to Sleep with Ambient Pads and Rain, ${dur}`,
   };
   return titles[preset.id];
@@ -239,11 +243,11 @@ export function buildMetadata(preset, opts) {
   para.push(aboutText(preset));
   if (opts.loop) {
     para.push(
-      `This stream repeats one ${durAdj} recording from the Sone audio engine. All audio comes from procedural WebAudio synthesis and open-licensed recordings, with no AI audio models. On the site, the engine keeps generating new sound for as long as you listen.`,
+      `This stream repeats one ${durAdj} recording from the Sone audio engine. All audio comes from procedural synthesis and open-licensed instrument recordings, with no AI audio models. On the site, the same engine keeps generating new sound for as long as you listen.`,
     );
   } else {
     para.push(
-      `The audio is ${/^[8]|^11-|^18-/.test(durAdj) ? 'an' : 'a'} ${durAdj} recording taken straight from the Sone audio engine, which builds the sound live from procedural WebAudio synthesis and open-licensed recordings with no AI audio models. You will not hear a loop point.` +
+      `The audio is ${/^[8]|^11-|^18-/.test(durAdj) ? 'an' : 'a'} ${durAdj} recording taken straight from the Sone audio engine, the same one that plays on the site. It builds the sound from procedural synthesis and open-licensed instrument recordings, with no AI audio models. You will not hear a loop point.` +
         (opts.waveFollowsAudio ? ' The ink wave on screen rises and falls with the level of the audio.' : ''),
     );
   }
@@ -251,6 +255,11 @@ export function buildMetadata(preset, opts) {
     const { workMin, breakMin } = opts.pomodoro;
     para.push(
       `The timer in the corner counts ${workMin}-minute focus blocks with ${breakMin}-minute breaks. The thin line above it fills as each block runs.`,
+    );
+    para.push(
+      opts.breakMix === 'relax'
+        ? 'A soft chime marks the start of each break. During the break the music eases into the calm Drift mix, and a second chime brings the focus mix back for the next block.'
+        : 'A soft chime marks the start of each break, and a second chime marks the start of the next focus block.',
     );
   }
   const phones = headphonesText(preset);

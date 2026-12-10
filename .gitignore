@@ -8,6 +8,7 @@ dist-ssr/
 dist-mac/
 scripts/audio-eval/out/
 scripts/video-studio/out/
+scripts/video-studio/.cache/
 macos/.build/
 shared/SoneAudio/.build/
 shared/SoneAudio/.swiftpm/

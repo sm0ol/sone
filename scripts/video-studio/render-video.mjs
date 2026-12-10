@@ -13,9 +13,12 @@
  *   node scripts/video-studio/render-video.mjs --preset rain --minutes 60 --loop
  *
  * Pipeline:
- *   1. Audio: audioBridge.ts renders overlapping chunks in parallel headless
- *      Chrome workers (OfflineAudioContext, 48 kHz stereo). Chunks are stitched
- *      with equal-power overlaps into raw s16le PCM (no 4 GB WAV limit).
+ *   1. Audio: sone_video_audio.cpp runs Sone's shared C++20 DSP core
+ *      (shared/SoneAudio/Sources/SoneDSP) natively and streams ONE continuous
+ *      48 kHz stereo render to raw s16le PCM in 4096-frame blocks, with the
+ *      per-video-frame RMS envelope computed on the fly. Memory stays constant
+ *      for any length and there are no chunk seams. Engine configs come from
+ *      the app's own packEngineConfig(), with the headphones output route.
  *   2. Thumbnail: one Canvas 2D render in Chrome, posted back as PNG.
  *   3. Video, short (<= 3 min): every frame drawn in Chrome, RMS-synced to the
  *      audio, streamed as raw RGBA over local HTTP into ffmpeg stdin.
@@ -26,10 +29,16 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import {
+  buildPresetMix,
+  cloneMix,
+  engineParams,
+  ensureRenderer,
+  ensureSamplePack,
+  renderNativeAudio,
+} from './nativeAudio.mjs';
 import {
   PRESET_IDS,
   SKY_IDS,
@@ -39,12 +48,8 @@ import {
   loadSoneTables,
 } from './presets.mjs';
 
-const requireFromVite = createRequire(import.meta.resolve('vite'));
-const esbuild = requireFromVite('esbuild');
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
-const SAMPLES_DIR = path.join(ROOT, 'public/samples');
 const CHROME_BIN = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const FFMPEG = fs.existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg';
 
@@ -54,11 +59,12 @@ const H = 1080;
 const SHORT_PATH_MAX_SEC = 180;
 const CYCLE_SEC = 60;
 const LOOP_XFADE_SEC = 8;
-const LOOP_WARMUP_SEC = 4;
-const CHUNK_CORE_SEC = 240;
-const CHUNK_OVERLAP_SEC = 8;
-const CHUNK_LEAD_SEC = 12; // overlap + discarded engine warm-up per chunk
-const SINGLE_CHUNK_MAX_SEC = 300;
+// The engine eases playback in over about 2.4 s. A loop discards this much
+// render first, so the ease-in never lands inside the looped head.
+const LOOP_WARMUP_SEC = 6;
+// Pomodoro and sky events closer than this to the end of the programme are skipped.
+const EVENT_END_GUARD_SEC = 3;
+const CHIME = { 'focus-end': 0, 'break-end': 1 }; // SoneChimeKind
 const STRIP = { x: 0, y: 980, w: 960, h: 80 };
 const LABEL_BOX = { x: 1600, y: 30, w: 280, h: 50 }; // must match visual.js
 const LABEL_FADE_SEC = 1.5;
@@ -77,14 +83,15 @@ function usage(msg) {
   --loop                                   seamless tail-to-head loop for 24/7 streams
   --fps      <N>                           (default 24)
   --out      <dir>                         (default scripts/video-studio/out/<preset>-<dur>)
-  --workers  <N>                           parallel Chrome audio workers
+  --seed     <N>                           engine seed (default: fixed per preset)
+  --audio-only                             render audio.flac + envelope.json only (no video)
   --keep-work                              keep intermediate files
 `);
   process.exit(msg ? 1 : 0);
 }
 
 function parseArgs(argv) {
-  const o = { preset: 'steady', minutes: null, hours: null, sky: null, pomodoro: null, loop: false, fps: 24, out: null, workers: null, keepWork: false };
+  const o = { preset: 'steady', minutes: null, hours: null, sky: null, pomodoro: null, loop: false, fps: 24, out: null, seed: null, audioOnly: false, keepWork: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -99,14 +106,16 @@ function parseArgs(argv) {
     else if (a === '--loop') o.loop = true;
     else if (a === '--fps') o.fps = Number(next());
     else if (a === '--out') o.out = next();
-    else if (a === '--workers') o.workers = Number(next());
+    else if (a === '--seed') o.seed = Number(next());
     else if (a === '--keep-work') o.keepWork = true;
+    else if (a === '--audio-only') o.audioOnly = true;
     else if (a === '--help' || a === '-h') usage();
     else usage(`unknown flag ${a}`);
   }
   if (!PRESET_IDS.includes(o.preset)) usage(`--preset must be one of ${PRESET_IDS.join(', ')}`);
   if (o.sky && !SKY_IDS.includes(o.sky)) usage(`--sky must be one of ${SKY_IDS.join(', ')}`);
   if (!Number.isFinite(o.fps) || o.fps < 1 || o.fps > 60) usage('--fps must be 1..60');
+  if (o.seed !== null && !(Number.isInteger(o.seed) && o.seed >= 0 && o.seed <= 0xffffffff)) usage('--seed must be an integer 0..4294967295');
   let sec = 60;
   if (o.hours !== null) sec = o.hours * 3600;
   else if (o.minutes !== null) sec = o.minutes * 60;
@@ -140,7 +149,6 @@ const fmtSec = (ms) => `${(ms / 1000).toFixed(1)}s`;
 class Bridge {
   constructor() {
     this.jobs = new Map();
-    this.audioBundle = null;
     this.server = http.createServer((req, res) => this.handle(req, res));
   }
 
@@ -174,8 +182,6 @@ class Bridge {
       const route = parts[0];
       if (route === 'frame') await job.onFrame(Number(url.searchParams.get('i')), body);
       else if (route === 'png') await job.onPng(body, url.searchParams.get('k'));
-      else if (route === 'audio-env') await job.onEnv(body);
-      else if (route === 'audio-pcm') await job.onPcm(body);
       else if (route === 'job-done') job.onDone();
       else if (route === 'job-error') job.onError(new Error(body.toString('utf8')));
       else {
@@ -195,22 +201,9 @@ class Bridge {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(this.jobs.get(parts[1]).html);
       return;
     }
-    if (url.pathname === '/audio-bundle.js') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(this.audioBundle);
-      return;
-    }
     if (url.pathname === '/visual.js') {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(fs.readFileSync(path.join(__dirname, 'visual.js')));
       return;
-    }
-    if (parts[0] === 'samples') {
-      const rel = decodeURIComponent(url.pathname.replace(/^\/samples\//, ''));
-      const full = path.join(SAMPLES_DIR, rel);
-      if (full.startsWith(SAMPLES_DIR) && fs.existsSync(full) && fs.statSync(full).isFile()) {
-        const type = full.endsWith('.json') ? 'application/json' : 'audio/mpeg';
-        res.writeHead(200, { 'Content-Type': type }).end(fs.readFileSync(full));
-        return;
-      }
     }
     res.writeHead(404).end();
   }
@@ -230,7 +223,7 @@ const nextJobId = (kind) => `${kind}-${++jobCounter}-${Math.random().toString(36
 
 /**
  * Opens a page in its own headless Chrome process and resolves once the page
- * reports done. `handlers` receive frames, PNGs, or PCM posted by the page.
+ * reports done. `handlers` receive frames or PNGs posted by the page.
  */
 function runChromeJob(bridge, workDir, { id, html, handlers = {}, idleTimeoutMs = 90000 }) {
   return new Promise((resolve, reject) => {
@@ -268,11 +261,6 @@ function runChromeJob(bridge, workDir, { id, html, handlers = {}, idleTimeoutMs 
       touch,
       onFrame: handlers.onFrame ?? (async () => {}),
       onPng: handlers.onPng ?? (async () => {}),
-      onEnv: handlers.onEnv ?? (async () => {}),
-      onPcm: async (buf) => {
-        await handlers.onPcm?.(buf);
-        finish(null, buf);
-      },
       onDone: () => finish(null, true),
       onError: (err) => finish(err),
     });
@@ -303,286 +291,146 @@ function runChromeJob(bridge, workDir, { id, html, handlers = {}, idleTimeoutMs 
 }
 
 // -----------------------------------------------------------------------------
-// Audio: chunk plan, parallel render, equal-power stitch
+// Audio: one continuous native render of the shared C++20 DSP core
 // -----------------------------------------------------------------------------
-async function bundleAudioBridge() {
-  const res = await esbuild.build({
-    entryPoints: [path.join(__dirname, 'audioBridge.ts')],
-    bundle: true,
-    write: false,
-    format: 'iife',
-    platform: 'browser',
-    target: 'es2022',
-    logLevel: 'error',
-    define: { 'import.meta.env': JSON.stringify({ BASE_URL: '/' }) },
-  });
-  return res.outputFiles[0].text;
+const S = (sec) => Math.round(sec * SAMPLE_RATE);
+
+/** Fixed default seed per preset (FNV-1a of the id), so re-renders sound the same. */
+function presetSeed(id) {
+  let h = 0x811c9dc5;
+  for (const ch of id) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
 }
 
 /**
- * Chunk plan over the global render timeline [0, totalSec). Chunk k > 0 starts
- * `lead` seconds before its core start: the first (lead - overlap) seconds are
- * discarded engine warm-up, the next `overlap` seconds cross-fade with the
- * previous chunk's tail. With a BPM, every boundary sits on a whole bar so lo-fi
- * drum grids from both chunks line up inside the overlap.
+ * Engine timeline in programme (output) seconds, the same way the app drives
+ * the engine:
+ * - circadian phase follows the sky on screen (it only steers key choice);
+ * - pomodoro: `focus-end` chime when a break starts and `break-end` when work
+ *   resumes (App.tsx handlePomodoroPhaseChange). With the app's default
+ *   "auto relax on break", music presets swap to MODE_PRESETS.relax for the
+ *   break, keeping the master volume. Brown noise, rain, and Drift keep their
+ *   own mix and only chime, so a noise video stays a noise video.
  */
-function planChunks(totalSec, bpm) {
-  const bar = bpm ? (4 * 60) / bpm : 0;
-  const snapUp = (s) => (bar ? Math.ceil(s / bar - 1e-9) * bar : s);
-  const snapNear = (s) => (bar ? Math.max(bar, Math.round(s / bar)) * bar : s);
-  if (totalSec <= SINGLE_CHUNK_MAX_SEC) {
-    return { chunks: [{ index: 0, start: 0, end: totalSec, discardUntil: 0, fadeStart: 0, fadeEnd: 0 }], bar };
+function buildAudioTimeline(tables, opts, skySchedule) {
+  const workMix = buildPresetMix(tables, opts.preset);
+  let breakMix = null;
+  if (opts.pomodoro && workMix.mode !== 'pure' && workMix.mode !== 'relax') {
+    breakMix = cloneMix(tables.MODE_PRESETS.relax);
+    breakMix.masterVolume = workMix.masterVolume;
   }
-  const core = snapNear(CHUNK_CORE_SEC);
-  const lead = snapUp(CHUNK_LEAD_SEC);
-  const chunks = [];
-  for (let k = 0; k * core < totalSec; k++) {
-    const coreStart = k * core;
-    const end = Math.min((k + 1) * core, totalSec);
-    if (k === 0) chunks.push({ index: 0, start: 0, end, discardUntil: 0, fadeStart: 0, fadeEnd: 0 });
-    else {
-      chunks.push({
-        index: k,
-        start: coreStart - lead,
-        end,
-        discardUntil: coreStart - CHUNK_OVERLAP_SEC,
-        fadeStart: coreStart - CHUNK_OVERLAP_SEC,
-        fadeEnd: coreStart,
-      });
+  const pack = (state) => Float32Array.from(tables.packEngineConfig(engineParams(state.phase === 'break' && breakMix ? breakMix : workMix, state.sky)));
+
+  const changes = [];
+  for (const s of skySchedule.slice(1)) changes.push({ at: s.at, sky: s.key });
+  if (opts.pomodoro) {
+    const { workSec, breakSec, blocks } = opts.pomodoro;
+    for (let b = 0; b < blocks; b++) {
+      changes.push({ at: b * (workSec + breakSec) + workSec, phase: 'break', chime: CHIME['focus-end'] });
+      changes.push({ at: (b + 1) * (workSec + breakSec), phase: 'work', chime: CHIME['break-end'] });
     }
   }
-  return { chunks, bar };
+  const lastAt = opts.durationSec - EVENT_END_GUARD_SEC;
+  changes.sort((a, b) => a.at - b.at);
+
+  const state = { sky: skySchedule[0].key, phase: 'work' };
+  const initialConfig = pack(state);
+  const events = [];
+  let current = initialConfig;
+  for (const c of changes) {
+    if (c.at <= 0 || c.at > lastAt) continue;
+    if (c.sky) state.sky = c.sky;
+    if (c.phase) state.phase = c.phase;
+    const next = pack(state);
+    const ev = { at: c.at };
+    if (next.some((v, i) => v !== current[i])) ev.config = next;
+    if (c.chime !== undefined) ev.chime = c.chime;
+    current = next;
+    if (ev.config || ev.chime !== undefined) events.push(ev);
+  }
+  return { workMix, breakMix, initialConfig, events };
 }
 
 /**
- * Receives stitched global samples in order and writes the final programme:
- * non-loop -> straight through; loop -> drops warm-up, holds the head, and
- * cross-fades the extra tail into it so the end flows into the start.
- * Also accumulates the per-video-frame RMS envelope of the final audio.
+ * Renders the whole programme in one pass and streams it to
+ * `workDir/audio.s16le`. Loop renders discard a warm-up, hold the first
+ * 8 s, and cross-fade the extra 8 s tail into it, so output sample p is
+ * render sample warm + 8 s + p (events are scheduled with that offset).
  */
-class ProgramWriter {
-  constructor(filePath, { durationSec, loop, fps }) {
-    this.fd = fs.openSync(filePath, 'w');
-    this.loop = loop;
-    this.D = Math.round(durationSec * SAMPLE_RATE);
-    this.X = loop ? LOOP_XFADE_SEC * SAMPLE_RATE : 0;
-    this.warm = loop ? LOOP_WARMUP_SEC * SAMPLE_RATE : 0;
-    this.head = loop ? new Int16Array(this.X * 2) : null;
-    this.written = 0;
-    this.hop = SAMPLE_RATE / fps;
-    this.env = [];
-    this.envSum = 0;
-    this.envCount = 0;
-  }
+async function renderAudio(workDir, opts, tables, skySchedule) {
+  const binPath = ensureRenderer(log);
+  const pack = await ensureSamplePack(log);
+  const warmFrames = opts.loop ? S(LOOP_WARMUP_SEC) : 0;
+  const xfadeFrames = opts.loop ? S(LOOP_XFADE_SEC) : 0;
+  const programFrames = S(opts.durationSec);
+  const timeline = buildAudioTimeline(tables, opts, skySchedule);
+  const isMusic = timeline.workMix.mode !== 'pure';
+  const seedLo = opts.seed ?? presetSeed(opts.preset);
 
-  get totalGlobalSamples() {
-    return this.warm + this.D + this.X;
-  }
-
-  /** samples: Int16Array interleaved stereo, gStart: global sample index of samples[0]. */
-  push(samples, gStart) {
-    const frames = samples.length / 2;
-    const out = new Int16Array(samples.length);
-    let n = 0;
-    for (let i = 0; i < frames; i++) {
-      const r = gStart + i - this.warm;
-      if (r < 0) continue;
-      const L = samples[i * 2];
-      const R = samples[i * 2 + 1];
-      if (!this.loop) {
-        if (r >= this.D) break;
-        out[n * 2] = L;
-        out[n * 2 + 1] = R;
-        n++;
-        continue;
-      }
-      if (r < this.X) {
-        this.head[r * 2] = L;
-        this.head[r * 2 + 1] = R;
-      } else if (r < this.D) {
-        out[n * 2] = L;
-        out[n * 2 + 1] = R;
-        n++;
-      } else if (r < this.D + this.X) {
-        const j = r - this.D;
-        const th = (Math.PI / 2) * (j / this.X);
-        const gOut = Math.cos(th);
-        const gIn = Math.sin(th);
-        out[n * 2] = mix16(L * gOut + this.head[j * 2] * gIn);
-        out[n * 2 + 1] = mix16(R * gOut + this.head[j * 2 + 1] * gIn);
-        n++;
-      }
-    }
-    if (n === 0) return;
-    const block = out.subarray(0, n * 2);
-    this.accumulateEnvelope(block);
-    fs.writeSync(this.fd, Buffer.from(block.buffer, block.byteOffset, block.byteLength));
-    this.written += n;
-  }
-
-  accumulateEnvelope(block) {
-    for (let i = 0; i < block.length; i += 2) {
-      const m = (block[i] + block[i + 1]) / 65536;
-      this.envSum += m * m;
-      this.envCount++;
-      if (this.envCount >= this.hop) {
-        this.env.push(Math.sqrt(this.envSum / this.envCount));
-        this.envSum = 0;
-        this.envCount = 0;
-      }
-    }
-  }
-
-  close() {
-    if (this.envCount > 0) this.env.push(Math.sqrt(this.envSum / this.envCount));
-    fs.closeSync(this.fd);
-    if (this.written !== this.D) throw new Error(`Audio length mismatch: wrote ${this.written} of ${this.D} samples`);
-  }
-}
-
-const clip16 = (v) => Math.max(-32768, Math.min(32767, Math.round(v)));
-
-/**
- * Equal-power cross-fades sum two uncorrelated signals, so peaks inside a
- * seam can pass full scale. The same fixed -1 dBFS soft knee as
- * audioBridge.ts rounds them off instead of flat-topping at 32767.
- */
-const KNEE16 = 0.891 * 32768;
-const ROOM16 = (0.999 - 0.891) * 32768;
-function mix16(v) {
-  const a = Math.abs(v);
-  if (a <= KNEE16) return Math.round(v);
-  return clip16(Math.sign(v) * (KNEE16 + ROOM16 * Math.tanh((a - KNEE16) / ROOM16)));
-}
-
-async function renderAudio(bridge, workDir, opts, preset) {
-  const writer = new ProgramWriter(path.join(workDir, 'audio.s16le'), opts);
-  const totalSec = writer.totalGlobalSamples / SAMPLE_RATE;
-  const { chunks, bar } = planChunks(totalSec, preset.bpm);
-  const workers = opts.workers ?? Math.max(2, Math.min(8, os.cpus().length - 4));
+  const renderSec = (warmFrames + programFrames + xfadeFrames) / SAMPLE_RATE;
   log(
-    `  Audio plan: ${chunks.length} chunk(s) over ${totalSec.toFixed(1)}s` +
-      (bar ? `, bar-aligned at ${preset.bpm} BPM` : '') +
-      `, ${Math.min(workers, chunks.length)} parallel Chrome worker(s)`,
+    `  Audio: native C++20 DSP core, one continuous ${renderSec.toFixed(1)}s render at ${SAMPLE_RATE} Hz stereo` +
+      `, headphones route, seed ${seedLo}, ${pack.count} samples${pack.cached ? ' (cached pack)' : ''}` +
+      (timeline.events.length ? `, ${timeline.events.length} timed event(s)` : ''),
   );
 
-  // Sample-exact chunk boundaries
-  const S = (sec) => Math.round(sec * SAMPLE_RATE);
-  for (const c of chunks) {
-    c.startS = S(c.start);
-    c.endS = Math.min(S(c.end), writer.totalGlobalSamples);
-    c.discardS = S(c.discardUntil);
-    c.fadeStartS = S(c.fadeStart);
-    c.fadeEndS = S(c.fadeEnd);
-  }
-
-  const done = new Map();
-  let nextToStitch = 0;
-  let writtenUpTo = 0; // global sample index already handed to the writer
-  let tail = null; // { data: Int16Array, startS } of previous chunk awaiting cross-fade
-
-  const stitchReady = () => {
-    while (done.has(nextToStitch)) {
-      const c = chunks[nextToStitch];
-      const pcm = done.get(nextToStitch);
-      done.delete(nextToStitch);
-      const at = (g) => (g - c.startS) * 2;
-
-      if (c.index > 0) {
-        // Equal-power cross-fade over [fadeStartS, fadeEndS)
-        const len = c.fadeEndS - c.fadeStartS;
-        const mixed = new Int16Array(len * 2);
-        for (let i = 0; i < len; i++) {
-          const th = (Math.PI / 2) * (i / len);
-          const a = Math.cos(th);
-          const b = Math.sin(th);
-          const p = at(c.fadeStartS + i);
-          mixed[i * 2] = mix16(tail.data[i * 2] * a + pcm[p] * b);
-          mixed[i * 2 + 1] = mix16(tail.data[i * 2 + 1] * a + pcm[p + 1] * b);
-        }
-        writer.push(mixed, c.fadeStartS);
-        writtenUpTo = c.fadeEndS;
-      }
-
-      const next = chunks[nextToStitch + 1];
-      const holdFrom = next ? next.fadeStartS : c.endS;
-      const from = Math.max(writtenUpTo, c.startS);
-      if (holdFrom > from) writer.push(pcm.subarray(at(from), at(holdFrom)), from);
-      writtenUpTo = holdFrom;
-      tail = next ? { data: pcm.slice(at(next.fadeStartS), at(next.fadeEndS)) } : null;
-      nextToStitch++;
-    }
-  };
-
   const t0 = Date.now();
-  let launched = 0;
-  let finished = 0;
-  const levels = [];
-
-  const runOne = async (c) => {
-    const id = nextJobId('audio');
-    const lengthSamples = c.endS - c.startS;
-    const job = {
-      jobId: id,
-      preset: opts.preset,
-      durationSec: lengthSamples / SAMPLE_RATE,
-      lengthSamples,
-      sampleRate: SAMPLE_RATE,
-      globalStartSec: c.startS / SAMPLE_RATE,
-      simulatedElapsedHours: c.startS / SAMPLE_RATE / 3600,
-      envelopeHz: opts.fps,
-    };
-    const html = `<!doctype html><html><head><meta charset="utf-8"></head><body>
-<script>window.__SONE_AUDIO_JOB__ = ${JSON.stringify(job)};</script>
-<script src="/audio-bundle.js"></script></body></html>`;
-    let chunkEnv = null;
-    const buf = await runChromeJob(bridge, workDir, {
-      id,
-      html,
-      idleTimeoutMs: 120000 + job.durationSec * 1500,
-      handlers: {
-        onEnv: async (b) => {
-          chunkEnv = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-        },
-      },
-    });
-    const pcm = new Int16Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-    if (pcm.length !== lengthSamples * 2) throw new Error(`Chunk ${c.index} returned ${pcm.length / 2} of ${lengthSamples} samples`);
-    let peak = 0;
-    for (const v of chunkEnv ?? []) peak = Math.max(peak, v);
-    if (peak < 1e-4) throw new Error(`Chunk ${c.index} rendered silence (peak frame RMS ${peak})`);
-    levels.push(peak);
-    done.set(c.index, pcm);
-    finished++;
-    process.stdout.write(`\r  Audio chunks ${finished}/${chunks.length} rendered (${fmtSec(Date.now() - t0)})   `);
-    stitchReady();
-  };
-
-  await new Promise((resolve, reject) => {
-    let active = 0;
-    let failed = false;
-    const pump = () => {
-      if (failed) return;
-      if (finished === chunks.length) return resolve();
-      while (active < workers && launched < chunks.length && launched - nextToStitch < workers * 2) {
-        const c = chunks[launched++];
-        active++;
-        runOne(c)
-          .then(() => {
-            active--;
-            pump();
-          })
-          .catch((err) => {
-            failed = true;
-            reject(err);
-          });
-      }
-    };
-    pump();
+  let lastPrint = 0;
+  const { stats, env } = await renderNativeAudio({
+    binPath,
+    workDir,
+    sampleRate: SAMPLE_RATE,
+    fps: opts.fps,
+    seedLo,
+    seedHi: 0x534f4e45,
+    warmFrames,
+    programFrames,
+    xfadeFrames,
+    packPath: pack.path,
+    requireSamples: isMusic,
+    pcmPath: path.join(workDir, 'audio.s16le'),
+    initialConfig: timeline.initialConfig,
+    events: timeline.events.map((e) => ({ ...e, frame: warmFrames + xfadeFrames + S(e.at) })),
+    onProgress: (pos, total, el) => {
+      const now = Date.now();
+      if (pos !== total && now - lastPrint < 1000) return;
+      lastPrint = now;
+      const x = pos / SAMPLE_RATE / Math.max(1e-3, el);
+      process.stdout.write(`\r  Audio ${((100 * pos) / total).toFixed(1)}% (${(pos / SAMPLE_RATE).toFixed(0)}s of ${(total / SAMPLE_RATE).toFixed(0)}s, ${x.toFixed(0)}x real time)   `);
+    },
   });
   process.stdout.write('\n');
-  writer.close();
-  return { env: Float32Array.from(writer.env), elapsedMs: Date.now() - t0, chunks: chunks.length };
+
+  // Hard checks: a bad render must never reach the encoder.
+  const fail = (msg) => {
+    throw new Error(`Native audio check failed: ${msg}\n${JSON.stringify(stats)}`);
+  };
+  if (stats.programFrames !== programFrames) fail(`wrote ${stats.programFrames} of ${programFrames} frames`);
+  if (stats.faultCount !== 0) fail(`engine reported ${stats.faultCount} non-finite sample fault(s)`);
+  if (stats.samplesLoaded !== pack.count) fail(`registered ${stats.samplesLoaded} of ${pack.count} samples`);
+  if (isMusic && !stats.sampleKitLoaded) fail('music sample kit did not load');
+  // The soft knee caps PCM at -0.5 dBFS; anything above means the knee failed.
+  if (stats.peakDb > -0.45 || stats.fullScaleFrames > 0) fail(`PCM peak ${stats.peakDb} dBFS is above the -0.5 dBFS ceiling`);
+  // On headphones the engine delivers a true stereo binaural beat, except
+  // Velvet Auto above 26 Hz (Lucid 40 Hz), which it delivers as quadrature AM
+  // by design (sone_binaural.hpp). The video must match that exactly.
+  const bin = timeline.workMix.binaural;
+  if (bin.enabled && isMusic) {
+    const gammaAm = (bin.deliveryMode ?? 'auto') === 'auto' && (bin.toneStyle ?? 'velvet') === 'velvet' && bin.beatHz > 26;
+    const expected = gammaAm ? 2 : 1;
+    if (stats.deliveryMode !== expected) fail(`expected delivery mode ${expected}, got ${stats.deliveryMode}`);
+    if (expected === 1 && Math.abs(stats.leftEarHz - stats.rightEarHz) < 0.5) {
+      fail(`binaural ears are not split (L ${stats.leftEarHz} Hz, R ${stats.rightEarHz} Hz)`);
+    }
+  }
+  let peakEnv = 0;
+  for (const v of env) peakEnv = Math.max(peakEnv, v);
+  if (peakEnv < 1e-4) fail(`rendered silence (peak frame RMS ${peakEnv})`);
+
+  return { env, stats, elapsedMs: Date.now() - t0, breakMix: timeline.breakMix ? 'relax' : null, binaural: bin.enabled && isMusic };
 }
 
 /**
@@ -784,6 +632,21 @@ async function main() {
   log(`  Output: ${outDir}`);
   log(`  Video path: ${isLong ? 'long (60 s cycles + ffmpeg filtergraph)' : 'short (exact frame-by-frame)'}`);
 
+  // Sky plan: decided before the audio so the engine's circadian phase follows the sky on screen.
+  const circadianKeys = ['dawn', 'day', 'golden', 'moonlit'];
+  let skyKeys = pinnedSky ? [pinnedSky] : circadianKeys.slice();
+  let useLong = isLong;
+  if (useLong && !pinnedSky) {
+    if (opts.loop) skyKeys = [...circadianKeys, 'dawn'];
+    const cycles = Math.ceil(opts.durationSec / CYCLE_SEC - 1e-9);
+    if (cycles < skyKeys.length + 1) useLong = false; // too short for one full cycle per phase
+  }
+  const phasePlan = useLong ? planPhases(skyKeys, opts.durationSec).plan : null;
+  let skySchedule;
+  if (pinnedSky) skySchedule = [{ at: 0, key: pinnedSky }];
+  else if (phasePlan) skySchedule = phasePlan.map((p) => ({ at: p.chapterStart, key: p.key }));
+  else skySchedule = circadianKeys.map((key, k) => ({ at: (k * opts.durationSec) / circadianKeys.length, key }));
+
   const bridge = new Bridge();
   await bridge.listen();
   const timings = {};
@@ -791,8 +654,7 @@ async function main() {
   try {
     // 1. Audio
     let t0 = Date.now();
-    bridge.audioBundle = await bundleAudioBridge();
-    const audio = await renderAudio(bridge, workDir, opts, preset);
+    const audio = await renderAudio(workDir, opts, tables, skySchedule);
     timings.audio = Date.now() - t0;
     const energy = smoothEnergy(audio.env, opts.fps, opts.loop);
     fs.writeFileSync(
@@ -805,10 +667,29 @@ async function main() {
         energy: Array.from(energy, (v) => Number(v.toFixed(4))),
       }),
     );
-    log(`  Audio done in ${fmtSec(timings.audio)} (${audio.chunks} chunk(s), ${(opts.durationSec / (timings.audio / 1000)).toFixed(1)}x real time)`);
+    fs.writeFileSync(path.join(outDir, 'audio-stats.json'), JSON.stringify({ engine: 'SoneDSP C++20 native', ...audio.stats }, null, 2));
+    const st = audio.stats;
+    log(
+      `  Audio done in ${fmtSec(timings.audio)} (DSP ${st.renderSec.toFixed(2)}s, ${st.realtimeX.toFixed(0)}x real time)` +
+        `, peak ${st.peakDb.toFixed(2)} dBFS, RMS ${st.rmsDb.toFixed(1)} dBFS, ${st.faultCount} faults` +
+        (!audio.binaural
+          ? ''
+          : st.deliveryMode === 1
+            ? `, stereo binaural L ${st.leftEarHz.toFixed(1)} Hz / R ${st.rightEarHz.toFixed(1)} Hz`
+            : `, ${preset.hzLabel} quadrature AM delivery on a ${st.leftEarHz.toFixed(1)} Hz carrier`),
+    );
+
+    if (opts.audioOnly) {
+      const flacPath = path.join(outDir, 'audio.flac');
+      const ff = startFfmpeg(['-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', path.join(workDir, 'audio.s16le'), '-c:a', 'flac', flacPath], 'flac');
+      ff.proc.stdin.end();
+      await ff.exited;
+      if (!opts.keepWork) await fs.promises.rm(workDir, { recursive: true, force: true });
+      log(`\n  Done in ${fmtSec(Date.now() - tStart)} (audio only)\n  audio.flac     ${flacPath}\n  envelope.json  ${path.join(outDir, 'envelope.json')}`);
+      return;
+    }
 
     // Shared visual job fields
-    const circadianKeys = ['dawn', 'day', 'golden', 'moonlit'];
     const baseVisual = {
       fps: opts.fps,
       durationSec: opts.durationSec,
@@ -854,15 +735,6 @@ async function main() {
     const videoPath = path.join(outDir, 'video.mp4');
     const audioPath = path.join(workDir, 'audio.s16le');
     const audioIn = ['-f', 's16le', '-ar', String(SAMPLE_RATE), '-ac', '2', '-i', audioPath];
-    let phasePlan = null;
-
-    let skyKeys = pinnedSky ? [pinnedSky] : circadianKeys.slice();
-    let useLong = isLong;
-    if (useLong && !pinnedSky) {
-      if (opts.loop) skyKeys = [...circadianKeys, 'dawn'];
-      const cycles = Math.ceil(opts.durationSec / CYCLE_SEC - 1e-9);
-      if (cycles < skyKeys.length + 1) useLong = false; // too short for one full cycle per phase
-    }
 
     if (!useLong) {
       const frameCount = Math.round(opts.durationSec * opts.fps);
@@ -879,8 +751,7 @@ async function main() {
         onProgress: progressPrinter('Frames', frameCount),
       });
     } else {
-      const { plan } = planPhases(skyKeys, opts.durationSec);
-      phasePlan = plan;
+      const plan = phasePlan;
       const cycleFrames = CYCLE_SEC * opts.fps;
       const uniqueKeys = [...new Set(plan.map((p) => p.key))];
       log(`  Phase plan: ${plan.map((p) => `${p.key} x${p.cycles}`).join(', ')} (cycles of ${CYCLE_SEC}s, xfade ${CYCLE_SEC}s)`);
@@ -1021,7 +892,7 @@ async function main() {
     }
 
     // 4. Metadata
-    const meta = buildMetadata(preset, { ...opts, phasePlan, waveFollowsAudio: !useLong });
+    const meta = buildMetadata(preset, { ...opts, phasePlan, breakMix: audio.breakMix, waveFollowsAudio: !useLong });
     fs.writeFileSync(path.join(outDir, 'metadata.txt'), meta.text);
 
     if (!opts.keepWork) {
