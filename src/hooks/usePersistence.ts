@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { creditedSeconds } from '../audio/sessionPolicy';
 import {
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_PRESETS,
@@ -193,14 +194,12 @@ function computeWeeklyStats(
   }
 
   for (const session of sessions) {
-    const duration = Math.max(0, session.durationSec);
+    const duration = creditedSeconds(session.timerMode, Math.max(0, session.durationSec));
     if (duration > 0) {
       activeDays.add(toLocalDayKey(session.startedAt));
       sessionAllTimeSec += duration;
       sessionAllModeSec[session.mode] += duration;
-      if (duration > maxSessionSec) {
-        maxSessionSec = duration;
-      }
+      maxSessionSec = Math.max(maxSessionSec, session.durationSec);
     }
     if (session.startedAt >= todayStart) {
       sessionTodaySec += duration;
@@ -381,7 +380,9 @@ export function usePersistence(): UsePersistenceResult {
 
   const [ready, setReady] = useState(false);
   const [lastConfig, setLastConfig] = useState<AudioMixConfig>(
-    () => startupHashRef.current ?? cloneMixConfig(MODE_PRESETS.focus),
+    () => startupHashRef.current
+      ? { ...startupHashRef.current, masterVolume: MODE_PRESETS.focus.masterVolume }
+      : cloneMixConfig(MODE_PRESETS.focus),
   );
   const [modeConfigs, setModeConfigsState] = useState<ModeConfigMap>({});
   const [viewMode, setViewModeState] = useState<ViewMode>('sanctuary');
@@ -535,8 +536,9 @@ export function usePersistence(): UsePersistenceResult {
         setModeConfigsState(mergedModes);
 
         // URL #mix= hash has higher priority than saved lastConfig
-        if (!startupHashRef.current && validStored) {
-          setLastConfig(validStored);
+        if (validStored) {
+          const shared = startupHashRef.current;
+          setLastConfig(shared ? { ...shared, masterVolume: validStored.masterVolume } : validStored);
         }
       } finally {
         if (!cancelled) {

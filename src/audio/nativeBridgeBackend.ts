@@ -26,7 +26,7 @@ import {
  * | setOutputRoute         | { route }                                 | setOutputRoute(_:) |
  * | setCircadianPhase      | { phase }                                 | setCircadianPhase(_:) |
  * | setMasterWarmth        | { tilt }                                  | setMasterWarmth(_:) |
- * | setSleepFadeGain       | { gain }                                  | setSleepFadeGain(_:) |
+ * | setSleepFadeGain       | { gain, remainingSec, windowSec }         | setSleepFadeGain |
  * | setSessionAge          | { seconds }                               | setSessionAge(_:) |
  * | setNeuralBypass        | { bypass }                                | setNeuralBypass(_:) |
  * | setSessionArcOverrides | { beatHz, neuralHz, sessionArc }          | setSessionArcOverrides(...) |
@@ -189,8 +189,8 @@ function buildMixPayload(params: DspEngineParams): NativePayload {
   const { mix } = params;
   return {
     ...mix,
-    music: { ...mix.music, palette: params.palette ?? 'auto' },
-    neural: { ...mix.neural, rhythmLock: Boolean(params.neuralRhythmLock) },
+    music: { ...mix.music, palette: params.palette ?? mix.music.palette ?? 'auto' },
+    neural: { ...mix.neural, rhythmLock: Boolean(params.neuralRhythmLock ?? mix.neural.rhythmLock) },
   };
 }
 
@@ -239,6 +239,15 @@ export class NativeBridgeBackend implements DspBackend {
 
   constructor() {
     this.registerBridge();
+  }
+
+  // A new web process can join an existing AVAudioEngine session. Seed the
+  // diff baseline without sending start, changing the mix, or resetting its age.
+  adoptPlayback(params: DspEngineParams): void {
+    if (this.disposed || this.params) return;
+    this.params = { ...params, isPlaying: true };
+    this.lastMixJson = JSON.stringify(buildMixPayload(params));
+    this.lastArcJson = JSON.stringify(this.arcPayload(params));
   }
 
   async start(params: DspEngineParams): Promise<void> {
@@ -390,6 +399,14 @@ export class NativeBridgeBackend implements DspBackend {
     }
   }
 
+  private arcPayload(params: DspEngineParams) {
+    return {
+      beatHz: positiveHzOrNull(params.arcBeatHz),
+      neuralHz: positiveHzOrNull(params.arcNeuralHz),
+      sessionArc: params.sessionArc ?? null,
+    };
+  }
+
   /** Queues a coalesced action for each field that changed. */
   private enqueueDiff(prev: DspEngineParams | null, next: DspEngineParams): void {
     const mixPayload = buildMixPayload(next);
@@ -408,8 +425,13 @@ export class NativeBridgeBackend implements DspBackend {
     if (!prev || prev.masterWarmth !== next.masterWarmth) {
       this.queue('setMasterWarmth', { tilt: next.masterWarmth });
     }
-    if (!prev || prev.sleepFadeGain !== next.sleepFadeGain) {
-      this.queue('setSleepFadeGain', { gain: next.sleepFadeGain });
+    if (!prev || prev.sleepFadeGain !== next.sleepFadeGain ||
+        prev.sleepRemainingSec !== next.sleepRemainingSec || prev.sleepWindowSec !== next.sleepWindowSec) {
+      this.queue('setSleepFadeGain', {
+        gain: next.sleepFadeGain,
+        remainingSec: next.sleepRemainingSec ?? 0,
+        windowSec: next.sleepWindowSec ?? 0,
+      });
     }
     if (!prev || prev.sessionAgeSec !== next.sessionAgeSec) {
       this.queue('setSessionAge', { seconds: next.sessionAgeSec });
@@ -418,11 +440,7 @@ export class NativeBridgeBackend implements DspBackend {
       this.queue('setNeuralBypass', { bypass: Boolean(next.neuralBypass) });
     }
 
-    const arcPayload = {
-      beatHz: positiveHzOrNull(next.arcBeatHz),
-      neuralHz: positiveHzOrNull(next.arcNeuralHz),
-      sessionArc: next.sessionArc ?? null,
-    };
+    const arcPayload = this.arcPayload(next);
     const arcJson = JSON.stringify(arcPayload);
     if (arcJson !== this.lastArcJson) {
       this.lastArcJson = arcJson;

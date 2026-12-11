@@ -7,6 +7,8 @@ import {
   type AtmosphereVoiceSculpt,
   type AudioMixConfig,
   type BinauralToneStyle,
+  type BinauralDeliveryMode,
+  type EnsemblePalette,
   type FocusSessionRecord,
   type LofiGrooveSetting,
   type LofiTimbreSetting,
@@ -64,7 +66,13 @@ const VALID_AMBIENT_CHAPTERS: readonly AmbientChapterSetting[] = [
   'fifths-shimmer',
   'deep-sub-ocean',
   'crystalline-pulse',
+  'felt-piano',
 ];
+
+const PALETTES: readonly EnsemblePalette[] = [
+  'auto', 'tide', 'felt', 'hearth', 'lattice', 'ember', 'halo', 'nocturne',
+];
+const DELIVERIES: readonly BinauralDeliveryMode[] = ['auto', 'binaural', 'isochronic'];
 
 const HASH_PREFIX = '#mix=';
 const BACKUP_SCHEMA = 'openbrain-backup';
@@ -195,6 +203,7 @@ function sanitizeNoiseTone(
   }
 
   return {
+    meander: readBoolean(raw.meander, base.meander ?? false),
     warmth: roundTo(readClampedNumber(raw.warmth, 0, 1, base.warmth), 3),
     motion: roundTo(readClampedNumber(raw.motion, 0, 1, base.motion), 3),
     perSound,
@@ -237,6 +246,9 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
     ),
     music: {
       source,
+      palette:
+        PALETTES.find((value) => value === musicRaw.palette) ??
+        base.music.palette ?? 'auto',
       hybridBalance: roundTo(
         readClampedNumber(
           musicRaw.hybridBalance,
@@ -277,6 +289,9 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
         : (base.music.ambientChapter ?? 'auto'),
     },
     binaural: {
+      deliveryMode:
+        DELIVERIES.find((value) => value === binauralRaw.deliveryMode) ??
+        base.binaural.deliveryMode ?? 'auto',
       enabled: readBoolean(binauralRaw.enabled, base.binaural.enabled),
       beatHz: roundTo(
         readClampedNumber(binauralRaw.beatHz, 1, 45, base.binaural.beatHz),
@@ -304,6 +319,7 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
       ),
     },
     neural: {
+      rhythmLock: readBoolean(neuralRaw.rhythmLock, base.neural.rhythmLock ?? false),
       enabled: readBoolean(neuralRaw.enabled, base.neural.enabled),
       modRateHz: roundTo(
         readClampedNumber(neuralRaw.modRateHz, 1, 40, base.neural.modRateHz),
@@ -655,6 +671,7 @@ type CompactNoiseTone = [
   number,
   number,
   Partial<Record<AtmosphereKey, [number | null, number | null]>>?,
+  (0 | 1)?,
 ];
 
 interface CompactMixPayload {
@@ -673,9 +690,10 @@ interface CompactMixPayload {
     LofiTimbreSetting?,
     (0 | 1)?,
     AmbientChapterSetting?,
+    EnsemblePalette?,
   ];
-  bi: [0 | 1, number, number, 0 | 1, number, ('p' | 'v')?];
-  ne: [0 | 1, number, number, 0 | 1];
+  bi: [0 | 1, number, number, 0 | 1, number, ('p' | 'v')?, BinauralDeliveryMode?];
+  ne: [0 | 1, number, number, 0 | 1, (0 | 1)?];
   no: [
     number,
     number,
@@ -693,7 +711,7 @@ interface CompactMixPayload {
 
 function encodeCompactNoiseTone(
   raw?: NoiseToneConfig,
-): CompactNoiseTone | undefined {
+): CompactNoiseTone {
   const nt = cloneNoiseTone(raw);
   const warmth = roundTo(clamp(nt.warmth, 0, 1), 3);
   const motion = roundTo(clamp(nt.motion, 0, 1), 3);
@@ -701,7 +719,6 @@ function encodeCompactNoiseTone(
   const perSoundCompact: Partial<
     Record<AtmosphereKey, [number | null, number | null]>
   > = {};
-  let hasPerSound = false;
 
   for (const key of ATMOSPHERE_KEYS) {
     const entry = nt.perSound[key];
@@ -710,24 +727,11 @@ function encodeCompactNoiseTone(
       entry.tone !== undefined ? roundTo(clamp(entry.tone, 0, 1), 3) : null;
     const mo =
       entry.motion !== undefined ? roundTo(clamp(entry.motion, 0, 1), 3) : null;
-    const tNonDefault = t !== null && Math.abs(t - 0.5) > 0.005;
-    const mNonDefault = mo !== null && Math.abs(mo - 0.5) > 0.005;
-    if (tNonDefault || mNonDefault) {
-      perSoundCompact[key] = [
-        tNonDefault ? t : null,
-        mNonDefault ? mo : null,
-      ];
-      hasPerSound = true;
-    }
+    if (t !== null || mo !== null) perSoundCompact[key] = [t, mo];
   }
 
-  const masterNonDefault =
-    Math.abs(warmth - 0.5) > 0.005 || Math.abs(motion - 0.5) > 0.005;
-  if (!masterNonDefault && !hasPerSound) {
-    return undefined;
-  }
-
-  return hasPerSound ? [warmth, motion, perSoundCompact] : [warmth, motion];
+  // Even neutral values can override non-neutral defaults for this mode.
+  return [warmth, motion, perSoundCompact, nt.meander ? 1 : 0];
 }
 
 function decodeCompactNoiseTone(raw: unknown): NoiseToneConfig | undefined {
@@ -754,6 +758,7 @@ function decodeCompactNoiseTone(raw: unknown): NoiseToneConfig | undefined {
     }
   }
   return sanitizeNoiseTone({
+    meander: raw[3] === 1,
     warmth: raw[0],
     motion: raw[1],
     perSound,
@@ -778,6 +783,7 @@ function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
       config.music.lofiTimbre,
       config.music.melodyEnabled ? 1 : 0,
       config.music.ambientChapter,
+      config.music.palette,
     ],
     bi: [
       config.binaural.enabled ? 1 : 0,
@@ -786,12 +792,14 @@ function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
       config.binaural.harmonicLock ? 1 : 0,
       roundTo(clamp(config.binaural.volume, 0, 1), 3),
       config.binaural.toneStyle === 'pure' ? 'p' : 'v',
+      config.binaural.deliveryMode,
     ],
     ne: [
       config.neural.enabled ? 1 : 0,
       roundTo(clamp(config.neural.modRateHz, 1, 40), 1),
       roundTo(clamp(config.neural.depth, 0, 1), 3),
       config.neural.spatialMotion ? 1 : 0,
+      config.neural.rhythmLock ? 1 : 0,
     ],
     no: [
       roundTo(clamp(config.noise.brown, 0, 1), 3),
@@ -805,7 +813,7 @@ function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
       roundTo(clamp(config.noise.thunder, 0, 1), 3),
       roundTo(clamp(config.noise.bowl, 0, 1), 3),
     ],
-    ...(nt ? { nt } : {}),
+    nt,
   };
 }
 
@@ -855,6 +863,7 @@ function fromCompactPayload(raw: unknown): AudioMixConfig | null {
       lofiTimbre: mu[8],
       melodyEnabled: mu[9] === undefined ? true : Boolean(mu[9]),
       ambientChapter: mu[10],
+      palette: mu[11],
     },
     binaural: {
       enabled: Boolean(bi[0]),
@@ -863,12 +872,14 @@ function fromCompactPayload(raw: unknown): AudioMixConfig | null {
       harmonicLock: Boolean(bi[3]),
       toneStyle: decodeCompactToneStyle(bi[5]),
       volume: bi[4],
+      deliveryMode: bi[6],
     },
     neural: {
       enabled: Boolean(ne[0]),
       modRateHz: ne[1],
       depth: ne[2],
       spatialMotion: Boolean(ne[3]),
+      rhythmLock: ne[4] === 1,
     },
     noise: {
       brown: no[0],

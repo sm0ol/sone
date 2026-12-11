@@ -2,36 +2,46 @@ name: CI
 
 on:
   push:
-    branches: ['main']
+    branches: [main]
   pull_request:
-    branches: ['main']
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Typecheck & Build
-    runs-on: ubuntu-latest
+  web:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
         with:
           version: 11
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck & Build PWA
-        run: pnpm run build
+      - run: pnpm install --frozen-lockfile
+      - name: Test shipped WASM and mix persistence
+        run: pnpm test
+      - run: pnpm build
+      - name: Compile the shared core from source
+        env:
+          SONE_WASM_CLANG: /usr/bin/clang++-18
+          SONE_WASM_LD: /usr/bin/wasm-ld-18
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-18 lld-18
+          pnpm dsp:wasm
+      - name: Test rebuilt WASM and compare with native audio
+        run: |
+          pnpm test
+          pnpm dsp:verify --quick

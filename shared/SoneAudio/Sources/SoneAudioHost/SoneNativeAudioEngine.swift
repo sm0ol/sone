@@ -15,6 +15,7 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
 
     /// The host delivers web bridge updates on the main actor.
     @MainActor public var onTelemetry: ((SoneTelemetryPayload) -> Void)?
+    @MainActor public var onSleepComplete: (() -> Void)?
     @MainActor public var onScopeFrame: ((String) -> Void)?
 
     private static let scopeFrames = Int(SONE_DSP_SCOPE_FRAMES)
@@ -31,6 +32,8 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
     private var settings = SonePlaybackSettings()
     private var sessionArc: SoneTelemetryPayload.SessionArc?
     private var hostVisible = true
+    private var sleepTimer: DispatchSourceTimer?
+    private var sleepDeadline: DispatchTime?
     private var idleTimer: DispatchSourceTimer?
     private var fadeDeadline = DispatchTime.now()
     private var cueDeadline = DispatchTime.now()
@@ -83,11 +86,13 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
     public func start(completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
         enqueue {
             $0.settings.isPlaying = true
+            if $0.sleepTimer == nil { $0.scheduleSleepStop() }
             $0.cancelIdleStop()
             $0.publishConfig()
             $0.startGraphIfNeeded()
             let started = $0.audioEngine.isRunning
             if !started {
+                $0.pauseSleepStop()
                 $0.settings.isPlaying = false
                 $0.publishConfig()
             }
@@ -100,6 +105,7 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
 
     public func stop() {
         enqueue {
+            $0.pauseSleepStop()
             if $0.settings.isPlaying {
                 $0.settings.isPlaying = false
                 $0.fadeDeadline = .now() + .milliseconds(350)
@@ -116,6 +122,7 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
         onControlQueue {
             guard dsp != nil else { return }
             settings.isPlaying = false
+            pauseSleepStop()
             fadeDeadline = .now()
             cueDeadline = .now()
             publishConfig()
@@ -224,12 +231,53 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
         }
     }
 
-    public func setSleepFadeGain(_ gain: Float) {
-        guard gain.isFinite else { return }
+    public func setSleepFadeGain(_ gain: Float, remainingSec: Float = 0, windowSec: Float = 0) {
+        guard gain.isFinite, remainingSec.isFinite, windowSec.isFinite else { return }
         enqueue {
             $0.settings.sleepFadeGain = min(1, max(0, gain))
+            $0.settings.sleepRemainingSec = min(10800, max(0, remainingSec))
+            $0.settings.sleepWindowSec = min(180, max(0, windowSec))
             $0.publishConfig()
+            $0.scheduleSleepStop()
         }
+    }
+
+    // Interruptions can pause and resume entirely while the web view is asleep.
+    private func pauseSleepStop() {
+        if let deadline = sleepDeadline {
+            let now = DispatchTime.now().uptimeNanoseconds
+            let end = deadline.uptimeNanoseconds
+            settings.sleepRemainingSec = end > now ? Float(end - now) / 1_000_000_000 : 0
+        }
+        sleepTimer?.cancel()
+        sleepTimer = nil
+        sleepDeadline = nil
+    }
+
+    // The DSP renders the fade. Release the graph even if the web view is suspended.
+    private func scheduleSleepStop() {
+        sleepTimer?.cancel()
+        sleepTimer = nil
+        sleepDeadline = nil
+        guard settings.isPlaying, settings.sleepWindowSec > 0 else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        let deadline = DispatchTime.now() + Double(settings.sleepRemainingSec)
+        sleepDeadline = deadline
+        timer.schedule(deadline: deadline)
+        timer.setEventHandler { [weak self] in
+            guard let self, self.settings.isPlaying, self.sleepDeadline == deadline else { return }
+            self.pauseSleepStop()
+            self.settings.sleepFadeGain = 0
+            self.settings.sleepRemainingSec = 0
+            self.settings.sleepWindowSec = 0
+            self.settings.isPlaying = false
+            self.publishConfig()
+            self.updatePolling()
+            self.scheduleIdleStop()
+            DispatchQueue.main.async { [weak self] in self?.onSleepComplete?() }
+        }
+        sleepTimer = timer
+        timer.activate()
     }
 
     public func setSessionAge(_ seconds: Float) {
@@ -472,6 +520,7 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
         removeConfigurationObserver()
 
         settings.isPlaying = false
+        sleepTimer?.cancel()
         cancelIdleStop()
         pollTimer?.cancel()
         pollTimer = nil

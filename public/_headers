@@ -20,6 +20,6 @@
   Cache-Control: public, max-age=86400
 /audio/*.wasm
   Content-Type: application/wasm
-  Cache-Control: public, max-age=86400
+  Cache-Control: no-cache
 /audio/*.js
-  Cache-Control: public, max-age=86400
+  Cache-Control: no-cache

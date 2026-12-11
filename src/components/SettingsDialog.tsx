@@ -628,7 +628,7 @@ export function SettingsDialog({
               Headphones vs. Speakers
             </span>
             <p className="m-0 font-display text-[14px] leading-relaxed text-[var(--ink-muted)]">
-              Binaural tones send a slightly different pitch to each ear, so they need headphones. On speakers, Sone automatically switches to a gentle rhythmic pulse that works cleanly in open air.
+              Binaural tones send a slightly different pitch to each ear, so they need headphones. Auto uses a gentle pulse on known speaker outputs. In a browser, choose Speakers or select Pulse in the Lab.
             </p>
           </div>
 

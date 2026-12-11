@@ -92,3 +92,4 @@ WebAssembly.compile(bytes).then((mod) => {
 NODE
 
 rm -rf "$BUILD_DIR"
+node "$ROOT_DIR/scripts/check-wasm.mjs" --write

@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define SONE_DSP_ABI_VERSION 1u
+#define SONE_DSP_ABI_VERSION 2u
 #define SONE_DSP_MAX_ATMOSPHERES 10u
 #define SONE_DSP_SCOPE_FRAMES 512u
 #define SONE_DSP_MAX_BLOCK_FRAMES 1024u
@@ -157,6 +157,8 @@ typedef struct SoneEngineConfig {
     int32_t is_playing;            /* 0 = paused/faded out, 1 = playing */
     float master_volume;           /* 0..1 */
     float sleep_fade_gain;         /* 0..1 */
+    float sleep_remaining_sec;     /* Host countdown snapshot */
+    float sleep_window_sec;        /* 0 disables the audio-clock countdown */
     float master_warmth_tilt;      /* -1 (Warm) .. 0 .. +1 (Crisp) */
     int32_t output_route;          /* SoneOutputRoute */
     int32_t circadian_phase;       /* SoneCircadianPhase */

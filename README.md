@@ -48,6 +48,31 @@ Build the web app:
 pnpm build
 ```
 
+## Testing
+
+Use Node 24 and pnpm 11. Run `pnpm hooks:install` once per clone to enable the
+tracked pre-push hook. This sets the repository's local Git hooks path to
+`.githooks`. If you already have custom hooks, integrate `pnpm check` into them instead.
+
+- `pnpm check` typechecks the app and runs the fast persistence, timer and shipped WASM regressions. No browser or audio device is required.
+- `pnpm dsp:wasm` rebuilds the shared engine with LLVM and LLD. Include the updated WASM and `scripts/wasm.sha256` with DSP changes.
+- `pnpm dsp:verify --quick` builds a native renderer with Clang and compares it with WASM. It also checks channel separation, beat frequency, spectral warming and speaker filtering.
+- `pnpm dsp:verify` adds a ten-minute offline render using the bundled recordings. This and the following checks require FFmpeg.
+- `pnpm dsp:eval` measures 15 mixes. Add `--random` to vary seeds. Renders stay in the ignored `scripts/audio-eval/out/` directory.
+- `pnpm dsp:soak` renders eight hours of audio offline in fixed-size blocks. It checks silence, clipping, DSP faults and peak memory growth without saving a WAV. Use `pnpm dsp:soak 120 42` for a two-minute smoke test with seed 42.
+
+On pull requests to main and pushes to main, GitHub Actions tests both the shipped
+and rebuilt WASM and builds the PWA. Audio changes run native benchmarks. Apple
+and bridge changes run unsigned Apple builds and widget tests. The weekly Audio
+workflow runs randomized benchmarks and the eight-hour render. The same checks
+can be started from Actions with the overnight option. Jobs use standard runners,
+skip private repositories and upload no artifacts or caches.
+
+Before release, check a timed Pure session on an iPhone with the screen locked.
+Try holding the timer, resuming from the headset, reconnecting Bluetooth and
+taking a call. Confirm that the same recording returns, the widget and lock
+screen agree, and sleep playback ends quietly.
+
 ## Native Apple builds and video studio
 
 ```bash

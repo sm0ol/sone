@@ -308,8 +308,12 @@ public:
         sr = audio_rate(rate);
         rng.seed(seed, 0x666f6c65);
     }
-    void trigger_chime(int kind, float master_volume) {
-        float gain = .7f * .45f * maxf(.35f, unit_param(master_volume));
+    void silence() {
+        for (auto &v : voices) v.age = v.length;
+        any_active = false;
+    }
+    void trigger_chime(int kind) {
+        constexpr float gain = .7f * .45f;
         if (kind == SONE_CHIME_BREAK_END) {
             bowl(440, .85f * gain, .02f, 2.7f, -.18f);
             bowl(659.25f, .78f * gain, .26f, 3.1f, .18f);
@@ -318,11 +322,8 @@ public:
             bowl(264, .48f * gain, .08f, 4.1f, -.1f);
         }
     }
-    void trigger_foley(int kind, float master_volume) {
-        float vol = unit_param(master_volume);
-        if (vol < .02f)
-            return;
-        float g = .7f * pow_f(vol, 1.05f);
+    void trigger_foley(int kind) {
+        constexpr float g = .7f;
         switch (kind) {
         case SONE_FOLEY_MODE:
             paper(1450, 1640, 1.45f, .132f * g, .007f, .034f);

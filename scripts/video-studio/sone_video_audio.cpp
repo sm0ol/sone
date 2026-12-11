@@ -10,7 +10,7 @@
  *
  * render-video.mjs writes the job file. Every SoneEngineConfig in it comes
  * from the app's own packEngineConfig() (src/audio/wasmConfigPack.ts) as the
- * 71-float packed layout, and is unpacked here exactly like
+ * 73-float packed layout, and is unpacked here exactly like
  * wasm_commit_packed_config() in sone_wasm_exports.cpp.
  *
  * Job file (one directive per line, '#' starts a comment):
@@ -26,8 +26,8 @@
  *   require_samples <0|1>         fail if the music kit did not load
  *   pcm_out <path>                s16le output
  *   env_out <path>                float32 RMS envelope output
- *   config <71 floats>            initial packed config
- *   event <render_frame> config <71 floats>
+ *   config <73 floats>            initial packed config
+ *   event <render_frame> config <73 floats>
  *   event <render_frame> chime <kind>
  *
  * Render frames count from the first rendered sample (warm-up included).
@@ -48,7 +48,7 @@
 
 namespace {
 
-constexpr int kPackedConfigLength = 71;
+constexpr int kPackedConfigLength = 73;
 /* Soft knee from -1 dBFS that never passes -0.5 dBFS, so AAC overshoot stays
  * under -0.1 dBFS. The engine's own limiter holds -1 dBTP, so this only
  * rounds loop-crossfade sums of two uncorrelated signals. */
@@ -139,6 +139,8 @@ SoneEngineConfig unpack_config(const float* p) {
     cfg.noise_meander = static_cast<int32_t>(p[48]);
     cfg.palette = static_cast<int32_t>(p[69]);
     cfg.neural_rhythm_lock = static_cast<int32_t>(p[70]);
+    cfg.sleep_remaining_sec = p[71];
+    cfg.sleep_window_sec = p[72];
     return cfg;
 }
 
@@ -146,7 +148,7 @@ void read_floats(char*& cursor, float* out, int n, const char* what) {
     for (int i = 0; i < n; ++i) {
         char* end = nullptr;
         out[i] = strtof(cursor, &end);
-        if (end == cursor) die("job file: %s needs 71 packed floats", what);
+        if (end == cursor) die("job file: %s needs 73 packed floats", what);
         cursor = end;
     }
 }

@@ -211,7 +211,7 @@ export const SONE_STATUS = {
   abiMismatch: 3,
 } as const;
 
-export const SONE_DSP_ABI_VERSION = 1;
+export const SONE_DSP_ABI_VERSION = 2;
 export const SONE_DSP_SCOPE_FRAMES = 512;
 export const SONE_DSP_MAX_BLOCK_FRAMES = 1024;
 
@@ -232,6 +232,8 @@ export interface DspEngineParams {
   masterWarmth: number;
   /** 0..1 sleep fade multiplier. 1 = normal. */
   sleepFadeGain: number;
+  sleepRemainingSec?: number;
+  sleepWindowSec?: number;
   /** Continuous playback age in seconds. */
   sessionAgeSec: number;
   /** True when the user picked a key; false lets the engine roam all 12 keys. */
@@ -280,10 +282,10 @@ export interface DspTelemetry {
 }
 
 // ---------------------------------------------------------------------------
-// Packed config (indices 0..70)
+// Packed config (indices 0..72)
 // ---------------------------------------------------------------------------
 
-export const PACKED_CONFIG_LENGTH = 71;
+export const PACKED_CONFIG_LENGTH = 73;
 
 export const PACKED_CONFIG_INDEX = {
   mode: 0,
@@ -333,6 +335,8 @@ export const PACKED_CONFIG_INDEX = {
   atmosMotion: 59,
   palette: 69,
   neuralRhythmLock: 70,
+  sleepRemainingSec: 71,
+  sleepWindowSec: 72,
 } as const;
 
 function num(value: unknown, fallback: number): number {
@@ -359,7 +363,7 @@ function override(value: number | null | undefined): number {
 }
 
 /**
- * Packs the engine parameters into the 71-float layout that
+ * Packs the engine parameters into the 73-float layout that
  * `wasm_commit_packed_config()` reads. `wasm_commit_packed_config()` sets every
  * field, so this function writes every index (no stale values remain).
  *
@@ -382,6 +386,8 @@ export function packEngineConfig(
   out[I.isPlaying] = flag(params.isPlaying);
   out[I.masterVolume] = num(mix.masterVolume, 0.78);
   out[I.sleepFadeGain] = num(params.sleepFadeGain, 1);
+  out[I.sleepRemainingSec] = num(params.sleepRemainingSec, 0);
+  out[I.sleepWindowSec] = num(params.sleepWindowSec, 0);
   out[I.masterWarmthTilt] = num(params.masterWarmth, 0);
   out[I.outputRoute] = enumValue(SONE_ROUTE, params.outputRoute, SONE_ROUTE.auto);
   out[I.circadianPhase] = enumValue(SONE_CIRCADIAN, params.circadianPhase, SONE_CIRCADIAN.day);
@@ -429,8 +435,8 @@ export function packEngineConfig(
   out[I.noiseMotion] = num(tone.motion, DEFAULT_NOISE_TONE.motion);
   out[I.noiseMeander] = flag(tone.meander);
 
-  out[I.palette] = enumValue(SONE_PALETTE, params.palette, SONE_PALETTE.auto);
-  out[I.neuralRhythmLock] = flag(params.neuralRhythmLock);
+  out[I.palette] = enumValue(SONE_PALETTE, params.palette ?? music.palette, SONE_PALETTE.auto);
+  out[I.neuralRhythmLock] = flag(params.neuralRhythmLock ?? neural.rhythmLock);
 
   return out;
 }

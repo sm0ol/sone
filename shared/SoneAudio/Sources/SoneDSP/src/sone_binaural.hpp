@@ -84,13 +84,8 @@ public:
                        route == SONE_ROUTE_SPEAKERS;
         float raw_beat = c.arc_beat_override_hz > 0 ? c.arc_beat_override_hz : c.binaural_beat_hz;
         float clamped_beat = clampf(sanitize_f32(raw_beat, 10), 1, 45);
-        // D7 fix: in Velvet Auto mode on headphones, Gamma (> 26 Hz) smoothly uses 90-deg
-        // quadrature AM delivery so Lucid 40 Hz avoids a dissonant minor-third ear pitch split.
-        bool auto_gamma_am = c.binaural_delivery == SONE_DELIVERY_AUTO && !speaker &&
-                             velvet_style && clamped_beat > 26.0f;
         speaker_pulse = c.binaural_delivery == SONE_DELIVERY_ISOCHRONIC ||
-                        (c.binaural_delivery == SONE_DELIVERY_AUTO && speaker) ||
-                        auto_gamma_am;
+                        (c.binaural_delivery == SONE_DELIVERY_AUTO && speaker);
         float stamp = clampf(sanitize_f32(c.session_age_sec), 0, 1e9f);
         if (stamp != last_age) {
             age = stamp;

@@ -238,8 +238,9 @@ export function SanctuaryView({
   const depthValue = getContinuousDepth(config);
   const timerChip = getTimerChipValue(timerState);
   const isTimed = timerState.mode !== 'infinite';
-  const isPomodoro = !isPureMode && timerState.mode === 'pomodoro';
+  const isPomodoro = timerState.mode === 'pomodoro';
   const isCountdown = timerState.mode === 'countdown';
+  const sleepActive = isCountdown && sleepFadeEnabled;
   const isHeldVisual =
     timerHeld ||
     (isPlaying && !timerState.isRunning && timerState.progress > 0);
@@ -327,6 +328,7 @@ export function SanctuaryView({
     }
     const mins = Number(val);
     if (!Number.isFinite(mins)) return;
+    if (isPureMode && isPomodoro) onTimerModeChange('countdown');
     onDurationChange(mins);
   };
 
@@ -530,11 +532,11 @@ export function SanctuaryView({
             <ConcentricPlaySeal
               isPlaying={isPlaying}
               mode={config.mode}
-              timerMode={isPureMode ? 'infinite' : timerState.mode}
+              timerMode={timerState.mode}
               timerPhase={timerState.phase}
-              timerRunning={!isPureMode && timerState.isRunning}
-              timerHeld={!isPureMode && timerHeld}
-              progress={isPureMode ? 0 : timerState.progress}
+              timerRunning={timerState.isRunning}
+              timerHeld={timerHeld}
+              progress={timerState.progress}
               onTogglePlay={onTogglePlay}
             />
 
@@ -750,18 +752,15 @@ export function SanctuaryView({
             {isPureMode ? (
               <button
                 type="button"
-                aria-pressed={sleepFadeEnabled}
+                aria-pressed={sleepActive}
                 onClick={() => {
-                  const next = !sleepFadeEnabled;
+                  const next = !sleepActive;
                   onToggleSleepFade?.(next);
-                  if (next && timerState.mode === 'infinite') {
-                    onDurationChange(50);
-                    onTimerModeChange('countdown');
-                  }
+                  if (next && !isCountdown) handleTimerChip('50');
                 }}
                 title="Silently fade out over the final minutes with no wake-up chime"
                 className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer ${
-                  sleepFadeEnabled
+                  sleepActive
                     ? 'text-[var(--accent)] font-bold'
                     : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
@@ -769,7 +768,7 @@ export function SanctuaryView({
                 <span
                   aria-hidden="true"
                   className={`w-[6px] h-[6px] rounded-full border transition-colors ${
-                    sleepFadeEnabled
+                    sleepActive
                       ? 'border-[var(--accent)] bg-[var(--accent)]'
                       : 'border-[var(--ink-faint)] bg-transparent'
                   }`}

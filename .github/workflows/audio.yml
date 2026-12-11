@@ -1,0 +1,57 @@
+name: Audio
+
+on:
+  push:
+    branches: [main]
+    paths: &audio
+      - 'shared/SoneAudio/**'
+      - 'src/audio/**'
+      - 'src/types/audio.ts'
+      - 'src/hooks/useAudioEngine.ts'
+      - 'public/audio/**'
+      - 'public/samples/**'
+      - 'scripts/audio-eval/**'
+      - 'scripts/build-wasm.sh'
+      - '.github/workflows/audio.yml'
+  pull_request:
+    branches: [main]
+    paths: *audio
+  schedule:
+    - cron: '37 6 * * 0'
+  workflow_dispatch:
+    inputs:
+      overnight:
+        description: Run randomized scenarios and the eight-hour offline render
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audio-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install native audio tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang ffmpeg
+      - name: Verify parity, signal quality and ten-minute stability
+        run: node scripts/audio-eval/verify-core.mjs
+      - name: Measure loudness, peaks and spectral balance
+        run: node scripts/audio-eval/run-native-eval.mjs ${{ (github.event_name == 'schedule' || inputs.overnight) && '--random' || '' }}
+      - name: Stream eight hours of real-sample audio and check memory growth
+        if: github.event_name == 'schedule' || inputs.overnight
+        run: node scripts/audio-eval/soak-native.mjs

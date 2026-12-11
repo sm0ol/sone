@@ -44,9 +44,15 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
         }
     }
 
+    /// Reissue a timeline after a long absence even when continuous playback
+    /// has no timer ticks. Short foreground switches keep their existing timeline.
+    func needsRefresh(comparedTo stored: SoneWidgetSnapshot) -> Bool {
+        isMeaningfullyDifferent(from: stored) || updatedAt.timeIntervalSince(stored.updatedAt) >= 3600
+    }
+
     /// Clean compact readout for paused/poised widget timer badge (e.g. "25m", "90m", "∞").
     var staticTimerLabel: String {
-        if mode == "pure" || timerMode == "infinite" {
+        if timerMode == "infinite" {
             return "∞"
         }
         let mins = max(1, timerMinutes)
@@ -57,7 +63,6 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
     var activeCountdownTarget: Date? {
         guard isPlaying,
               timerRunning,
-              mode != "pure",
               timerMode != "infinite",
               let end = timerEndDate,
               end > Date() else {
@@ -66,17 +71,21 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
         return end
     }
 
+    // A stale Pause button must never start music that already stopped.
+    var playbackActionURL: URL {
+        URL(string: isPlaying ? "sone-action://pause" : "sone-action://play")!
+    }
+
     /// Deep-link URL matching the currently synced timer configuration.
     var timerActionURL: URL {
-        let safeMode = (mode == "pure") ? "focus" : mode
         if timerMode == "countdown" {
             let mins = max(1, timerMinutes)
-            return URL(string: "sone-action://play?mode=\(safeMode)&timer=countdown&minutes=\(mins)")!
+            return URL(string: "sone-action://play?mode=\(mode)&timer=countdown&minutes=\(mins)")!
         } else if timerMode == "pomodoro" {
             let mins = max(1, timerMinutes)
-            return URL(string: "sone-action://play?mode=\(safeMode)&timer=pomodoro&minutes=\(mins)")!
+            return URL(string: "sone-action://play?mode=\(mode)&timer=pomodoro&minutes=\(mins)")!
         } else {
-            return URL(string: "sone-action://play?mode=\(safeMode)&timer=infinite")!
+            return URL(string: "sone-action://play?mode=\(mode)&timer=infinite")!
         }
     }
 }

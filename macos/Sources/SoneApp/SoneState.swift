@@ -76,7 +76,7 @@ final class SoneState: ObservableObject {
     }
 
     var isTimedActive: Bool {
-        mode != .pure && timerMode != "infinite" && timerTotalSec > 0
+        timerMode != "infinite" && timerTotalSec > 0
     }
 
     var timerProgress: Double {

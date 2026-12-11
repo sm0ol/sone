@@ -14,6 +14,8 @@ import {
 } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { audioEngine } from './audio/engine';
+import { sleepEnvelope } from './audio/sleepEnvelope';
+import { completionAction, followsPlayback, STANDARD_SEAL_GOAL_SEC } from './audio/sessionPolicy';
 import { BinauralPanel } from './components/BinauralPanel';
 import { BinauralVisualizer } from './components/BinauralVisualizer';
 import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
@@ -58,7 +60,7 @@ import {
   normalizePathname,
   type SeoRouteDef,
 } from './routes/seoRoutes';
-import { encodeMixToHash } from './storage/durability';
+import { encodeMixToHash, sanitizeAudioMixConfig } from './storage/durability';
 import {
   areSyncSnapshotsEquivalent,
   generateSyncPhrase,
@@ -719,13 +721,11 @@ export function App() {
 
   const handleTimerComplete = useCallback(
     (info: TimerCompletionInfo) => {
-      const isSleepFade =
-        info.mode === 'countdown' && sleepFadeEnabledRef.current;
-
-      if (isSleepFade) {
+      const action = completionAction(info.mode, sleepFadeEnabledRef.current);
+      if (action === 'stop') {
         // Silent Bedside Sleep completion: zero chime, zero notification buzz, smooth pause into rest
         stopAudioRef.current();
-      } else {
+      } else if (action === 'alert') {
         postNativeHaptic('success');
         if (info.mode !== 'pomodoro') {
           triggerChimeRef.current(
@@ -741,7 +741,7 @@ export function App() {
         const mins = Math.max(1, Math.round(info.durationSec / 60));
 
         setFreshStampKey(now);
-        if (!isSleepFade) {
+        if (action === 'alert') {
           triggerUiFoley('stamp');
           showToast(`Session stamped  ${mins}m ${MODE_META[cfg.mode].name}`);
 
@@ -846,7 +846,7 @@ export function App() {
     postNativeHaptic('seal');
     if (!isPlayingRef.current) {
       void audioTogglePlay();
-      if (timerStateRef.current.mode !== 'infinite' && !timerHeldRef.current) {
+      if (followsPlayback(timerStateRef.current.mode, timerHeldRef.current)) {
         timerStart();
       }
     } else {
@@ -870,7 +870,6 @@ export function App() {
 
     recordStretchStarted();
     let lastTickMs = Date.now();
-    const STANDARD_SEAL_GOAL_SEC = 1500; // 25 minutes per Forest Standard Seal
 
     const intervalId = window.setInterval(() => {
       const now = Date.now();
@@ -906,28 +905,10 @@ export function App() {
           // Ignore storage quota errors
         }
 
-        // Progressive tier duration: Chain 1 = 25m (Tier I), Chain 2 = 50m (Tier II), Chain 3+ = 75m+ (Tier III)
-        const sealDurationSec = nextChain * STANDARD_SEAL_GOAL_SEC;
-        const tierName =
-          nextChain >= 3 ? 'Tier III' : nextChain === 2 ? 'Tier II' : 'Standard';
-        const mins = Math.round(sealDurationSec / 60);
-        const waveSignature = waveSnapshotRef.current?.();
-
-        postNativeHaptic('success');
-        setFreshStampKey(now);
-        triggerUiFoley('stamp');
-        showToast(`${tierName} seal pressed  ${mins}m ${MODE_META[cfg.mode].name}`);
-
-        void logSessionRef.current({
-          mode: cfg.mode,
-          source: cfg.music.source,
-          binauralHz: cfg.binaural.enabled ? cfg.binaural.beatHz : 0,
-          startedAt: now - sealDurationSec * 1000,
-          endedAt: now,
-          durationSec: sealDurationSec,
-          completed: true,
-          timerMode: 'infinite',
-          waveSignature,
+        handleTimerComplete({
+          mode: 'infinite',
+          phase: 'work',
+          durationSec: nextChain * STANDARD_SEAL_GOAL_SEC,
         });
       } else {
         standardBuildSecRef.current = nextBuild;
@@ -949,11 +930,10 @@ export function App() {
     audio.isPlaying,
     recordListeningTick,
     recordStretchStarted,
-    showToast,
-    triggerUiFoley,
+    handleTimerComplete,
   ]);
 
-  // External Lock Screen / Dynamic Island pause sync (preserve elapsed time without marking held)
+  // Mirror external transport changes without releasing a deliberate timer hold.
   const prevIsPlayingRef = useRef<boolean>(audio.isPlaying);
   useEffect(() => {
     if (
@@ -963,8 +943,15 @@ export function App() {
     ) {
       timerPause();
     }
+    if (
+      !prevIsPlayingRef.current &&
+      audio.isPlaying &&
+      followsPlayback(timerStateRef.current.mode, timerHeldRef.current)
+    ) {
+      timerStart();
+    }
     prevIsPlayingRef.current = audio.isPlaying;
-  }, [audio.isPlaying, timerPause]);
+  }, [audio.isPlaying, timerPause, timerStart]);
 
   // Tap-the-digits Hold / Resume (audio continues uninterrupted!)
   const handleTimerToggle = useCallback(() => {
@@ -1060,6 +1047,12 @@ export function App() {
 
     const { preset } = activeSeoRoute;
     applyMode(preset.mode);
+    if (activeSeoRoute.slug === '/40hz-gamma') {
+      setAudioConfig((prev) => ({
+        ...prev,
+        binaural: { ...MODE_PRESETS['adhd-gamma'].binaural, deliveryMode: 'auto' },
+      }));
+    }
     if (preset.atmospheres) {
       const atmPatch = preset.atmospheres;
       setAudioConfig((prev) => ({
@@ -1952,28 +1945,12 @@ export function App() {
       setSessionArcProgress(null, 0, false);
     }
 
-    // Logarithmic cosine silent fade-out over the final 3 min (or final 25% on short countdowns)
-    if (isSleepCountdown && timer.state.isRunning && timer.state.totalSec > 0) {
-      const fadeWindowSec = Math.min(
-        180,
-        Math.max(20, Math.round(timer.state.totalSec * 0.25)),
-      );
-      if (timer.state.remainingSec <= fadeWindowSec) {
-        const u = Math.max(
-          0,
-          Math.min(1, timer.state.remainingSec / Math.max(1, fadeWindowSec)),
-        );
-        const fadeGain = Math.pow(0.5 - 0.5 * Math.cos(u * Math.PI), 1.45);
-        setSleepFadeGain(fadeGain);
-      } else {
-        setSleepFadeGain(1);
-      }
-    } else {
-      setSleepFadeGain(1);
-    }
+    const fade = sleepEnvelope(timer.state, sleepFadeEnabled);
+    setSleepFadeGain(fade.gain, fade.remainingSec, fade.windowSec);
   }, [
     setSessionArcProgress,
     setSleepFadeGain,
+    timer.state.progress,
     sleepFadeEnabled,
     timer.state.isRunning,
     timer.state.mode,
@@ -2271,8 +2248,6 @@ export function App() {
         triggerUiFoley('mode');
       }
       if (mode === 'pure') {
-        timerSetMode('infinite');
-        setTimerHeld(false);
         audio.applyMode('pure');
         audio.setConfig((prev) => {
           if (prev.mode !== 'pure') return prev;
@@ -2294,7 +2269,7 @@ export function App() {
       }
       audio.applyMode(mode);
     },
-    [audio.applyMode, audio.setConfig, timerSetMode, triggerUiFoley],
+    [audio.applyMode, audio.setConfig, triggerUiFoley],
   );
 
   const resetModeConfig = persistence.resetModeConfig;
@@ -2681,6 +2656,10 @@ export function App() {
       timerStart();
     },
     startTimer: (timerMode: TimerMode, minutes?: number) => {
+      if (timerMode === 'countdown' && configRef.current.mode === 'pure') {
+        writeSleepFadeEnabled(true);
+        setSleepFadeEnabled(true);
+      }
       setTimerHeld(false);
       timerSetMode(timerMode);
       if (timerMode !== 'infinite' && typeof minutes === 'number' && minutes >= 1) {
@@ -2729,12 +2708,27 @@ export function App() {
     },
   };
 
+  // Hydrate storage before reconnecting so the initial defaults can never
+  // replace an overnight mix. Swift sends the live mix only to a new page.
+  const bridgeReady = !isIOSNative || persistence.ready;
+  const restoreTimer = timer.restore;
   useEffect(() => {
+    if (!bridgeReady) return;
     return registerMacBridgeActions({
+      restoreSession: (raw, snapshot) => {
+        const mix = sanitizeAudioMixConfig(raw);
+        if (!mix) return;
+        flushSync(() => {
+          setConfigRef.current(mix);
+          setTimerHeld(snapshot.held);
+          restoreTimer(snapshot);
+        });
+      },
       togglePlay: () => macActionsRef.current.togglePlay(),
       play: () => macActionsRef.current.play(),
       pause: () => macActionsRef.current.pause(),
-      setMode: (mode) => macActionsRef.current.setMode(mode),
+      // Native launch links set the mode and start a timer in the same JS turn.
+      setMode: (mode) => flushSync(() => macActionsRef.current.setMode(mode)),
       nextVariation: () => macActionsRef.current.nextVariation(),
       setMasterVolume: (volume) => macActionsRef.current.setMasterVolume(volume),
       togglePomodoro: () => macActionsRef.current.togglePomodoro(),
@@ -2753,10 +2747,11 @@ export function App() {
       setAudioOutputRoute: (route) =>
         macActionsRef.current.setAudioOutputRoute(route),
     });
-  }, []);
+  }, [bridgeReady, restoreTimer]);
 
   // Sync live playback, mode, timer & circadian palette snapshot to Swift native shell (macOS & iOS)
   useEffect(() => {
+    if (!bridgeReady) return;
     const modeMeta = MODE_META[audio.config.mode];
     const sky = currentSkyState(celestial, liveClockRef.current);
     postMacState({
@@ -2768,6 +2763,9 @@ export function App() {
       timerMode: timer.state.mode,
       timerPhase: timer.state.phase,
       timerRunning: timer.state.isRunning,
+      timerHeld,
+      durationMinutes: timer.state.durationMinutes,
+      breakMinutes: timer.state.breakMinutes,
       formattedTime: timer.state.formattedTime,
       timerTotalSec: timer.state.totalSec,
       timerRemainingSec: timer.state.remainingSec,
@@ -2780,6 +2778,10 @@ export function App() {
       liveActivitiesEnabled,
     });
   }, [
+    bridgeReady,
+    timerHeld,
+    timer.state.durationMinutes,
+    timer.state.breakMinutes,
     audio.isPlaying,
     audio.config.mode,
     audio.config.masterVolume,
@@ -2976,7 +2978,7 @@ export function App() {
             onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
             presets={persistence.presets}
             onLoadPreset={(cfg, name) => {
-              audio.setConfig(cfg);
+              audio.setConfig((prev) => ({ ...cfg, masterVolume: prev.masterVolume }));
               showToast(`Loaded "${name}"`);
             }}
             onSavePreset={persistence.savePreset}
@@ -3227,7 +3229,7 @@ export function App() {
                     onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
                     presets={persistence.presets}
                     onLoadPreset={(cfg, name) => {
-                      audio.setConfig(cfg);
+                      audio.setConfig((prev) => ({ ...cfg, masterVolume: prev.masterVolume }));
                       showToast(`Loaded "${name}"`);
                     }}
                     onSavePreset={persistence.savePreset}
@@ -3355,7 +3357,7 @@ export function App() {
                 currentConfig={audio.config}
                 presets={persistence.presets}
                 onLoadPreset={(cfg) => {
-                  audio.setConfig(cfg);
+                  audio.setConfig((prev) => ({ ...cfg, masterVolume: prev.masterVolume }));
                   showToast('Loaded mix from Library');
                 }}
                 onSavePreset={persistence.savePreset}

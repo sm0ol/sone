@@ -350,6 +350,8 @@ export class OpenBrainAudioEngine {
   private chimeSuspendTimer: ReturnType<typeof setTimeout> | null = null;
   private neuralBypass = false;
   private masterWarmthTilt = 0; // -1 (Warm) .. 0 (Neutral) .. +1 (Crisp)
+  private sleepRemainingSec = 0;
+  private sleepWindowSec = 0;
   private sleepFadeMultiplier = 1; // 1.0 normal .. 0.0 silent sleep fade-out
   // Speaker-safe by default on Web until the user picks Headphones or native iOS/macOS reports hardware.
   private audioOutputRoute: AudioOutputRoute = 'auto';
@@ -477,6 +479,8 @@ export class OpenBrainAudioEngine {
       circadianPhase: getCircadianPhase(),
       masterWarmth: this.masterWarmthTilt,
       sleepFadeGain: this.sleepFadeMultiplier,
+      sleepRemainingSec: this.sleepRemainingSec,
+      sleepWindowSec: this.sleepWindowSec,
       // The DSP core counts play age itself; 0 never resets a running count.
       sessionAgeSec: 0,
       userLockedKey: this.userLockedLabKey,
@@ -506,10 +510,12 @@ export class OpenBrainAudioEngine {
       // The native host can stop or start by itself (Lock Screen, interruptions, route loss).
       // Telemetry stops while hidden, so playback state syncs from `onState`.
       native.subscribeState((state) => {
-        if (typeof state.isPlaying !== 'boolean' || state.isPlaying === this.isPlaying) return;
-        if (!state.isPlaying) this.startSequence++;
+        if (typeof state.isPlaying !== 'boolean') return;
+        if (!state.isPlaying && this.isPlaying) this.startSequence++;
         this.isPlaying = state.isPlaying;
         this.wantsPlayback = state.isPlaying;
+        if (state.isPlaying && !native.getParams()) native.adoptPlayback(this.buildDspParams());
+        // Republish even an unchanged value to repair a stale view after suspension.
         this.emitTelemetry();
       })
     );
@@ -1269,7 +1275,6 @@ export class OpenBrainAudioEngine {
 
   private async startNative(): Promise<void> {
     const native = this.ensureNativeBackend();
-    this.sleepFadeMultiplier = 1;
     this.refreshSessionArc();
     this.isPlaying = true;
     await native.start(this.buildDspParams());
@@ -1287,7 +1292,6 @@ export class OpenBrainAudioEngine {
     }
 
     const wasm = this.ensureWasmBackend(ctx);
-    this.sleepFadeMultiplier = 1;
     this.refreshSessionArc();
     try {
       await wasm.start(this.buildDspParams());
@@ -1372,9 +1376,8 @@ export class OpenBrainAudioEngine {
     this.isPlaying = true;
     const now = ctx.currentTime;
     const { noise, noiseTone, masterVolume } = this.config;
-    this.sleepFadeMultiplier = 1;
     if (this.sleepFadeGain) {
-      resetParamAutomation(this.sleepFadeGain.gain, now, 1);
+      resetParamAutomation(this.sleepFadeGain.gain, now, this.sleepFadeMultiplier);
     }
     this.refreshSessionArc();
 
@@ -1554,6 +1557,7 @@ export class OpenBrainAudioEngine {
     const prevMode = this.config.mode;
     const wasPure = this.isPureMode();
     const prevKeyIndex = this.config.music.keyIndex;
+    if (config.masterVolume <= 0) this.chimeVoices.stop();
     const prevMasterVolume = this.config.masterVolume;
     this.config = cloneConfig(config);
 
@@ -1762,11 +1766,14 @@ export class OpenBrainAudioEngine {
    * Non-destructive master sleep fade-out multiplier (`1` normal -> `0` silent rest).
    * Leaves the user's masterVolume slider untouched so the next session wakes at full volume.
    */
-  setSleepFadeGain(multiplier: number): void {
+  setSleepFadeGain(multiplier: number, remainingSec = 0, windowSec = 0): void {
     const next = clamp(multiplier, 0, 1);
-    if (Math.abs(next - this.sleepFadeMultiplier) < 0.002) return;
+    if (next === this.sleepFadeMultiplier && remainingSec === this.sleepRemainingSec &&
+        windowSec === this.sleepWindowSec) return;
     this.sleepFadeMultiplier = next;
-    this.patchDsp({ sleepFadeGain: next });
+    this.sleepRemainingSec = remainingSec;
+    this.sleepWindowSec = windowSec;
+    this.patchDsp({ sleepFadeGain: next, sleepRemainingSec: remainingSec, sleepWindowSec: windowSec });
     if (this.ctx && this.sleepFadeGain) {
       smoothParam(this.sleepFadeGain.gain, next, this.ctx.currentTime, 0.35);
     }
@@ -1843,6 +1850,7 @@ export class OpenBrainAudioEngine {
    * Works smoothly both while audio is playing and while paused.
    */
   triggerChime(kind: ChimeKind = 'focus-end'): void {
+    if (this.config.masterVolume <= 0) return;
     const backend = this.resolveBackendKind();
     if (backend === 'native') {
       this.ensureNativeBackend().triggerChime(kind);
@@ -1866,7 +1874,8 @@ export class OpenBrainAudioEngine {
     const playBowl = (): void => {
       if (this.ctx !== ctx || !this.chimeBus) return;
       const now = this.ctx.currentTime + 0.02;
-      const chimeLevel = Math.max(0.35, clamp(this.config.masterVolume, 0, 1)) * 0.45;
+      const chimeLevel = clamp(this.config.masterVolume, 0, 1) * 0.45;
+      if (!chimeLevel) return;
 
       const scheduleTone = (
         baseHz: number,
@@ -2223,7 +2232,7 @@ export class OpenBrainAudioEngine {
     const harmony = this.getActiveHarmony();
     const rootHz =
       pressing?.rootHz ?? (t && t.musicalRootHz > 0 ? t.musicalRootHz : harmony.rootHz);
-    const binaural = t ?? this.estimateBinauralState(rootHz);
+    const binaural = this.isPlaying && t ? t : this.estimateBinauralState(rootHz);
 
     return {
       isPlaying: this.isPlaying,
@@ -2248,6 +2257,8 @@ export class OpenBrainAudioEngine {
   }
 
   subscribeTelemetry(cb: (t: AudioTelemetry) => void): () => void {
+    // Register the state callback before the page announces readiness to Swift.
+    if (this.resolveBackendKind() === 'native') this.ensureNativeBackend();
     this.telemetrySubscribers.add(cb);
     cb(this.getTelemetry());
     return () => {

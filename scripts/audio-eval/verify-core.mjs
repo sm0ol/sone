@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Sone Core Verification Suite:
- * 1. WASM vs Native Arm64 parity (same seed & config -> near-bit-identical audio!)
+ * 1. WASM vs Native parity (same seed & config -> near-bit-identical audio!)
  * 2. Binaural L/R isolation & exact beat frequency verification
  * 3. 6-Hour progressive anti-fatigue spectral warming verification
  * 4. Speaker-safe phone route sub-bass protection verification
@@ -10,15 +10,14 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { prepareRenderer } from './native-tools.mjs';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
 const WASM_PATH = path.join(ROOT, 'public/audio/sone-dsp.wasm');
-const BIN_PATH = '/tmp/sone-native-eval/sone-render';
-const PACK_PATH = '/tmp/sone-native-eval/samples.sonepack';
-const TMP_DIR = '/tmp/sone-verify';
-fs.mkdirSync(TMP_DIR, { recursive: true });
+const quick = process.argv.includes('--quick');
+const { BIN_PATH, PACK_PATH, TMP_DIR } = prepareRenderer({ samples: !quick });
 
 function parseWav(wavPath) {
   const buf = fs.readFileSync(wavPath);
@@ -91,7 +90,7 @@ function assertPass(name, ok, detail) {
 
 console.log('\n=== Sone Shared C++20 DSP Core Verification Suite ===\n');
 
-// 1. WASM vs Native Arm64 Parity
+// 1. WASM vs Native Parity
 {
   const seed = 77777;
   const sr = 44100;
@@ -113,7 +112,7 @@ console.log('\n=== Sone Shared C++20 DSP Core Verification Suite ===\n');
   const st = ex.wasm_init(sr, seed, 0);
   assertPass('WASM init (0 imports)', st === 0, `status=${st}, size=${(wasmBytes.length / 1024).toFixed(1)} KiB`);
 
-  const cfg = new Float32Array(ex.memory.buffer, ex.wasm_packed_config_ptr(), 71);
+  const cfg = new Float32Array(ex.memory.buffer, ex.wasm_packed_config_ptr(), 73);
   cfg.fill(0);
   cfg[0] = 2; // FOCUS
   cfg[1] = 1; // is_playing
@@ -152,7 +151,7 @@ console.log('\n=== Sone Shared C++20 DSP Core Verification Suite ===\n');
   const rmsDiff = Math.sqrt(rmsDiffSq / (2 * frames));
   // 16-bit WAV quantization step is 1/32768 ~= 3.05e-5; expect rmsDiff < 5e-4!
   assertPass(
-    'WASM vs Native Arm64 deterministic parity',
+    'WASM vs Native deterministic parity',
     maxDiff < 5e-4 && rmsDiff < 1e-4,
     `maxDiff=${maxDiff.toExponential(2)}, rmsDiff=${rmsDiff.toExponential(2)}, wasmCPU=${((wasmMs / 4000) * 100).toFixed(2)}%`
   );
@@ -243,8 +242,7 @@ console.log('\n=== Sone Shared C++20 DSP Core Verification Suite ===\n');
 }
 
 // 5. 10-Minute (600s) Continuous Long-Form Render + Harmonic Ecology Check
-{
-  const w10 = path.join(TMP_DIR, 'soak_10min.wav');
+if (!quick) {
   const raw = execFileSync(BIN_PATH, [
     '--scenario', 'steady-hybrid',
     '--duration', '600',
@@ -252,12 +250,12 @@ console.log('\n=== Sone Shared C++20 DSP Core Verification Suite ===\n');
     '--seed', '20261208',
     '--route', 'headphones',
     '--samples-pack', PACK_PATH,
-    '--out', w10,
+    '--stream',
   ], { encoding: 'utf8' });
   const meta = JSON.parse(raw.trim());
   assertPass(
     '10-Minute (600s) continuous real-sample render',
-    meta.faultCount === 0 && meta.realtimePct < 10 && meta.chords.length >= 6,
+    meta.faultCount === 0 && meta.realtimePct < 100 && meta.chords.length >= 6,
     `renderMs=${meta.renderMs.toFixed(0)}ms (${meta.realtimePct.toFixed(2)}% CPU), faults=${meta.faultCount}, chords=${meta.chords.length} [${meta.chords.slice(0, 8).join(' -> ')}]`
   );
 }

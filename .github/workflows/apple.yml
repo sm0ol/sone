@@ -1,0 +1,52 @@
+name: Apple builds
+
+on:
+  push:
+    branches: [main]
+    paths: &apple
+      - 'ios/**'
+      - 'macos/**'
+      - 'shared/SoneAudio/**'
+      - 'src/native/**'
+      - 'src/audio/nativeBridgeBackend.ts'
+      - 'src/App.tsx'
+      - 'scripts/tests/WidgetTimerTests.swift'
+      - '.github/workflows/apple.yml'
+  pull_request:
+    branches: [main]
+    paths: *apple
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    if: github.event.repository.private == false
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - run: pnpm install --frozen-lockfile
+      - name: Test widget countdown and launch URLs
+        run: |
+          swiftc ios/Shared/SoneWidgetStore.swift ios/Sone/SoneState.swift scripts/tests/WidgetTimerTests.swift -o "$RUNNER_TEMP/widget-tests"
+          "$RUNNER_TEMP/widget-tests"
+      - name: Compile macOS app
+        run: swift build --package-path macos
+      - name: Compile iOS app and widgets without signing
+        run: |
+          bash ios/scripts/sync-web.sh
+          xcodebuild -quiet -project ios/Sone.xcodeproj -scheme Sone -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build

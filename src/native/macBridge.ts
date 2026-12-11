@@ -1,4 +1,4 @@
-import type { TimerPhase } from '../hooks/useTimer';
+import type { TimerPhase, TimerResumeSnapshot } from '../hooks/useTimer';
 import type { AudioOutputRoute, MentalMode, TimerMode } from '../types/audio';
 
 export type NativePlatform = 'web' | 'macos' | 'ios';
@@ -32,6 +32,7 @@ interface NativeWebKitWindow extends Window {
     receiveCloudSnapshot: (base64Json: string) => void;
     setAudioOutputRoute: (route: AudioOutputRoute) => void;
     setHostHidden: (hidden: boolean) => void;
+    restoreSession: (mix: unknown, timer: TimerResumeSnapshot) => void;
   };
 }
 
@@ -123,6 +124,9 @@ export interface MacBridgeStateSnapshot {
   timerMode: TimerMode;
   timerPhase: TimerPhase;
   timerRunning: boolean;
+  timerHeld: boolean;
+  durationMinutes: number;
+  breakMinutes: number;
   formattedTime: string;
   timerTotalSec?: number;
   timerRemainingSec?: number;
@@ -136,6 +140,7 @@ export interface MacBridgeStateSnapshot {
 }
 
 export interface MacBridgeActions {
+  restoreSession: (mix: unknown, timer: TimerResumeSnapshot) => void;
   togglePlay: () => void;
   play: () => void;
   pause: () => void;
@@ -244,6 +249,7 @@ export function registerMacBridgeActions(
 
   const w = window as unknown as NativeWebKitWindow;
   w.__soneBridge = {
+    restoreSession: actions.restoreSession,
     togglePlay: () => {
       actions.togglePlay();
     },

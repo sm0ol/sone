@@ -228,6 +228,8 @@ struct SonePlaybackSettings {
     var circadianPhase = SONE_CIRCADIAN_DAY
     var masterWarmth: Float = 0
     var sleepFadeGain: Float = 1
+    var sleepRemainingSec: Float = 0
+    var sleepWindowSec: Float = 0
     var sessionAgeSeconds: Float = 0
     var neuralBypass = false
     var arcBeatHz: Float = 0
@@ -239,6 +241,8 @@ struct SonePlaybackSettings {
         cfg.circadian_phase = Int32(circadianPhase.rawValue)
         cfg.master_warmth_tilt = masterWarmth
         cfg.sleep_fade_gain = sleepFadeGain
+        cfg.sleep_remaining_sec = sleepRemainingSec
+        cfg.sleep_window_sec = sleepWindowSec
         cfg.session_age_sec = sessionAgeSeconds
         cfg.neural_bypass = neuralBypass ? 1 : 0
         cfg.arc_beat_override_hz = arcBeatHz

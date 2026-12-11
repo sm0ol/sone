@@ -51,7 +51,7 @@ export interface UseAudioEngineResult {
     totalDurationSec: number,
     sleepDescent?: boolean,
   ) => void;
-  setSleepFadeGain: (multiplier: number) => void;
+  setSleepFadeGain: (multiplier: number, remainingSec: number, windowSec: number) => void;
   setMasterWarmth: (tilt: number) => void;
   setAudioOutputRoute: (route: AudioOutputRoute) => void;
   setMediaArtwork: (dataUrl: string | null) => void;
@@ -306,8 +306,8 @@ export function useAudioEngine(
     [],
   );
 
-  const setSleepFadeGain = useCallback((multiplier: number) => {
-    audioEngine.setSleepFadeGain(multiplier);
+  const setSleepFadeGain = useCallback((multiplier: number, remainingSec: number, windowSec: number) => {
+    audioEngine.setSleepFadeGain(multiplier, remainingSec, windowSec);
   }, []);
 
   const setMasterWarmth = useCallback((tilt: number) => {

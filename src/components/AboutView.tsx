@@ -64,7 +64,7 @@ const SOUND_LEDGER: readonly { label: string; detail: string }[] = [
   {
     label: 'Binaural beats',
     detail:
-      'Separate left and right sine oscillators lock harmonically to the active key. Over speakers instead of headphones, Sone switches to gentle isochronic pulses.',
+      'Separate left and right sine oscillators lock harmonically to the active key. On speakers, select Pulse in the Lab for gentle isochronic pulses.',
   },
   {
     label: 'Neural modulation',

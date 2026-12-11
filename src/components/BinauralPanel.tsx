@@ -34,6 +34,7 @@ export function BinauralPanel({
   telemetry,
   onChange,
 }: BinauralPanelProps) {
+  const pulse = telemetry.activeDeliveryMode === 'isochronic';
   const bandInfo = getBinauralBand(binaural.beatHz);
   const matchedPreset =
     BINAURAL_PRESETS.find((p) => Math.abs(p.hz - binaural.beatHz) < 0.01)?.id ??
@@ -67,15 +68,17 @@ export function BinauralPanel({
               aria-hidden="true"
             />
             <h2 className="ink-multiply font-display text-xl font-normal tracking-tight text-[var(--ink)] leading-tight m-0">
-              Binaural Beat Lab
+              {pulse ? 'Isochronic Pulse' : 'Binaural Beat Lab'}
             </h2>
             <span className="inline-flex items-center gap-1 rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] px-2 py-0.5 font-mono-tech text-[0.625rem] uppercase tracking-[0.08em] text-[var(--accent)]">
               <Headphones className="h-3 w-3 shrink-0" />
-              Headphones Recommended
+              {pulse ? 'Speakers or headphones' : 'Stereo headphones'}
             </span>
           </div>
           <p className="text-xs text-[var(--ink-muted)] leading-relaxed m-0">
-            Isolated L/R sine oscillators with strict stereo channel separation.
+            {pulse
+              ? 'Both channels pulse at the selected rate.'
+              : 'Each ear receives a separate tone.'}
           </p>
         </div>
 
@@ -131,7 +134,7 @@ export function BinauralPanel({
             <div className="flex items-center gap-1.5">
               <Waves className="h-3.5 w-3.5 text-[var(--accent)]" />
               <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
-                Δ {binaural.beatHz.toFixed(1)} Hz
+                {pulse ? 'Pulse' : 'Δ'} {telemetry.activeBeatHz > 0 ? telemetry.activeBeatHz.toFixed(1) : binaural.beatHz.toFixed(1)} Hz
               </span>
               <span className="rounded-[2px] px-1.5 py-0.5 font-mono-tech text-[0.625rem] uppercase tracking-[0.08em] bg-[var(--accent-wash)] text-[var(--accent)] border border-[var(--accent)]/35">
                 {bandInfo.label}

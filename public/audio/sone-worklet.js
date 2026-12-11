@@ -11,7 +11,7 @@
  * - Never throw: on any failure, output silence and report through the port.
  *
  * Main thread -> worklet messages:
- *   { type: 'config', packed: Float32Array }        (71 floats, see wasmConfigPack.ts)
+ *   { type: 'config', packed: Float32Array }        (73 floats, see wasmConfigPack.ts)
  *   { type: 'nextVariation' }
  *   { type: 'chime', kind }                          (SoneChimeKind)
  *   { type: 'foley', kind }                          (SoneFoleyKind)
@@ -31,7 +31,7 @@
  *   { type: 'sampleResult', id, status }
  */
 
-const EXPECTED_ABI_VERSION = 1;
+const EXPECTED_ABI_VERSION = 2;
 const MAX_BLOCK_FRAMES = 1024; // SONE_DSP_MAX_BLOCK_FRAMES
 const SCOPE_FRAMES = 512; // SONE_DSP_SCOPE_FRAMES
 const PACKED_CONFIG_CAPACITY = 80; // kPackedConfigFloats

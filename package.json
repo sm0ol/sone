@@ -5,6 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node scripts/check-wasm.mjs && node scripts/tests/run.mjs",
+    "check": "tsc -b && pnpm test",
+    "hooks:install": "git config --local core.hooksPath .githooks",
+    "dsp:soak": "node scripts/audio-eval/soak-native.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "dsp:wasm": "bash scripts/build-wasm.sh",

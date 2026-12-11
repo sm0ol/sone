@@ -26,7 +26,6 @@ import {
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   getBinauralBand,
-  isSpeakerOutputRoute,
   type AmbientChapterSetting,
   type AtmosphereKey,
   type AtmosphereVoiceSculpt,
@@ -137,8 +136,8 @@ const DELIVERY_MODE_OPTIONS: readonly {
   label: string;
 }[] = [
   { value: 'auto', label: 'Auto' },
-  { value: 'binaural', label: 'Headphones' },
-  { value: 'isochronic', label: 'Speakers' },
+  { value: 'binaural', label: 'Binaural' },
+  { value: 'isochronic', label: 'Pulse' },
 ];
 
 const KEY_OPTIONS: readonly { index: number; label: string; short: string }[] = [
@@ -1670,7 +1669,7 @@ export function LabModal({
                   <div className="flex flex-col gap-0.5">
                     <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.08em] text-[var(--ink)]">
                       {telemetry.activeDeliveryMode === 'isochronic'
-                        ? 'Speaker Pulse'
+                        ? 'Isochronic Pulse'
                         : 'Binaural Tone'}
                     </span>
                     <span className="font-mono-tech text-[10.5px] text-[var(--ink-muted)]">
@@ -1759,20 +1758,16 @@ export function LabModal({
                     />
                   </div>
 
-                  {/* Listening On (Headphones vs Speakers) */}
+                  {/* Delivery (Headphones vs Speakers) */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-col">
                       <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Listening On
+                        Delivery
                       </span>
                       <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
-                        {(config.binaural.deliveryMode ?? 'auto') === 'auto'
-                          ? isSpeakerOutputRoute(telemetry.audioOutputRoute)
-                            ? 'Speakers — gentle pulse'
-                            : 'Headphones — stereo tone'
-                          : (config.binaural.deliveryMode ?? 'auto') === 'isochronic'
-                            ? 'Works without headphones'
-                            : 'Requires stereo headphones'}
+                        {telemetry.activeDeliveryMode === 'isochronic'
+                          ? 'Pulse works on speakers'
+                          : 'Stereo tone requires headphones'}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">

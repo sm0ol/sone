@@ -484,7 +484,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         }
     }
 
-    private func syncWidgetSnapshot(with state: SoneState) {
+    private func syncWidgetSnapshot(with state: SoneState, refreshing: Bool = false) {
         let now = Date()
         let mins: Int
         if state.timerTotalSec >= 60 {
@@ -496,9 +496,8 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         let isActivelyCounting =
             state.isPlaying &&
             state.timerRunning &&
-            state.mode != "pure" &&
             state.timerMode != "infinite" &&
-            state.timerRemainingSec > 1.0
+            state.timerRemainingSec > 0
 
         let endDate: Date?
         if isActivelyCounting {
@@ -525,7 +524,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         )
 
         if let prev = lastSyncedWidgetSnapshot, !next.isMeaningfullyDifferent(from: prev) {
-            return
+            guard refreshing && next.needsRefresh(comparedTo: SoneWidgetStore.load()) else { return }
         }
         lastSyncedWidgetSnapshot = next
         SoneWidgetStore.save(next)
@@ -556,6 +555,10 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     }
 
     @objc private func applyPendingForegroundState(_ notification: Notification) {
+        if notification.name == UIApplication.didBecomeActiveNotification {
+            webEngine.didBecomeActive()
+            syncWidgetSnapshot(with: webEngine.state, refreshing: true)
+        }
         guard needsForegroundUpdate, UIApplication.shared.applicationState != .background else { return }
         needsForegroundUpdate = false
         applyForegroundState(webEngine.state)

@@ -79,19 +79,9 @@ struct SoneEngine {
     LockFreeCueRing chime_ring{};
     LockFreeCueRing foley_ring{};
 
-    /* Wait-free sample registration forwarding for atmosphere PCM */
-    struct PendingAtmosSample {
-        int32_t index;
-        const float* left;
-        const float* right;
-        uint32_t frames;
-        float source_rate;
-    };
-    PendingAtmosSample pending_atmos[16]{};
-    uint32_t atmos_write_idx = 0;
-    uint32_t atmos_read_idx = 0;
-    uint32_t atmos_clear_req = 0;
-    uint32_t atmos_clear_done = 0;
+    /* Render-thread cursor into the published sample registry. */
+    uint32_t bound_samples = 0;
+    uint32_t sample_generation = 0;
 
     /* Wait-free double-buffered telemetry (RT thread -> UI/host thread) */
     SoneTelemetry tel_slots[2]{};
@@ -106,6 +96,7 @@ struct SoneEngine {
     SmoothedParam play_env{};
     SmoothedParam master_gain{};
     SmoothedParam sleep_gain{};
+    double sleep_remaining = 0;
     SmoothedParam music_bus_gain{};
     SmoothedParam bin_bus_gain{};
     SmoothedParam atmos_bus_gain{};
@@ -165,8 +156,7 @@ struct SoneEngine {
         cmd_reset_age_req = cmd_reset_age_done = 0;
         chime_ring.reset();
         foley_ring.reset();
-        atmos_write_idx = atmos_read_idx = 0;
-        atmos_clear_req = atmos_clear_done = 0;
+        bound_samples = sample_generation = 0;
 
         mem_zero(scope_l, sizeof(scope_l));
         mem_zero(scope_r, sizeof(scope_r));
@@ -209,6 +199,8 @@ struct SoneEngine {
     }
 
     void reinit_sample_rate(float sr) {
+        if (sample_rate == audio_rate(sr)) return;
+        bound_samples = 0; // Rebind existing grains after noise.init, without copying PCM.
         sample_rate = audio_rate(sr);
         composer.init(sample_rate, master_seed ^ 0x1111ull);
         instruments.init(sample_rate, master_seed ^ 0x2222ull);
@@ -238,6 +230,11 @@ struct SoneEngine {
 
     void apply_config_rt(const SoneEngineConfig& cfg) {
         const bool was_playing = active_cfg.is_playing != 0;
+        if (cfg.sleep_remaining_sec != active_cfg.sleep_remaining_sec ||
+            cfg.sleep_window_sec != active_cfg.sleep_window_sec) {
+            sleep_remaining = maxd(0, sanitize_f32(cfg.sleep_remaining_sec));
+        }
+        if (cfg.master_volume <= 0 && active_cfg.master_volume > 0) cues.silence();
         active_cfg = cfg;
         const bool now_playing = cfg.is_playing != 0;
 
@@ -261,7 +258,9 @@ struct SoneEngine {
         const bool is_pure = cfg.mode == SONE_MODE_PURE;
         const float vol = clampf(sanitize_f32(cfg.master_volume, 0.78f), 0.0f, 1.0f);
         master_gain.set_target(pow_f(vol, 1.15f));
-        sleep_gain.set_target(clampf(sanitize_f32(cfg.sleep_fade_gain, 1.0f), 0.0f, 1.0f));
+        // A delayed UI reset must never raise the gain during the transport tail.
+        const float fade = unit_param(cfg.sleep_fade_gain);
+        if (now_playing || fade < sleep_gain.target) sleep_gain.set_target(fade);
 
         const float mvol = is_pure ? 0.0f : clampf(sanitize_f32(cfg.music_volume, 0.72f), 0.0f, 1.0f);
         if (play_env.current < 1e-4f) {
@@ -311,17 +310,20 @@ struct SoneEngine {
             apply_config_rt(next);
         }
 
-        uint32_t clr = __atomic_load_n(&atmos_clear_req, __ATOMIC_ACQUIRE);
-        if (clr != atmos_clear_done) {
-            atmos_clear_done = clr;
+        const uint32_t generation = samples.generation();
+        if (sample_generation != generation) {
+            sample_generation = generation;
+            bound_samples = 0;
             noise.clear_samples();
-            atmos_read_idx = __atomic_load_n(&atmos_write_idx, __ATOMIC_ACQUIRE);
         }
-
-        while (atmos_read_idx != __atomic_load_n(&atmos_write_idx, __ATOMIC_ACQUIRE)) {
-            const PendingAtmosSample& ps = pending_atmos[atmos_read_idx & 15u];
-            noise.set_sample(ps.index, ps.left, ps.right, ps.frames, ps.source_rate);
-            ++atmos_read_idx;
+        const uint32_t count = samples.count();
+        while (bound_samples < count) {
+            const auto* e = samples.entry(bound_samples++);
+            if (e && e->bank == SONE_BANK_ATMOSPHERE) {
+                noise.set_sample(e->midi_note, e->pcm_left,
+                                 e->channels >= 2 ? e->pcm_right : e->pcm_left,
+                                 e->num_frames, e->source_sample_rate);
+            }
         }
 
         uint32_t rst = __atomic_load_n(&cmd_reset_age_req, __ATOMIC_ACQUIRE);
@@ -346,11 +348,11 @@ struct SoneEngine {
 
         int32_t kind = 0;
         while (chime_ring.pop(kind)) {
-            cues.trigger_chime(kind, active_cfg.master_volume);
+            if (active_cfg.master_volume > 0) cues.trigger_chime(kind);
         }
         while (foley_ring.pop(kind)) {
-            if (active_cfg.is_playing) {
-                cues.trigger_foley(kind, active_cfg.master_volume);
+            if (active_cfg.is_playing && active_cfg.master_volume >= .02f) {
+                cues.trigger_foley(kind);
             }
         }
     }
@@ -401,6 +403,15 @@ struct SoneEngine {
         const double dt_block = static_cast<double>(num_frames) / static_cast<double>(sample_rate);
         if (active_cfg.is_playing) {
             play_age_sec += dt_block;
+            // Continue on the audio clock even when the UI stops sending ticks.
+            const double window = active_cfg.sleep_window_sec;
+            if (window > 0) {
+                sleep_remaining = maxd(0, sleep_remaining - dt_block);
+                if (sleep_remaining <= window) {
+                    const double u = sleep_remaining / window;
+                    sleep_gain.set_target(static_cast<float>(pow_d(.5 - .5 * cos_d(kPi * u), 1.45)));
+                }
+            }
         }
 
         /* Handle skip-dip state machine sample-accurately without setTimeout */
@@ -532,8 +543,8 @@ struct SoneEngine {
 
             /* 5. Sum buses with exact Sone calibration */
             const float mix_scale = m_gain * 1.18f * s_gain * p_env;
-            const float ml = (mus_l + bin_l + atm_l * atm_bus) * mix_scale + cue_l;
-            const float mr = (mus_r + bin_r + atm_r * atm_bus) * mix_scale + cue_r;
+            const float ml = (mus_l + bin_l + atm_l * atm_bus) * mix_scale + cue_l * m_gain;
+            const float mr = (mus_r + bin_r + atm_r * atm_bus) * mix_scale + cue_r * m_gain;
 
             const float noise_scale = minf(1.0f, m_gain) * s_gain * p_env * nse_bus;
             const float nl = spec_l * noise_scale;
@@ -754,38 +765,15 @@ SONE_API int32_t sone_dsp_register_sample(
     const float* pcm_right
 ) {
     if (!engine) return SONE_ERR_INVALID;
-    uint32_t idx_before = engine->samples.count();
-    SoneStatus st = engine->samples.register_sample(
+    return engine->samples.register_sample(
         bank, midi_note, velocity_tier, tune_cents,
         source_sample_rate, channels, num_frames, pcm_left, pcm_right
     );
-    if (st != SONE_OK) return static_cast<int32_t>(st);
-
-    if (bank == SONE_BANK_ATMOSPHERE) {
-        const SampleEntry* e = engine->samples.entry(idx_before);
-        if (e && e->pcm_left) {
-            uint32_t w = __atomic_load_n(&engine->atmos_write_idx, __ATOMIC_RELAXED);
-            uint32_t r = __atomic_load_n(&engine->atmos_read_idx, __ATOMIC_ACQUIRE);
-            if ((w - r) < 16u) {
-                engine->pending_atmos[w & 15u] = {
-                    midi_note,
-                    e->pcm_left,
-                    e->channels >= 2 ? e->pcm_right : e->pcm_left,
-                    e->num_frames,
-                    e->source_sample_rate
-                };
-                __atomic_store_n(&engine->atmos_write_idx, w + 1u, __ATOMIC_RELEASE);
-            }
-        }
-    }
-    return SONE_OK;
 }
 
 SONE_API void sone_dsp_clear_samples(SoneEngine* engine) {
     if (!engine) return;
     engine->samples.clear();
-    uint32_t v = __atomic_load_n(&engine->atmos_clear_req, __ATOMIC_RELAXED) + 1u;
-    __atomic_store_n(&engine->atmos_clear_req, v, __ATOMIC_RELEASE);
 }
 
 SONE_API void sone_dsp_render(

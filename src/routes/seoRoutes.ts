@@ -102,11 +102,11 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
     shortLabel: '40 Hz gamma',
     pageTitle: '40 Hz gamma binaural beats for focus, free online: Sone',
     metaDescription:
-      'Free 40 Hz gamma binaural beats with upper-harmonic amplitude modulation over ambient and lo-fi. Use headphones, or speakers for the isochronic fallback. No account.',
+      'Free 40 Hz gamma binaural beats with upper-harmonic amplitude modulation over ambient and lo-fi. Use headphones or select Pulse for speakers. No account.',
     heading: '40 Hz gamma for alert work',
     paragraphs: [
       'Lucid mode plays a 40 Hz gamma binaural beat: two sine tones exactly 40 Hz apart, one in each ear, so your auditory system perceives a 40 Hz pulse that neither tone contains. Sone also amplitude-modulates the upper harmonics of the music between 1.2 and 5.5 kHz, while piano fundamentals and sub-bass stay steady. Harmonic Carrier Lock tunes both tones to the current musical key.',
-      'Over laptop or phone speakers both ears hear both tones, so the binaural effect disappears. Sone switches to soft isochronic pulses, which carry a rhythmic cue through open air. The default mix suits demanding analytical work, and the Lab panel lets you adjust modulation depth and choose between Velvet Warm and Pure Sine.',
+      'Over laptop or phone speakers both ears hear both tones, so the binaural effect disappears. Choose Pulse in the Lab for soft isochronic pulses, which carry a rhythmic cue through open air. The default mix suits demanding analytical work, and the Lab panel lets you adjust modulation depth and choose between Velvet Warm and Pure Sine.',
     ],
     faq: [
       {
@@ -117,7 +117,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       {
         question: 'Does 40 Hz audio work on speakers?',
         answer:
-          'A true binaural beat does not. Over speakers Sone switches to isochronic pulses, which are volume pulses at the same rate and work in open air.',
+          'A true binaural beat does not. On speakers select Pulse in the Lab for isochronic pulses, which are volume pulses at the same rate and work in open air.',
       },
       {
         question: 'Is 40 Hz audio proven to improve focus?',
@@ -209,7 +209,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
     heading: 'Binaural beats tuned to the active key',
     paragraphs: [
       'A binaural beat is the difference between two tones. Sone sends one sine oscillator to each ear, so a 200 Hz tone on the left and a 214 Hz tone on the right produce a 14 Hz beat. Headphones are required because each ear needs its own isolated channel. Harmonic Carrier Lock moves the carrier to the root note of the generative music so the tones blend in.',
-      'Raw sine waves tire the ear in long sessions, so Sone defaults to Velvet Warm shaping, which adds subtle sub-warmth and slow breathing. In the Lab you can switch to Pure Sine and set any beat from 1 Hz delta to 45 Hz gamma. When you unplug headphones, Sone falls back to soft isochronic pulses over your speakers.',
+      'Raw sine waves tire the ear in long sessions, so Sone defaults to Velvet Warm shaping, which adds subtle sub-warmth and slow breathing. In the Lab you can switch to Pure Sine and set any beat from 1 Hz delta to 45 Hz gamma. Auto uses soft isochronic pulses on known speaker outputs. Choose Pulse manually if your browser cannot detect your speakers.',
     ],
     faq: [
       {
@@ -220,7 +220,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       {
         question: 'Do binaural beats work on speakers?',
         answer:
-          'No. Speakers mix both tones before they reach your ears, which removes the effect. Sone detects speaker output and plays isochronic pulses, which are volume pulses that work in open air.',
+          'No. Speakers mix both tones before they reach your ears, which removes the effect. Select Pulse in the Lab for isochronic pulses that work in open air. Auto uses pulses on known speaker outputs.',
       },
       {
         question: 'Which binaural beat frequency should I choose?',
@@ -598,7 +598,7 @@ export const ABOUT_FAQ: readonly FaqEntry[] = [
   {
     question: 'Do I need headphones?',
     answer:
-      'Headphones are best for stereo binaural beats because each ear needs its own tone. Over laptop or phone speakers, Sone switches to soft isochronic pulses and keeps the atmospheres and music intact.',
+      'Headphones are best for stereo binaural beats because each ear needs its own tone. On laptop or phone speakers, choose Pulse in the Lab for soft isochronic pulses with the same atmospheres and music.',
   },
   {
     question: 'Is the music generated with AI?',

@@ -38,7 +38,7 @@ final class NowPlayingBridge {
             MPMediaItemPropertyArtist: artistLine(for: state),
             MPMediaItemPropertyAlbumTitle: state.skyPhase,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-            MPNowPlayingInfoPropertyPlaybackRate: state.isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: state.isPlaying && (state.isLiveStream || state.timerRunning) ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
         ]
 

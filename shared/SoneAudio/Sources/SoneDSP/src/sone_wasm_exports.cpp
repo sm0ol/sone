@@ -69,7 +69,7 @@ float* wasm_packed_config_ptr(void) {
     return g_packed_cfg;
 }
 
-/* Packed config layout (indices 0..69):
+/* Packed config layout (indices 0..72):
  *  0: mode (0..4)
  *  1: is_playing (0/1)
  *  2: master_volume
@@ -114,6 +114,7 @@ float* wasm_packed_config_ptr(void) {
  * 59..68: atmos_motion[0..9]
  * 69: palette (0..7)
  * 70: neural_rhythm_lock (0/1)
+ * 71..72: sleep_remaining_sec, sleep_window_sec
  */
 WASM_EXPORT("wasm_commit_packed_config")
 int32_t wasm_commit_packed_config(void) {
@@ -167,6 +168,8 @@ int32_t wasm_commit_packed_config(void) {
     cfg.noise_meander = static_cast<int32_t>(p[48]);
     cfg.palette = static_cast<int32_t>(p[69]);
     cfg.neural_rhythm_lock = static_cast<int32_t>(p[70]);
+    cfg.sleep_remaining_sec = p[71];
+    cfg.sleep_window_sec = p[72];
     return sone_dsp_set_config(g_engine, &cfg);
 }
 

@@ -218,7 +218,7 @@ private struct SoneWidgetEntryView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .widgetURL(URL(string: "sone-action://toggle"))
+            .widgetURL(snapshot.playbackActionURL)
             .containerBackground(.clear, for: .widget)
 
         case .systemMedium:
@@ -280,7 +280,7 @@ private struct SoneWidgetEntryView: View {
 
                 // Centerpiece: Tactile circular Play/Pause Seal + full-bleed synced capillary wave
                 HStack(alignment: .center, spacing: 12) {
-                    Link(destination: URL(string: "sone-action://toggle")!) {
+                    Link(destination: snapshot.playbackActionURL) {
                         SonePlayCircleSeal(
                             size: 38,
                             isPlaying: snapshot.isPlaying,
@@ -330,7 +330,7 @@ private struct SoneWidgetEntryView: View {
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
-            .widgetURL(URL(string: "sone-action://toggle"))
+            .widgetURL(snapshot.playbackActionURL)
             .containerBackground(for: .widget) {
                 SoneCottonPaperBackground(
                     baseColor: palette.paper,
@@ -378,7 +378,7 @@ private struct SoneWidgetEntryView: View {
                         .frame(height: 0.65)
 
                     HStack(alignment: .center, spacing: 6) {
-                        Link(destination: URL(string: "sone-action://toggle")!) {
+                        Link(destination: snapshot.playbackActionURL) {
                             HStack(spacing: 7) {
                                 SonePlayCircleSeal(
                                     size: 26,
@@ -426,7 +426,7 @@ private struct SoneWidgetEntryView: View {
             }
             .padding(.horizontal, 15)
             .padding(.vertical, 13)
-            .widgetURL(URL(string: "sone-action://toggle"))
+            .widgetURL(snapshot.playbackActionURL)
             .containerBackground(for: .widget) {
                 SoneCottonPaperBackground(
                     baseColor: palette.paper,

@@ -67,6 +67,9 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         self.webView = view
         super.init()
 
+        nativeAudio?.onSleepComplete = { [weak self] in
+            self?.sendNativePlaybackState(false)
+        }
         nativeAudio?.onTelemetry = { [weak self] telemetry in
             guard let data = try? JSONEncoder().encode(telemetry) else { return }
             let json = String(decoding: data, as: UTF8.self)
@@ -284,7 +287,13 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         case "setMasterWarmth":
             if let tilt = payload["tilt"] as? NSNumber { nativeAudio.setMasterWarmth(tilt.floatValue) }
         case "setSleepFadeGain":
-            if let gain = payload["gain"] as? NSNumber { nativeAudio.setSleepFadeGain(gain.floatValue) }
+            if let gain = payload["gain"] as? NSNumber {
+                nativeAudio.setSleepFadeGain(
+                    gain.floatValue,
+                    remainingSec: (payload["remainingSec"] as? NSNumber)?.floatValue ?? 0,
+                    windowSec: (payload["windowSec"] as? NSNumber)?.floatValue ?? 0
+                )
+            }
         case "setSessionAge":
             if let seconds = payload["seconds"] as? NSNumber { nativeAudio.setSessionAge(seconds.floatValue) }
         case "setNeuralBypass":

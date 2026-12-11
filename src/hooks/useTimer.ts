@@ -28,7 +28,18 @@ export interface TimerState {
   formattedTime: string;
 }
 
+export interface TimerResumeSnapshot {
+  mode: TimerMode;
+  phase: TimerPhase;
+  durationMinutes: number;
+  breakMinutes: number;
+  remainingSec: number;
+  running: boolean;
+  held: boolean;
+}
+
 export interface UseTimerResult {
+  restore: (snapshot: TimerResumeSnapshot) => void;
   state: TimerState;
   setTimerMode: (mode: TimerMode) => void;
   setDurationMinutes: (minutes: number) => void;
@@ -147,6 +158,19 @@ function isSameTimerState(a: TimerState, b: TimerState): boolean {
   );
 }
 
+// Only used when a new web process attaches to a still-playing native session.
+export function restoreTimerEngine(snapshot: TimerResumeSnapshot, now: number): InternalTimerEngine {
+  const { mode, phase, durationMinutes, breakMinutes, remainingSec, held } = snapshot;
+  const total = getPhaseTargetSec(mode, phase, durationMinutes, breakMinutes);
+  const isRunning = snapshot.running && mode !== 'infinite' && !held;
+  return {
+    mode, phase, durationMinutes, breakMinutes, isRunning,
+    anchorWallMs: isRunning ? now : null,
+    accumulatedMs: Math.max(0, total - Math.max(0, remainingSec)) * 1000,
+    completedCycles: 0,
+  };
+}
+
 export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
   const onCompleteRef = useRef(opts.onComplete);
   const onPomodoroPhaseChangeRef = useRef(opts.onPomodoroPhaseChange);
@@ -175,6 +199,12 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
     const next = buildTimerState(engineRef.current, nowMs);
     setState((prev) => (isSameTimerState(prev, next) ? prev : next));
   }, []);
+
+  const restore = useCallback((snapshot: TimerResumeSnapshot) => {
+    const now = Date.now();
+    engineRef.current = restoreTimerEngine(snapshot, now);
+    commitState(now);
+  }, [commitState]);
 
   const tick = useCallback(() => {
     const engine = engineRef.current;
@@ -307,12 +337,19 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
     }
     const now = Date.now();
     if (engine.anchorWallMs !== null) {
+      // A native sleep deadline can stop playback before the next web tick.
+      // Finalize the elapsed countdown instead of leaving it paused at 00:00.
+      if (engine.mode === 'countdown' &&
+          engine.accumulatedMs + now - engine.anchorWallMs >= engine.durationMinutes * 60_000) {
+        tick();
+        return;
+      }
       engine.accumulatedMs += Math.max(0, now - engine.anchorWallMs);
     }
     engine.anchorWallMs = null;
     engine.isRunning = false;
     commitState(now);
-  }, [commitState]);
+  }, [commitState, tick]);
 
   const toggle = useCallback(() => {
     if (engineRef.current.isRunning) {
@@ -400,6 +437,7 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
 
   return {
     state,
+    restore,
     setTimerMode,
     setDurationMinutes,
     setBreakMinutes,

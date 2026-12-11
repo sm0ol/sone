@@ -4,6 +4,7 @@
 #include <string.h>
 #include <math.h>
 #include <chrono>
+#include <sys/resource.h>
 #include <string>
 #include <vector>
 
@@ -228,6 +229,16 @@ static void configure_scenario(SoneEngineConfig& cfg, const std::string& sc) {
     }
 }
 
+static long peak_rss_kib() {
+    struct rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) != 0) return -1;
+#ifdef __APPLE__
+    return usage.ru_maxrss / 1024;
+#else
+    return usage.ru_maxrss;
+#endif
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -240,10 +251,12 @@ int main(int argc, char** argv) {
     float hours = 0.0f;
     int32_t route = SONE_ROUTE_HEADPHONES;
     uint32_t block_size = 128;
+    bool stream = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--scenario" && i + 1 < argc) scenario = argv[++i];
+        if (a == "--stream") stream = true;
+        else if (a == "--scenario" && i + 1 < argc) scenario = argv[++i];
         else if (a == "--out" && i + 1 < argc) out_path = argv[++i];
         else if (a == "--samples-pack" && i + 1 < argc) pack_path = argv[++i];
         else if (a == "--duration" && i + 1 < argc) duration_sec = static_cast<float>(atof(argv[++i]));
@@ -262,22 +275,34 @@ int main(int argc, char** argv) {
         }
     }
 
+    const double frames = static_cast<double>(duration_sec) * sample_rate;
+    if (!(sample_rate >= 8000 && sample_rate <= 192000 && frames >= 1 &&
+          frames <= (stream ? UINT32_MAX : (UINT32_MAX - 36) / 4) &&
+          block_size > 0 && block_size <= SONE_DSP_MAX_BLOCK_FRAMES)) return 2;
+
     SoneEngine* eng = sone_dsp_create(sample_rate, static_cast<uint32_t>(seed & 0xFFFFFFFFu), static_cast<uint32_t>(seed >> 32));
     if (!eng) { fprintf(stderr, "Failed to create SoneEngine\n"); return 1; }
 
     std::vector<PcmAsset> assets;
     std::vector<float> sample_arena;
-    if (!pack_path.empty() && load_pcm_pack(pack_path.c_str(), assets)) {
+    if (!pack_path.empty()) {
+        if (!load_pcm_pack(pack_path.c_str(), assets) || assets.empty()) {
+            fprintf(stderr, "Cannot load sample pack %s\n", pack_path.c_str());
+            return 1;
+        }
         size_t total_floats = 0;
         for (const auto& a : assets) total_floats += a.left.size() * (a.channels >= 2 ? 2u : 1u) + 16u;
         sample_arena.resize(total_floats + 1024u);
         sone_dsp_set_sample_arena(eng, sample_arena.data(), static_cast<uint32_t>(sample_arena.size()));
         for (const auto& a : assets) {
-            sone_dsp_register_sample(
+            if (sone_dsp_register_sample(
                 eng, a.bank, a.midi, a.vel_tier, a.tune_cents,
                 a.sample_rate, a.channels, static_cast<uint32_t>(a.left.size()),
                 a.left.data(), a.channels >= 2 ? a.right.data() : nullptr
-            );
+            ) != SONE_OK) {
+                fprintf(stderr, "Sample registration failed for bank %d note %d\n", a.bank, a.midi);
+                return 1;
+            }
         }
     }
 
@@ -287,8 +312,13 @@ int main(int argc, char** argv) {
     cfg.session_age_sec = hours * 3600.0f;
     sone_dsp_set_config(eng, &cfg);
 
-    uint32_t total_frames = static_cast<uint32_t>(duration_sec * sample_rate);
-    std::vector<float> L(total_frames), R(total_frames);
+    const uint32_t total_frames = static_cast<uint32_t>(frames);
+    const uint32_t capacity = stream ? block_size : total_frames;
+    std::vector<float> L(capacity), R(capacity);
+    long baseline_kib = peak_rss_kib();
+    double energy = 0;
+    float peak = 0;
+    uint32_t silent_frames = 0;
     std::vector<std::string> chords;
     std::string last_chord;
 
@@ -297,7 +327,18 @@ int main(int argc, char** argv) {
     while (pos < total_frames) {
         uint32_t n = total_frames - pos;
         if (n > block_size) n = block_size;
-        sone_dsp_render(eng, nullptr, nullptr, L.data() + pos, R.data() + pos, n);
+        const uint32_t offset = stream ? 0 : pos;
+        sone_dsp_render(eng, nullptr, nullptr, L.data() + offset, R.data() + offset, n);
+        for (uint32_t j = offset; j < offset + n; ++j) {
+            const float level = fmaxf(fabsf(L[j]), fabsf(R[j]));
+            silent_frames = level < 1e-6f ? silent_frames + 1 : 0;
+            if (!isfinite(L[j]) || !isfinite(R[j]) || level >= 1 || silent_frames > 2 * sample_rate) {
+                fprintf(stderr, "Invalid, clipped or silent signal near frame %u\n", pos);
+                return 1;
+            }
+            peak = fmaxf(peak, level);
+            energy += L[j] * L[j] + R[j] * R[j];
+        }
         pos += n;
         if ((pos % 4096u) < block_size) {
             SoneTelemetry tel{};
@@ -313,7 +354,13 @@ int main(int argc, char** argv) {
 
     SoneTelemetry tel{};
     sone_dsp_get_telemetry(eng, &tel);
-    write_wav_16(out_path.c_str(), L, R, static_cast<uint32_t>(sample_rate));
+    if (!stream) write_wav_16(out_path.c_str(), L, R, static_cast<uint32_t>(sample_rate));
+    const long rss_kib = peak_rss_kib();
+    const long growth_kib = rss_kib - baseline_kib;
+    if (stream && (baseline_kib < 0 || rss_kib < 0 || growth_kib > 16384)) {
+        fprintf(stderr, "RSS measurement failed or grew by more than 16 MiB (%ld KiB)\n", growth_kib);
+        return 1;
+    }
 
     printf("{\"scenario\":\"%s\",\"durationSec\":%.1f,\"sampleRate\":%.0f,\"renderMs\":%.2f,\"realtimePct\":%.3f,\"faultCount\":%u,\"latencyFrames\":%u,\"samplesLoaded\":%zu,\"keyLabel\":\"%s\",\"modalFamily\":\"%s\",\"macroPhase\":\"%s\",\"chords\":[",
         scenario.c_str(), duration_sec, sample_rate, render_ms,
@@ -323,8 +370,9 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < chords.size(); ++i) {
         printf("%s\"%s\"", i ? "," : "", chords[i].c_str());
     }
-    printf("]}\n");
+    printf("],\"peak\":%.6f,\"rms\":%.6f,\"peakRssKiB\":%ld,\"growthKiB\":%ld}\n",
+           peak, sqrt(energy / (2.0 * total_frames)), rss_kib, growth_kib);
 
     sone_dsp_destroy(eng);
-    return 0;
+    return tel.fault_count == 0 ? 0 : 1;
 }
