@@ -278,36 +278,42 @@
         "midi": 27,
         "note": "Eb1",
         "vel": "soft",
+        "tuneCents": 23,
         "url": "/samples/bass/Eb1_soft.mp3"
       },
       {
         "midi": 27,
         "note": "Eb1",
         "vel": "med",
+        "tuneCents": 27,
         "url": "/samples/bass/Eb1_med.mp3"
       },
       {
         "midi": 31,
         "note": "G1",
         "vel": "soft",
+        "tuneCents": 18,
         "url": "/samples/bass/G1_soft.mp3"
       },
       {
         "midi": 31,
         "note": "G1",
         "vel": "med",
+        "tuneCents": 12,
         "url": "/samples/bass/G1_med.mp3"
       },
       {
         "midi": 34,
         "note": "Bb1",
         "vel": "soft",
+        "tuneCents": 8,
         "url": "/samples/bass/Bb1_soft.mp3"
       },
       {
         "midi": 34,
         "note": "Bb1",
         "vel": "med",
+        "tuneCents": 8,
         "url": "/samples/bass/Bb1_med.mp3"
       },
       {
@@ -320,6 +326,7 @@
         "midi": 38,
         "note": "D2",
         "vel": "med",
+        "tuneCents": -9,
         "url": "/samples/bass/D2_med.mp3"
       },
       {
@@ -338,6 +345,7 @@
         "midi": 45,
         "note": "A2",
         "vel": "soft",
+        "tuneCents": -18,
         "url": "/samples/bass/A2_soft.mp3"
       },
       {

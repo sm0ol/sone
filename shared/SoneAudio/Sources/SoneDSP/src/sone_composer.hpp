@@ -420,17 +420,17 @@ private:
     };
     static constexpr EnsDef kEns[kEnsCount] = {
         {"Tide", HARP, csArp, VIBRAPHONE, CHAMBER_CELLO, SUB_BASS, bsSustain, CELESTA, txDroplets, dfNone, 32,
-            48, 76, 72, 55, 86, 0.00f, 1.00f, 0x0C, 0.00f, 1.15f, 5.4f, 0.30f, 0.16f, 0.00f, 30.0f, 4400.0f, 11500.0f, {0.5f, 0.0f, 0.0f, 0.0f, -5.0f}},
+            48, 76, 72, 55, 74, 0.00f, 1.00f, 0x0C, 0.00f, 1.15f, 5.4f, 0.28f, 0.16f, 0.00f, 30.0f, 4400.0f, 11500.0f, {0.5f, 0.0f, 0.0f, 0.0f, -5.0f}},
         {"Felt", FELT_PIANO, csBlock, FELT_PIANO, CHAMBER_CELLO, UPRIGHT_BASS, bsSparse, HARP, txFill, dfNone, 16,
             45, 72, 72, 55, 69, 0.30f, 0.42f, 0x0F, 0.00f, 0.78f, 3.0f, 0.05f, 0.16f, 0.00f, 26.0f, 5400.0f, 13000.0f, {-1.5f, 1.0f, 1.0f, 2.5f, -5.0f}},
         {"Hearth", WURLITZER, csStabs, FELT_PIANO, NYLON_GUITAR, UPRIGHT_BASS, bsLofi, KALIMBA, txFill, dfBrush, 16,
-            48, 72, 71, 67, 76, 0.82f, 0.28f, 0x00, 0.11f, 0.68f, 2.2f, 0.00f, 0.28f, 0.00f, 24.0f, 5600.0f, 11500.0f, {-1.5f, 0.5f, 0.5f, 2.0f, -3.5f}},
-        {"Lattice", MARIMBA, csLattice, KALIMBA, VIBRAPHONE, SUB_BASS, bsSustain, VIBRAPHONE, txInterlock, dfShaker, 16,
-            50, 77, 74, 70, 72, 0.50f, 0.32f, 0x0A, 0.00f, 0.78f, 2.8f, 0.12f, 0.14f, 0.00f, 24.0f, 6500.0f, 14000.0f, {0.0f, 0.0f, 0.0f, -1.0f, -1.5f}},
+            48, 72, 71, 67, 74, 0.82f, 0.28f, 0x00, 0.11f, 0.68f, 2.2f, 0.00f, 0.28f, 0.00f, 24.0f, 5600.0f, 11500.0f, {-1.5f, 0.5f, 0.5f, 2.0f, -3.5f}},
+        {"Lattice", MARIMBA, csLattice, VIBRAPHONE, KALIMBA, SUB_BASS, bsSustain, VIBRAPHONE, txInterlock, dfShaker, 16,
+            50, 74, 72, 71, 72, 0.50f, 0.32f, 0x0A, 0.00f, 0.78f, 2.8f, 0.12f, 0.14f, 0.00f, 24.0f, 6200.0f, 13500.0f, {0.0f, 0.0f, 0.0f, -1.0f, -1.5f}},
         {"Ember", MODELED_RHODES, csStabs, FELT_PIANO, VIBRAPHONE, UPRIGHT_BASS, bsLofi, NYLON_GUITAR, txOffbeat, dfBoomBap, 16,
             48, 72, 72, 74, 64, 1.00f, 0.24f, 0x00, 0.14f, 0.64f, 2.0f, 0.00f, 0.32f, 0.00f, 22.0f, 5400.0f, 11000.0f, {-1.5f, 0.5f, 0.5f, 2.0f, -3.5f}},
-        {"Halo", HARP, csArp, CELESTA, VIBRAPHONE, SUB_BASS, bsSustain, CHAMBER_CELLO, txSwell, dfNone, 32,
-            50, 77, 81, 70, 50, 0.12f, 1.00f, 0x0F, 0.00f, 1.10f, 5.8f, 0.50f, 0.12f, 0.00f, 32.0f, 6200.0f, 13500.0f, {0.5f, 0.0f, 0.0f, 0.5f, -5.0f}},
+        {"Halo", HARP, csArp, VIBRAPHONE, CELESTA, SUB_BASS, bsSustain, CHAMBER_CELLO, txSwell, dfNone, 32,
+            50, 75, 72, 74, 52, 0.12f, 1.00f, 0x0F, 0.00f, 1.10f, 5.4f, 0.34f, 0.12f, 0.00f, 32.0f, 5800.0f, 13000.0f, {0.5f, 0.0f, 0.0f, 0.5f, -5.0f}},
         {"Nocturne", FELT_PIANO, csBlock, FELT_PIANO, MODELED_RHODES, UPRIGHT_BASS, bsSparse, CHAMBER_CELLO, txSwell, dfBrush, 16,
             45, 72, 72, 69, 55, 0.62f, 0.32f, 0x03, 0.08f, 0.78f, 2.8f, 0.04f, 0.20f, 0.00f, 26.0f, 5200.0f, 12500.0f, {-1.5f, 1.0f, 1.0f, 2.5f, -5.0f}}
     };
@@ -469,12 +469,12 @@ private:
         {{6, 0, 0, 0, 0, 0, 0, 0, 2, 0, 3, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 5, 0, 0, 1, 0, 0, 1, 0, 5, 0, 1, 0},
          {6, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 0}},
         {{4, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
-         {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {7, 2, 5, 2, 6, 2, 5, 3, 7, 2, 5, 2, 6, 2, 5, 3}}
+         {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {6, 0, 4, 1, 5, 0, 4, 0, 6, 0, 4, 1, 5, 0, 4, 2}}
     };
     /* Tight, cohesive pro pocket (zero sloppy hand-to-hand lag!). */
     static constexpr float kPocket[kRoleCount] = {0.0f, 0.002f, 0.003f, 0.001f, 0.003f, 0.002f};
     static constexpr float kPadCycle[kPads] = {13.7f, 19.3f, 23.9f, 31.1f};
-    static constexpr float kPadCenter[kPads] = {45.0f, 57.0f, 64.0f, 71.0f};
+    static constexpr float kPadCenter[kPads] = {50.0f, 57.0f, 64.0f, 71.0f};
 
     /* ---------------------------------------------------------------- helpers */
     static uint64_t mix64(uint64_t x) {
@@ -1755,10 +1755,10 @@ private:
             }
             ph.comp[0] = ph.comp[0] ? ph.comp[0] : 80;
         } else if (e.comp_style == csLattice) {
-            /* Euclidean rhythm: k onsets spread over 16 steps, then rotated. */
-            const int k = 5 + r.range_int(0, 3) + (en > 0.7f ? 1 : 0);
+            /* Breathing minimalist Euclidean pulse (hypnotic, never frantic). */
+            const int k = 4 + r.range_int(0, 2) + (en > 0.78f ? 1 : 0);
             const int rot = r.range_int(0, 15);
-            for (int st = 0; st < 16; ++st) if (((st * k) % 16) < k) ph.comp[(st + rot) & 15] = static_cast<uint8_t>(64 + r.range_int(0, 20));
+            for (int st = 0; st < 16; ++st) if (((st * k) % 16) < k) ph.comp[(st + rot) & 15] = static_cast<uint8_t>(56 + r.range_int(0, 18));
         }
         /* Bass rhythm for the lo-fi style: 1 root, 2 fifth, 3 octave, 4 approach note. */
         for (int st = 0; st < 16; ++st) ph.bass[st] = 0;
@@ -2262,13 +2262,20 @@ private:
                 const int v = ph.comp[st];
                 if (v == 0 || sl.n == 0) break;
                 if (slot_start) arp_i_ = 0;
-                const int span = sl.n * 2 - 2 > 0 ? sl.n * 2 - 2 : 1;
-                const int k = arp_i_ % span;
-                const int idx = k < sl.n ? k : span - k;
+                /* 3 organic harp broken-chord patterns instead of a mechanical up-down triangle loop. */
+                static constexpr uint8_t kHarpPat[3][6] = {
+                    {0, 2, 1, 3, 2, 3},
+                    {0, 1, 3, 2, 1, 3},
+                    {0, 2, 3, 1, 2, 0}
+                };
+                const int pat = piece.piano_style % 3;
+                const int raw_idx = kHarpPat[pat][arp_i_ % 6];
+                const int idx = raw_idx < sl.n ? raw_idx : sl.n - 1;
                 ++arp_i_;
-                const int midi = sl.v[idx] + ((arp_i_ % 7) == 0 ? 12 : 0);
-                inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(midi), human(comp_vel * static_cast<float>(v) / 84.0f),
-                    3.0f, -0.35f + 0.7f * static_cast<float>(idx) / static_cast<float>(sl.n), bright, 0.40f * e.wet, speaker, when(base, rComp, st, 0.0f));
+                const int oct_lift = (en > 0.72f && st == 8 && idx == sl.n - 1) ? 12 : 0;
+                const int midi = sl.v[idx] + oct_lift;
+                inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(midi), human(comp_vel * static_cast<float>(v) / 86.0f),
+                    3.2f, -0.32f + 0.64f * static_cast<float>(idx) / static_cast<float>(sl.n), bright, 0.38f * e.wet, speaker, when(base, rComp, st, 0.0f));
                 break;
             }
             default: { /* csLattice */
@@ -2276,20 +2283,20 @@ private:
                 if (v == 0 || sl.n == 0) break;
                 if (slot_start && (s % 32) == 0) lat_i_ = 0;
                 const int idx = (lat_i_ * 2 + (lat_i_ / sl.n)) % sl.n;       /* stride 2, shifts each cycle */
-                const bool accent = (lat_i_ % 3) == 0;
+                const bool accent = (lat_i_ % 4) == 0;
                 ++lat_i_;
-                inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(sl.v[idx] + (accent && idx == sl.n - 1 ? 12 : 0)),
-                    human(comp_vel * (accent ? 1.1f : 0.8f) * static_cast<float>(v) / 76.0f), 0.6f,
-                    (lat_i_ & 1) ? -0.3f : 0.3f, bright, 0.30f * e.wet, speaker, when(base, rComp, st, 0.0f));
+                inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(sl.v[idx] + (accent && idx == sl.n - 1 && en > 0.75f ? 12 : 0)),
+                    human(comp_vel * (accent ? 0.96f : 0.74f) * static_cast<float>(v) / 92.0f), 0.75f,
+                    (lat_i_ & 1) ? -0.26f : 0.26f, bright * 0.92f, 0.32f * e.wet, speaker, when(base, rComp, st, 0.0f));
                 break;
             }
         }
-        /* Interlocking texture voice: a sparser pattern against the lattice. */
+        /* Interlocking texture voice: warm vibraphone sparkle woven gently against the marimba pulse. */
         if (e.tex_style == txInterlock && !ph.is_bridge && ph.sec != sIntro && sl.n > 0) {
-            if (((s * 3) % 8) < 3 && ((s + 3) % (en > 0.7f ? 2 : 4)) == 0) {
+            if (((s * 3) % 8) < 2 && ((s + 3) % (en > 0.75f ? 2 : 4)) == 0) {
                 const int idx = (s / 3) % sl.n;
-                inst.trigger_note(static_cast<InstrumentKind>(e.tex), static_cast<float>(sl.v[idx] + 12), human(0.30f + 0.2f * en), 1.2f,
-                    0.42f, bright, 0.45f * e.wet, speaker, when(base, rTexture, st, 0.0f));
+                inst.trigger_note(static_cast<InstrumentKind>(e.tex), static_cast<float>(sl.v[idx] + 12), human(0.22f + 0.14f * en), 1.4f,
+                    0.36f, bright * 0.90f, 0.42f * e.wet, speaker, when(base, rTexture, st, 0.0f));
             }
         }
 
@@ -2400,26 +2407,41 @@ private:
         return ph.slots[ph.n_slots - 1];
     }
     /* Called while voice i is exhaled. It reads the chords of its next breath
-     * and takes the tone that most of them share. */
+     * and takes the tone that most of them share without semitone clashes. */
     void retune_pad(int i) {
         float score[12];
         for (int k = 0; k < 12; ++k) score[k] = 0.0f;
         const float cycle = kPadCycle[i];
+        const Piece& p = cur_piece();
+        const int key_tonic = pc(p.tonic);
+        const int key_fifth = pc(p.tonic + 7);
         for (int k = 0; k < 8; ++k) {
             const Slot& sl = slot_ahead(cycle * (0.15f + 0.065f * k));      /* the audible part of the breath */
             const QualDef& q = kQual[sl.ch.qual];
             const float early = 1.0f - 0.05f * k;
             const int root = sl.ch.root;
+            const uint16_t tones = chord_mask(sl.ch);
             if (i == 0) {
-                score[pc(sl.ch.bass)] += 1.0f * early;
-                score[pc(root + q.fifth)] += 0.7f * early;
-                score[root] += 0.6f * early;
+                /* Low foundation pad: lock strictly to pedal-safe key tonic or key 5th
+                 * so a slow breath never rubs a semitone against a moving bass line! */
+                score[key_tonic] += (has(tones, key_tonic) ? 1.4f : 0.7f) * early;
+                score[key_fifth] += (has(tones, key_fifth) ? 1.3f : 0.6f) * early;
+                for (int t = 0; t < 12; ++t) {
+                    if (t != key_tonic && t != key_fifth) score[t] -= 4.0f;
+                }
             } else {
-                score[pc(root + q.third)] += 1.0f * early;
-                if (q.seventh >= 0) score[pc(root + q.seventh)] += 0.9f * early;
-                if (q.ninth >= 0) score[pc(root + q.ninth)] += 0.8f * early;
-                score[pc(root + q.fifth)] += 0.6f * early;
-                score[root] += 0.5f * early;
+                score[pc(root + q.fifth)] += 0.9f * early;
+                score[root] += 0.7f * early;
+                score[pc(root + q.third)] += 0.8f * early;
+                if (q.seventh >= 0) score[pc(root + q.seventh)] += 0.75f * early;
+                if (q.ninth >= 0) score[pc(root + q.ninth)] += 0.75f * early;
+            }
+            /* Penalize any semitone rub against upcoming chord tones. */
+            for (int t = 0; t < 12; ++t) {
+                if (has(tones, t)) {
+                    if (!has(tones, t + 1)) score[pc(t + 1)] -= 1.2f * early;
+                    if (!has(tones, t + 11)) score[pc(t + 11)] -= 0.8f * early;
+                }
             }
         }
         int best = 0;

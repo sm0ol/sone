@@ -764,11 +764,11 @@ private:
         bool has = false;
         if (v.kind == MARIMBA) {
             r2 = 4.0f; r3 = 9.9f;
-            t1 = static_cast<float>(clampd(1.8 * pow2_d(-(midi - 48.0) / 14.0), 0.35, 2.6));
-            t2 = 0.22f; t3 = 0.07f;
-            a2 = 0.28f * (0.3f + 0.7f * h); a3 = 0.12f * h;
-            level = 0.26f; cutoff = 1800.0f + 6000.0f * h; release = 0.25f;
-            set_noise(v, 0, 900.0f, 0.6f, 0.0006f, 0.012f, 0.08f * (0.3f + 0.7f * v.vel));
+            t1 = static_cast<float>(clampd(2.0 * pow2_d(-(midi - 48.0) / 14.0), 0.45, 2.8));
+            t2 = 0.18f; t3 = 0.05f;
+            a2 = 0.18f * (0.3f + 0.6f * h); a3 = 0.04f * h;
+            level = 0.25f; cutoff = 1500.0f + 3800.0f * h; release = 0.32f;
+            set_noise(v, 0, 760.0f, 0.55f, 0.0008f, 0.012f, 0.05f * (0.3f + 0.7f * v.vel));
         } else if (v.kind == VIBRAPHONE) {
             has = add_pair(v, smp, SONE_BANK_SHIMMER, 1.0f, false);
             r2 = 4.0f; r3 = 10.0f;
@@ -780,17 +780,17 @@ private:
         } else if (v.kind == KALIMBA) {
             r2 = 6.27f; r3 = 17.5f;
             t1 = static_cast<float>(clampd(2.4 * pow2_d(-(midi - 60.0) / 16.0), 0.8, 3.5));
-            t2 = 0.28f; t3 = 0.05f;
-            a2 = 0.22f * (0.4f + 0.6f * h); a3 = 0.08f * h;
-            level = 0.24f; cutoff = 2200.0f + 6500.0f * h; release = 0.35f;
-            set_noise(v, 1, 2800.0f, 1.2f, 0.0004f, 0.008f, 0.07f * v.vel);
+            t2 = 0.16f; t3 = 0.035f;
+            a2 = 0.11f * (0.4f + 0.5f * h); a3 = 0.025f * h;
+            level = 0.23f; cutoff = 1900.0f + 4000.0f * h; release = 0.38f;
+            set_noise(v, 1, 2100.0f, 1.0f, 0.0005f, 0.008f, 0.04f * v.vel);
         } else { /* CELESTA */
             r2 = 4.0f; r3 = 9.5f;
             t1 = static_cast<float>(clampd(3.0 * pow2_d(-(midi - 72.0) / 20.0), 1.2, 4.5));
-            t2 = 1.1f; t3 = 0.35f;
-            a2 = 0.22f + 0.20f * h; a3 = 0.10f + 0.12f * h;
-            twin = 0.4f; level = 0.20f; cutoff = 3500.0f + 8000.0f * h; release = 0.45f;
-            set_noise(v, 0, 1500.0f, 0.6f, 0.0005f, 0.006f, 0.03f * v.vel);
+            t2 = 0.65f; t3 = 0.16f;
+            a2 = 0.14f + 0.12f * h; a3 = 0.03f + 0.04f * h;
+            twin = 0.35f; level = 0.18f; cutoff = 2400.0f + 4200.0f * h; release = 0.48f;
+            set_noise(v, 0, 1300.0f, 0.6f, 0.0006f, 0.006f, 0.025f * v.vel);
         }
         v.tail_lo = has ? 0.35f : 1.0f;
         v.tail_hi = has ? 0.90f : 1.0f;
@@ -871,7 +871,8 @@ private:
             const SampleEntry* base = v.vel >= 0.5f ? med : soft;
             const int extra = v.vel > 0.3f ? 2 : 1;
             for (int i = 0; i < extra; ++i) {
-                const float cents = i == 0 ? 6.0f : -8.0f;
+                /* Lush chamber cello unison (+/- 3.5c max, never seasick against in-tune piano). */
+                const float cents = i == 0 ? 3.0f : -3.5f;
                 Layer* L = add_layer(v, base, v.midi, i == 0 ? 0.36f : 0.30f, cents, true);
                 if (!L) break;
                 L->pos = static_cast<double>(base->source_sample_rate) * (0.011 + 0.013 * i);
@@ -885,7 +886,7 @@ private:
         } else {
             /* Fallback: bowed saws into the body formants. */
             v.algo = kAlgoCelloSaw;
-            static constexpr float kDetune[3] = {0.0f, 5.5f, -7.0f};
+            static constexpr float kDetune[3] = {0.0f, 3.0f, -3.5f};
             for (int i = 0; i < 3; ++i) {
                 v.ph[i] = rng_.next_f32();
                 v.base_inc[i] = v.hz * static_cast<float>(pow2_d(kDetune[i] / 1200.0)) * inv_sr_;
@@ -897,11 +898,11 @@ private:
             v.gain = 0.13f * vel_curve(v.vel);
         }
         v.body = kBodyCello;
-        /* Vibrato: 4.8..6.2 Hz, starts after 300 ms, then grows over 450 ms. */
-        const float rate = 4.8f + 1.4f * rng_.next_f32();
+        /* Gentle singing vibrato: 4.4..5.4 Hz, +/- 3.5..7 cents (warm, zero wobble clash). */
+        const float rate = 4.4f + 1.0f * rng_.next_f32();
         v.vib_inc = kTwoPiF * rate * ctl_dt_;
         v.vib_phase = kTwoPiF * rng_.next_f32();
-        v.vib_target = (7.0f + 7.0f * v.vel) * 0.00057779f;               /* cents -> ratio */
+        v.vib_target = (3.5f + 3.5f * v.vel) * 0.00057779f;               /* cents -> ratio */
         v.vib_wait = static_cast<uint32_t>(0.30f / ctl_dt_);
         v.vib_ramp = v.vib_target / (0.45f / ctl_dt_);
         v.tick |= kTickVib;
@@ -1004,8 +1005,8 @@ private:
         v.stereo = true;
         v.ph[0] = rng_.next_f32();
         v.ph[1] = rng_.next_f32();
-        v.base_inc[0] = v.hz * static_cast<float>(pow2_d(-6.0 / 1200.0)) * inv_sr_;
-        v.base_inc[1] = v.hz * static_cast<float>(pow2_d(7.0 / 1200.0)) * inv_sr_;
+        v.base_inc[0] = v.hz * static_cast<float>(pow2_d(-3.0 / 1200.0)) * inv_sr_;
+        v.base_inc[1] = v.hz * static_cast<float>(pow2_d(3.5 / 1200.0)) * inv_sr_;
         v.inc[0] = v.base_inc[0];
         v.inc[1] = v.base_inc[1];
         const int sub = add_mode(v, v.hz * 0.5f, 0.0f, 1.0f);              /* warm sub, one octave down */
@@ -1245,9 +1246,9 @@ private:
             }
         }
         if ((v.tick & kTickPad) && slow) {
-            /* Ornstein-Uhlenbeck pitch drift: sigma = 4 cents, tau = 12 s. */
-            const float a = slow_dt_ / 12.0f;
-            v.drift += -v.drift * a + 4.0f * sqrt_f(2.0f * a) * rng_.next_gauss();
+            /* Gentle Ornstein-Uhlenbeck pitch warmth: sigma = 1.5 cents, tau = 14 s. */
+            const float a = slow_dt_ / 14.0f;
+            v.drift += -v.drift * a + 1.5f * sqrt_f(2.0f * a) * rng_.next_gauss();
             const float ratio = 1.0f + v.drift * 0.00057779f;
             v.inc[0] = v.base_inc[0] * ratio;
             v.inc[1] = v.base_inc[1] * (2.0f - ratio);        /* the second oscillator drifts the other way */
