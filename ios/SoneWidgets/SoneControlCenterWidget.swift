@@ -1,4 +1,3 @@
-import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -18,34 +17,6 @@ struct SoneControlValueProvider: ControlValueProvider {
     func currentValue() async throws -> SoneControlState {
         let snap = SoneWidgetStore.load()
         return SoneControlState(isPlaying: snap.isPlaying, modeName: snap.modeName)
-    }
-}
-
-/// Runs inside `SoneWidgets` extension when toggled from iOS Control Center or Lock Screen bottom corner.
-/// Marked `isDiscoverable = false` so Shortcuts.app never lists duplicate actions alongside `SoneIntents.swift`.
-@available(iOS 18.0, *)
-struct ControlSetSonePlayingIntent: SetValueIntent {
-    static var title: LocalizedStringResource = "Play or Pause Sone Control"
-    static var isDiscoverable: Bool = false
-    static var openAppWhenRun: Bool = true
-
-    @Parameter(title: "Playing")
-    var value: Bool
-
-    func perform() async throws -> some IntentResult & OpensIntent {
-        let target = value ? "sone-action://play" : "sone-action://pause"
-        return .result(opensIntent: OpenURLIntent(URL(string: target)!))
-    }
-}
-
-@available(iOS 18.0, *)
-struct ControlPureSleepIntent: AppIntent {
-    static var title: LocalizedStringResource = "Start Pure Sleep Control"
-    static var isDiscoverable: Bool = false
-    static var openAppWhenRun: Bool = true
-
-    func perform() async throws -> some IntentResult & OpensIntent {
-        return .result(opensIntent: OpenURLIntent(URL(string: "sone-action://play?mode=pure")!))
     }
 }
 
@@ -79,6 +50,6 @@ struct SoneControlCenterPure: ControlWidget {
             }
         }
         .displayName("Sone Pure Sleep")
-        .description("Launch Sone directly into Pure bedside atmosphere mode.")
+        .description("Play your Pure mix without opening Sone.")
     }
 }
