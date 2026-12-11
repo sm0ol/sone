@@ -32,12 +32,15 @@ SOURCES=(
   "$DSP_DIR/src/sone_wasm_exports.cpp"
 )
 
+# Lower zeroing and copies to WASM instructions even on LLVM 18, which
+# otherwise emits calls to libc in this freestanding build.
 OBJS=()
 for src in "${SOURCES[@]}"; do
   base="$(basename "$src" .cpp)"
   obj="$BUILD_DIR/${base}.o"
   "$CLANG" \
     --target=wasm32 \
+    -mbulk-memory \
     -std=c++20 \
     -O3 \
     -ffunction-sections \
