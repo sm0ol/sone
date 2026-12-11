@@ -173,20 +173,6 @@ private struct SoneCircadianPalette {
     }
 }
 
-private struct SoneModeLinkSpec: Identifiable {
-    let id: String
-    let name: String
-    let url: URL
-}
-
-private let ARCHIVAL_MODE_LINKS: [SoneModeLinkSpec] = [
-    SoneModeLinkSpec(id: "pure", name: "Pure", url: URL(string: "sone-action://play?mode=pure")!),
-    SoneModeLinkSpec(id: "relax", name: "Drift", url: URL(string: "sone-action://play?mode=relax")!),
-    SoneModeLinkSpec(id: "focus", name: "Steady", url: URL(string: "sone-action://play?mode=focus")!),
-    SoneModeLinkSpec(id: "adhd-beta", name: "Pulse", url: URL(string: "sone-action://play?mode=adhd-beta")!),
-    SoneModeLinkSpec(id: "adhd-gamma", name: "Lucid", url: URL(string: "sone-action://play?mode=adhd-gamma")!),
-]
-
 private struct SonePlayCircleSeal: View {
     let size: CGFloat
     let isPlaying: Bool
@@ -203,6 +189,23 @@ private struct SonePlayCircleSeal: View {
                 .offset(x: isPlaying ? 0 : size * 0.03)
         }
         .frame(width: size, height: size)
+    }
+}
+
+private struct SonePlaybackButton: View {
+    let size: CGFloat
+    let playing: Bool
+    let palette: SoneCircadianPalette
+
+    var body: some View {
+        Button(intent: SoneWidgetPlaybackIntent(playing ? "pause" : "play")) {
+            SonePlayCircleSeal(size: size, isPlaying: playing, fillColor: palette.accent, glyphColor: palette.paper)
+                .frame(width: size == 26 ? 36 : 44, height: size == 26 ? 36 : 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(playing ? "Pause Sone" : "Play Sone")
+        .widgetAccentable()
     }
 }
 
@@ -292,32 +295,29 @@ private struct SoneWidgetEntryView: View {
 
                     Spacer(minLength: 8)
 
-                    // Bare hairline synced timer link
-                    Link(destination: snapshot.timerActionURL) {
-                        VStack(spacing: 2.5) {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(countdownEnd != nil || snapshot.staticTimerLabel != "∞" ? palette.rust : palette.ink.opacity(0.45))
-                                    .frame(width: 4.5, height: 4.5)
-                                if let endDate = countdownEnd {
-                                    Text(timerInterval: now...endDate, countsDown: true)
-                                        .font(SoneWidgetFont.mono(10.5, bold: true))
-                                        .monospacedDigit()
-                                        .foregroundStyle(palette.rust)
-                                        .multilineTextAlignment(.trailing)
-                                } else {
-                                    Text(snapshot.staticTimerLabel)
-                                        .font(SoneWidgetFont.mono(10.5, bold: true))
-                                        .foregroundStyle(snapshot.staticTimerLabel == "∞" ? palette.ink.opacity(0.62) : palette.rust)
-                                }
+                    VStack(spacing: 2.5) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(countdownEnd != nil || snapshot.staticTimerLabel != "∞" ? palette.rust : palette.ink.opacity(0.45))
+                                .frame(width: 4.5, height: 4.5)
+                            if let endDate = countdownEnd {
+                                Text(timerInterval: now...endDate, countsDown: true)
+                                    .font(SoneWidgetFont.mono(10.5, bold: true))
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.rust)
+                                    .multilineTextAlignment(.trailing)
+                            } else {
+                                Text(snapshot.staticTimerLabel)
+                                    .font(SoneWidgetFont.mono(10.5, bold: true))
+                                    .foregroundStyle(snapshot.staticTimerLabel == "∞" ? palette.ink.opacity(0.62) : palette.rust)
                             }
-                            Rectangle()
-                                .fill((snapshot.staticTimerLabel == "∞" && countdownEnd == nil ? palette.ink : palette.rust).opacity(0.38))
-                                .frame(height: 0.85)
                         }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.vertical, 2)
+                        Rectangle()
+                            .fill((snapshot.staticTimerLabel == "∞" && countdownEnd == nil ? palette.ink : palette.rust).opacity(0.38))
+                            .frame(height: 0.85)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.vertical, 2)
                     .widgetAccentable()
                 }
 
@@ -325,15 +325,7 @@ private struct SoneWidgetEntryView: View {
 
                 // Centerpiece: Tactile circular Play/Pause Seal + full-bleed synced capillary wave
                 HStack(alignment: .center, spacing: 12) {
-                    Link(destination: snapshot.playbackActionURL) {
-                        SonePlayCircleSeal(
-                            size: 38,
-                            isPlaying: snapshot.isPlaying,
-                            fillColor: palette.accent,
-                            glyphColor: palette.paper
-                        )
-                    }
-                    .widgetAccentable()
+                    SonePlaybackButton(size: 38, playing: snapshot.isPlaying, palette: palette)
 
                     SoneFeatheredCapillaryWaveView(
                         cycles: activeCycles, impression: impression,
@@ -354,9 +346,9 @@ private struct SoneWidgetEntryView: View {
                         .frame(height: 0.65)
 
                     HStack(spacing: 0) {
-                        ForEach(ARCHIVAL_MODE_LINKS) { item in
+                        ForEach(SoneWidgetMode.all) { item in
                             let isActive = item.id == snapshot.mode
-                            Link(destination: item.url) {
+                            Button(intent: SoneWidgetPlaybackIntent(item.id)) {
                                 VStack(spacing: 3) {
                                     Text(item.name)
                                         .font(SoneWidgetFont.serif(13, weight: isActive ? .semibold : .regular))
@@ -373,16 +365,18 @@ private struct SoneWidgetEntryView: View {
                                         .frame(width: 16, height: 1.25)
                                         .widgetAccentable()
                                 }
-                                .frame(maxWidth: .infinity)
+                                .frame(maxWidth: .infinity, minHeight: 30)
                                 .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Play \(item.name)")
                         }
                     }
                 }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
-            .widgetURL(snapshot.playbackActionURL)
+            .widgetURL(URL(string: "sone-action://tab?name=home"))
             .containerBackground(for: .widget) {
                 if isAccented {
                     Color.clear
@@ -398,7 +392,7 @@ private struct SoneWidgetEntryView: View {
             }
 
         default:
-            // systemSmall — Single cohesive Archival Slip (tapping anywhere requests the displayed action)
+            // systemSmall — Only the seal controls playback.
             VStack(spacing: 0) {
                 HStack(alignment: .center) {
                     Text("Sone")
@@ -435,13 +429,7 @@ private struct SoneWidgetEntryView: View {
                         .frame(height: 0.65)
 
                     HStack(alignment: .center, spacing: 8) {
-                        SonePlayCircleSeal(
-                            size: 26,
-                            isPlaying: snapshot.isPlaying,
-                            fillColor: palette.accent,
-                            glyphColor: palette.paper
-                        )
-                        .widgetAccentable()
+                        SonePlaybackButton(size: 26, playing: snapshot.isPlaying, palette: palette)
 
                         VStack(alignment: .leading, spacing: 1) {
                             Text(snapshot.modeName)
@@ -455,7 +443,7 @@ private struct SoneWidgetEntryView: View {
                                     .foregroundStyle(palette.rust)
                                     .lineLimit(1)
                             } else {
-                                Text(snapshot.isPlaying ? "Playing  \(snapshot.staticTimerLabel)" : "Tap to play  \(snapshot.staticTimerLabel)")
+                                Text(snapshot.isPlaying ? "Playing  \(snapshot.staticTimerLabel)" : "Paused  \(snapshot.staticTimerLabel)")
                                     .font(SoneWidgetFont.mono(8.5))
                                     .foregroundStyle(isAccented ? .secondary : palette.ink.opacity(0.58))
                                     .lineLimit(1)
@@ -468,7 +456,7 @@ private struct SoneWidgetEntryView: View {
             }
             .padding(.horizontal, 15)
             .padding(.vertical, 13)
-            .widgetURL(snapshot.playbackActionURL)
+            .widgetURL(URL(string: "sone-action://tab?name=home"))
             .containerBackground(for: .widget) {
                 if isAccented {
                     Color.clear

@@ -202,6 +202,19 @@ export function copyMixLink(url: string): Promise<void> {
   return navigator.clipboard.writeText(url);
 }
 
+export function postWidgetLibrary(library: {
+  modes: Record<string, { config: string; mixPrint: string }>;
+  activeMode: MentalMode;
+  preferredNoise: string;
+  masterVolume: number;
+  masterWarmth: number;
+  mixWithOtherAudio: boolean;
+  sleepFadeEnabled: boolean;
+  liveActivitiesEnabled: boolean;
+}): void {
+  if (isIOSNativeApp()) postRawToSwift({ type: 'widgetLibrary', payload: library });
+}
+
 export function postNativeOpenHome(): void {
   if (isIOSNativeApp()) postRawToSwift({ type: 'openHome' });
 }

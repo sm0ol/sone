@@ -1,5 +1,19 @@
 import Foundation
 
+struct SoneWidgetMode: Identifiable, Sendable {
+    let id: String
+    let name: String
+    let cue: String
+
+    static let all = [
+        Self(id: "pure", name: "Pure", cue: "Sound without music"),
+        Self(id: "relax", name: "Drift", cue: "Slow down"),
+        Self(id: "focus", name: "Steady", cue: "Settle into focus"),
+        Self(id: "adhd-beta", name: "Pulse", cue: "Find your rhythm"),
+        Self(id: "adhd-gamma", name: "Lucid", cue: "Stay sharp"),
+    ]
+}
+
 /// Shared App Group snapshot persisted by the Sone iOS app and read by SoneWidgets
 /// so Home Screen, Lock Screen, and Control Center widgets always mirror the user's active mode, timer, and sky.
 struct SoneWidgetSnapshot: Codable, Equatable, Sendable {

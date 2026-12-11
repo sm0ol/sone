@@ -49,6 +49,7 @@ import {
   postNativeCloudPush,
   postNativeHaptic,
   postNativeOpenHome,
+  postWidgetLibrary,
   postNativeMixWithOtherAudio,
   postNativeNotificationPermissionRequest,
   postNativeToast,
@@ -2941,6 +2942,42 @@ export function App() {
         macActionsRef.current.setAudioOutputRoute(route),
     });
   }, [bridgeReady, restoreTimer]);
+
+  // A Home Screen button can start the native player before WebKit exists.
+  // Coalesce edits, but always save the final touch before iOS suspends us.
+  const widgetLibraryReady = useRef(false);
+  useEffect(() => {
+    if (!isIOSNative || !bridgeReady) return;
+    const publish = () => {
+      const modes = Object.fromEntries((Object.keys(MODE_PRESETS) as MentalMode[]).map(mode => {
+        const config = mode === audio.config.mode
+          ? audio.config : persistence.modeConfigs[mode] ?? MODE_PRESETS[mode];
+        return [mode, {
+          config: JSON.stringify(config),
+          mixPrint: encodePrint(samplesFromKey(mixKey(config))),
+        }];
+      }));
+      postWidgetLibrary({
+        modes, activeMode: audio.config.mode, masterVolume: audio.config.masterVolume,
+        preferredNoise: persistence.pinnedAtmospheres[0] ?? 'brown',
+        masterWarmth, mixWithOtherAudio, sleepFadeEnabled, liveActivitiesEnabled,
+      });
+      widgetLibraryReady.current = true;
+    };
+    const id = window.setTimeout(publish, widgetLibraryReady.current ? 240 : 0);
+    const flush = () => {
+      if (document.hidden) {
+        window.clearTimeout(id);
+        publish();
+      }
+    };
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.clearTimeout(id);
+      document.removeEventListener('visibilitychange', flush);
+    };
+  }, [isIOSNative, bridgeReady, audio.config, persistence.modeConfigs, persistence.pinnedAtmospheres,
+    masterWarmth, mixWithOtherAudio, sleepFadeEnabled, liveActivitiesEnabled]);
 
   // Sync live playback, mode, timer & circadian palette snapshot to Swift native shell (macOS & iOS)
   useEffect(() => {

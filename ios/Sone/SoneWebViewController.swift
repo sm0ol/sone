@@ -8,6 +8,14 @@ import WebKit
 /// Hosted inside `SoneRootTabBarController` so switching `Home` <-> `Lab` <-> `Seals` never interrupts audio.
 @MainActor
 final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate {
+    // An AudioPlaybackIntent may arrive before UIKit creates the first scene.
+    static let shared = SoneWebViewController()
+    private let widgets = SoneWidgetPublisher()
+    private let liveActivity = SoneLiveActivityManager()
+    private var widgetLibrary = SoneWidgetLibrary.load()
+    private var preparedAudio = false
+    private var widgetRevision = 0
+    private var pendingWidgetRevision: Int?
     let state = SoneState()
     private let audioSession = AudioSessionCoordinator()
     private let nowPlaying = NowPlayingBridge()
@@ -33,30 +41,14 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     var onToastRequested: ((String, String, String, String) -> Void)?
     var onOpenHome: (() -> Void)?
     var onBridgeReady: (() -> Void)?
-    var onTerminate: (() -> Void)?
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(soneHex: state.paperBase)
 
-        configureBridges()
+        preparePlayback()
         configureWebView()
         loadBundledApp()
-
-        terminateObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.willTerminateNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.playbackRevision += 1
-                self.nativeAudio?.shutdown()
-                self.audioSession.shutdown()
-                self.nowPlaying.setEnabled(false)
-                self.onTerminate?()
-            }
-        }
 
         cloudObserver = NotificationCenter.default.addObserver(
             forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
@@ -69,9 +61,71 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
     }
 
+    enum WidgetError: Error { case unavailable, invalidMode, startFailed }
+
+    func performWidgetAction(_ action: String) async throws {
+        if action == "pause", nativeAudio == nil {
+            widgets.markWidgetPausedOnTerminate()
+            return
+        }
+        preparePlayback()
+        guard let nativeAudio else { throw WidgetError.unavailable }
+        pendingWebAction = nil
+        if action == "pause" {
+            pause(silent: true)
+            return
+        }
+        let playing = nativeAudio.isPlaying
+        if action == "play", playing {
+            reconcilePlayback()
+            return
+        }
+
+        let cold = !bridgeReady && liveMix == nil
+        let previous = cold ? widgetLibrary?.activeMode ?? SoneWidgetStore.load().mode : state.mode
+        let target = action == "play" ? previous : action
+        guard let mode = SoneWidgetMode.all.first(where: { $0.id == target }) else {
+            throw WidgetError.invalidMode
+        }
+        let volume = cold ? widgetLibrary?.masterVolume ?? state.masterVolume : state.masterVolume
+        let config = mode.playbackConfig(
+            library: widgetLibrary, current: playing || !bridgeReady ? liveMix : nil,
+            volume: volume, selectingMode: action != "play"
+        )
+        if cold, let library = widgetLibrary {
+            audioSession.setMixWithOtherAudio(library.mixWithOtherAudio)
+            nativeAudio.setMasterWarmth(Float(library.masterWarmth))
+            state.liveActivitiesEnabled = library.liveActivitiesEnabled
+        }
+        if target != previous { nativeAudio.setSessionArcOverrides(beatHz: nil, neuralHz: nil) }
+        try nativeAudio.updateConfig(json: JSONSerialization.data(withJSONObject: config))
+        liveMix = config
+        state.mode = target
+        state.modeName = mode.name
+        state.modeCue = mode.cue
+        state.masterVolume = volume
+        state.mixPrint = widgetLibrary?.modes[target]?.mixPrint
+        widgetLibrary?.activeMode = target
+        widgetLibrary?.save()
+        widgetRevision += 1
+        pendingWidgetRevision = widgetRevision
+        if playing {
+            sendNativePlaybackState(true)
+            return
+        }
+        let fade = state.widgetResumeFade(enabled: widgetLibrary?.sleepFadeEnabled == true)
+        nativeAudio.setSleepFadeGain(fade.gain, remainingSec: fade.seconds, windowSec: fade.window)
+        let started = await withCheckedContinuation { continuation in
+            startNativePlayback { continuation.resume(returning: $0) }
+        }
+        if !started { throw WidgetError.startFailed }
+    }
+
     func play(silent: Bool = false) {
         if nativeAudio?.isPlaying == true {
             reconcilePlayback()
+        } else if !bridgeReady, liveMix != nil {
+            startNativePlayback()
         } else if !bridgeReady {
             pendingWebAction = { [weak self] in self?.play(silent: silent) }
         } else {
@@ -143,7 +197,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             webView.evaluateJavaScript(js, completionHandler: nil)
         } else {
             audioSession.ensureActiveForPlayback { [weak self] active in
-                if active { self?.webView.evaluateJavaScript(js, completionHandler: nil) }
+                if active { self?.webView?.evaluateJavaScript(js, completionHandler: nil) }
             }
         }
     }
@@ -246,6 +300,51 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
+    private func preparePlayback() {
+        guard !preparedAudio else { return }
+        preparedAudio = true
+        configureBridges()
+        if let webRoot = resolveWebRootURL() {
+            do {
+                nativeAudio = try SoneNativeAudioEngine(webRootURL: webRoot)
+            } catch {
+                NSLog("Sone native audio initialization failed: %@", error.localizedDescription)
+            }
+        }
+        nativeAudio?.setOutputRoute(audioSession.currentOutputRouteKind())
+        updateNativeVisibility()
+        nativeAudio?.onSleepComplete = { [weak self] in
+            self?.state.timerRunning = false
+            self?.state.timerRemainingSec = 0
+            self?.state.formattedTime = "00:00"
+            self?.sendNativePlaybackState(false)
+        }
+        nativeAudio?.onTelemetry = { [weak self] telemetry in
+            guard let data = try? JSONEncoder().encode(telemetry) else { return }
+            let json = String(decoding: data, as: UTF8.self)
+            self?.webView?.evaluateJavaScript("window.__soneNativeAudioBridge?.onTelemetry(\(json))", completionHandler: nil)
+        }
+        nativeAudio?.onScopeFrame = { [weak self] base64 in
+            self?.webView?.evaluateJavaScript("window.__soneNativeAudioBridge?.onScope('\(base64)')", completionHandler: nil)
+        }
+
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.playbackRevision += 1
+                self.nativeAudio?.shutdown()
+                self.audioSession.shutdown()
+                self.nowPlaying.setEnabled(false)
+                self.liveActivity.endAll()
+                self.widgets.markWidgetPausedOnTerminate()
+            }
+        }
+    }
+
     private func configureBridges() {
         audioSession.onRequestPlay = { [weak self] in
             guard let self else { return }
@@ -293,11 +392,6 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         if let webRoot = resolveWebRootURL() {
             let handler = SoneSchemeHandler(webRootURL: webRoot)
             config.setURLSchemeHandler(handler, forURLScheme: SoneSchemeHandler.scheme)
-            do {
-                nativeAudio = try SoneNativeAudioEngine(webRootURL: webRoot)
-            } catch {
-                NSLog("Sone native audio initialization failed: %@", error.localizedDescription)
-            }
         }
 
         let platformScript = WKUserScript(
@@ -331,20 +425,6 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
         self.webView = wv
         updateNativeVisibility()
-        nativeAudio?.onSleepComplete = { [weak self] in
-            self?.state.timerRunning = false
-            self?.state.timerRemainingSec = 0
-            self?.state.formattedTime = "00:00"
-            self?.sendNativePlaybackState(false)
-        }
-        nativeAudio?.onTelemetry = { [weak self] telemetry in
-            guard let data = try? JSONEncoder().encode(telemetry) else { return }
-            let json = String(decoding: data, as: UTF8.self)
-            self?.webView.evaluateJavaScript("window.__soneNativeAudioBridge?.onTelemetry(\(json))", completionHandler: nil)
-        }
-        nativeAudio?.onScopeFrame = { [weak self] base64 in
-            self?.webView.evaluateJavaScript("window.__soneNativeAudioBridge?.onScope('\(base64)')", completionHandler: nil)
-        }
     }
 
     private func resolveWebRootURL() -> URL? {
@@ -380,7 +460,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     private func callBridge(_ invocation: String) {
         let js = "window.__soneBridge && window.__soneBridge.\(invocation);"
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        webView?.evaluateJavaScript(js, completionHandler: nil)
     }
 
     private func updateNativeVisibility() {
@@ -398,6 +478,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             loadBundledApp()
         }
         reconcilePlayback()
+        widgets.syncWidgetSnapshot(with: state, refreshing: true)
     }
 
     private func reconcilePlayback(restoringPage: Bool = false) {
@@ -406,44 +487,54 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         sendNativePlaybackState(nativeAudio.isPlaying, restoringPage: restoringPage)
     }
 
+    private func publishState() {
+        widgets.syncWidgetSnapshot(with: state)
+        liveActivity.sync(with: state)
+        onStateUpdated?(state)
+    }
+
     private func sendNativePlaybackState(_ isPlaying: Bool, restoringPage: Bool = false) {
         audioSession.updatePlayback(isPlaying: isPlaying)
         if !isPlaying && state.isPlaying { audioSession.scheduleDeactivateIfIdle() }
         state.setPlayback(isPlaying)
         if !audioSession.mixWithOtherAudio { nowPlaying.update(state: state) }
-        onStateUpdated?(state)
+        publishState()
         guard bridgeReady else { return }
 
         var restore = ""
-        if restoringPage, isPlaying || recoveringSession, let liveMix {
+        if pendingWidgetRevision != nil || (restoringPage && (isPlaying || recoveringSession)), let liveMix {
             if let data = try? JSONSerialization.data(withJSONObject: [liveMix, state.timerResumeSnapshot]) {
                 let json = String(decoding: data, as: UTF8.self)
                 restore = "window.__soneBridge?.restoreSession?.(...\(json));"
             }
         }
-        webView.evaluateJavaScript(
-            restore + "window.__soneNativeAudioBridge?.onState({ isPlaying: \(isPlaying), ready: true })",
-            completionHandler: nil
-        )
+        var script = restore + "window.__soneNativeAudioBridge?.onState({ isPlaying: \(isPlaying), ready: true });"
+        if let revision = pendingWidgetRevision {
+            // Messages sent before the restore must not overwrite the new mix.
+            script += "window.webkit.messageHandlers.sone.postMessage({type:'widgetApplied', revision:\(revision)});"
+        }
+        webView.evaluateJavaScript(script, completionHandler: nil)
     }
 
-    private func startNativePlayback() {
-        guard let nativeAudio else { return }
+    private func startNativePlayback(completion: (@MainActor @Sendable (Bool) -> Void)? = nil) {
+        guard let nativeAudio else { completion?(false); return }
         playbackRevision += 1
         let revision = playbackRevision
         startingPlayback = true
         audioSession.updatePlayback(isPlaying: true)
         audioSession.ensureActiveForPlayback { [weak self] active in
-            guard let self, self.playbackRevision == revision else { return }
+            guard let self, self.playbackRevision == revision else { completion?(false); return }
             guard active else {
                 self.startingPlayback = false
                 self.sendNativePlaybackState(false)
+                completion?(false)
                 return
             }
             nativeAudio.start { [weak self] started in
-                guard let self, self.playbackRevision == revision else { return }
+                guard let self, self.playbackRevision == revision else { completion?(false); return }
                 self.startingPlayback = false
                 self.sendNativePlaybackState(started)
+                completion?(started)
             }
         }
     }
@@ -542,7 +633,19 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
 
         switch type {
+        case "widgetApplied":
+            if let revision = dict["revision"] as? Int, revision == pendingWidgetRevision {
+                pendingWidgetRevision = nil
+            }
+        case "widgetLibrary":
+            guard bridgeReady, pendingWidgetRevision == nil,
+                  let payload = dict["payload"] as? [String: Any],
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let library = try? JSONDecoder().decode(SoneWidgetLibrary.self, from: data) else { return }
+            widgetLibrary = library
+            library.save()
         case "nativeAudio":
+            guard pendingWidgetRevision == nil || dict["action"] as? String == "setHostVisible" else { return }
             if let action = dict["action"] as? String {
                 handleNativeAudio(action, payload: dict["payload"] as? [String: Any] ?? [:])
             }
@@ -617,7 +720,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     }
 
     private func applyState(_ payload: SoneStatePayload) {
-        guard bridgeReady else { return }
+        guard bridgeReady, pendingWidgetRevision == nil else { return }
         let playing = startingPlayback ? state.isPlaying : nativeAudio?.isPlaying
         guard state.apply(payload, nativePlaying: playing, starting: startingPlayback) else {
             // A stale page must not replace the native widget and timer snapshot.
@@ -626,7 +729,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
         if nativeAudio == nil { audioSession.updatePlayback(isPlaying: payload.isPlaying) }
         if !audioSession.mixWithOtherAudio { nowPlaying.update(state: state) }
-        onStateUpdated?(state)
+        publishState()
     }
 
     private func presentExternalURL(_ url: URL) {

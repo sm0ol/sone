@@ -14,6 +14,7 @@
 		F10000052B00000100000105 /* NowPlayingBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000052B00000200000205 /* NowPlayingBridge.swift */; };
 		F10000062B00000100000106 /* HapticBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000062B00000200000206 /* HapticBridge.swift */; };
 		F10000072B00000100000107 /* SoneWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000072B00000200000207 /* SoneWebViewController.swift */; };
+		F10000452B00000100000145 /* SoneWidgetPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000452B00000200000245 /* SoneWidgetPlayback.swift */; };
 		F10000082B00000100000108 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000082B00000200000208 /* Assets.xcassets */; };
 		F10000092B00000100000109 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = F20000092B00000200000209 /* LaunchScreen.storyboard */; };
 		F100000A2B0000010000010A /* WebDist in Resources */ = {isa = PBXBuildFile; fileRef = F200000A2B0000020000020A /* WebDist */; };
@@ -24,11 +25,13 @@
 		F100000F2B0000010000010F /* SoneLiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000102B00000200000210 /* SoneLiveActivityManager.swift */; };
 		F10000102B00000100000110 /* SoneActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000112B00000200000211 /* SoneActivityAttributes.swift */; };
 		F10000112B00000100000111 /* SoneWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000122B00000200000212 /* SoneWidgetStore.swift */; };
+		F10000432B00000100000143 /* SoneWidgetPlaybackIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000432B00000200000243 /* SoneWidgetPlaybackIntent.swift */; };
 		F10000122B00000100000112 /* EBGaramond.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000272B00000200000227 /* EBGaramond.ttf */; };
 		F10000132B00000100000113 /* CourierPrime-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000282B00000200000228 /* CourierPrime-Regular.ttf */; };
 		F10000142B00000100000114 /* CourierPrime-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000292B00000200000229 /* CourierPrime-Bold.ttf */; };
 		F10000202B00000100000120 /* SoneActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000112B00000200000211 /* SoneActivityAttributes.swift */; };
 		F10000292B00000100000129 /* SoneWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000122B00000200000212 /* SoneWidgetStore.swift */; };
+		F10000442B00000100000144 /* SoneWidgetPlaybackIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000432B00000200000243 /* SoneWidgetPlaybackIntent.swift */; };
 		F10000422B00000100000142 /* SoneMixPrint.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000422B00000200000242 /* SoneMixPrint.swift */; };
 		F10000212B00000100000121 /* SoneBrandViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000212B00000200000221 /* SoneBrandViews.swift */; };
 		F10000222B00000100000122 /* SoneLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000222B00000200000222 /* SoneLiveActivityWidget.swift */; };
@@ -75,6 +78,7 @@
 		F20000052B00000200000205 /* NowPlayingBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingBridge.swift; sourceTree = "<group>"; };
 		F20000062B00000200000206 /* HapticBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticBridge.swift; sourceTree = "<group>"; };
 		F20000072B00000200000207 /* SoneWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWebViewController.swift; sourceTree = "<group>"; };
+		F20000452B00000200000245 /* SoneWidgetPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWidgetPlayback.swift; sourceTree = "<group>"; };
 		F20000082B00000200000208 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F20000092B00000200000209 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		F200000A2B0000020000020A /* WebDist */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WebDist; sourceTree = "<group>"; };
@@ -86,6 +90,7 @@
 		F20000102B00000200000210 /* SoneLiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneLiveActivityManager.swift; sourceTree = "<group>"; };
 		F20000112B00000200000211 /* SoneActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneActivityAttributes.swift; sourceTree = "<group>"; };
 		F20000122B00000200000212 /* SoneWidgetStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWidgetStore.swift; sourceTree = "<group>"; };
+		F20000432B00000200000243 /* SoneWidgetPlaybackIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneWidgetPlaybackIntent.swift; sourceTree = "<group>"; };
 		F20000422B00000200000242 /* SoneMixPrint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "../shared/SoneAudio/Sources/SoneAudioHost/SoneMixPrint.swift"; sourceTree = SOURCE_ROOT; };
 		F20000202B00000200000220 /* SoneWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SoneWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F20000212B00000200000221 /* SoneBrandViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoneBrandViews.swift; sourceTree = "<group>"; };
@@ -138,6 +143,7 @@
 				F20000052B00000200000205 /* NowPlayingBridge.swift */,
 				F20000062B00000200000206 /* HapticBridge.swift */,
 				F20000072B00000200000207 /* SoneWebViewController.swift */,
+				F20000452B00000200000245 /* SoneWidgetPlayback.swift */,
 				F200000C2B0000020000020C /* GlassMiniPlayerView.swift */,
 				F200000D2B0000020000020D /* GlassToastBanner.swift */,
 				F200000E2B0000020000020E /* SoneRootTabBarController.swift */,
@@ -165,6 +171,7 @@
 			children = (
 				F20000112B00000200000211 /* SoneActivityAttributes.swift */,
 				F20000122B00000200000212 /* SoneWidgetStore.swift */,
+				F20000432B00000200000243 /* SoneWidgetPlaybackIntent.swift */,
 				F20000422B00000200000242 /* SoneMixPrint.swift */,
 			);
 			path = Shared;
@@ -306,6 +313,7 @@
 				F10000052B00000100000105 /* NowPlayingBridge.swift in Sources */,
 				F10000062B00000100000106 /* HapticBridge.swift in Sources */,
 				F10000072B00000100000107 /* SoneWebViewController.swift in Sources */,
+				F10000452B00000100000145 /* SoneWidgetPlayback.swift in Sources */,
 				F100000B2B0000010000010B /* GlassMiniPlayerView.swift in Sources */,
 				F100000C2B0000010000010C /* GlassToastBanner.swift in Sources */,
 				F100000D2B0000010000010D /* SoneRootTabBarController.swift in Sources */,
@@ -313,6 +321,7 @@
 				F100000F2B0000010000010F /* SoneLiveActivityManager.swift in Sources */,
 				F10000102B00000100000110 /* SoneActivityAttributes.swift in Sources */,
 				F10000112B00000100000111 /* SoneWidgetStore.swift in Sources */,
+				F10000432B00000100000143 /* SoneWidgetPlaybackIntent.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -322,6 +331,7 @@
 			files = (
 				F10000202B00000100000120 /* SoneActivityAttributes.swift in Sources */,
 				F10000292B00000100000129 /* SoneWidgetStore.swift in Sources */,
+				F10000442B00000100000144 /* SoneWidgetPlaybackIntent.swift in Sources */,
 				F10000422B00000100000142 /* SoneMixPrint.swift in Sources */,
 				F10000212B00000100000121 /* SoneBrandViews.swift in Sources */,
 				F10000222B00000100000122 /* SoneLiveActivityWidget.swift in Sources */,
@@ -438,6 +448,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SONE_WIDGET";
 				CODE_SIGN_ENTITLEMENTS = SoneWidgets/SoneWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -466,6 +477,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) SONE_WIDGET";
 				CODE_SIGN_ENTITLEMENTS = SoneWidgets/SoneWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;

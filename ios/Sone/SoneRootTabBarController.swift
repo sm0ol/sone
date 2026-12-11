@@ -1,6 +1,5 @@
 import UIKit
 import WebKit
-import WidgetKit
 
 /// Hand-crafted Acoustic Print vector template icons (`25x25pt`, `.alwaysTemplate`)
 /// so iOS 26/27 Liquid Glass renders Sone's own emblems in exact pine/rust/carbon ink.
@@ -287,7 +286,7 @@ final class SoneTabHostViewController: UIViewController {
 /// forest pine in daylight, warm deep vermilion-rust on Moonlit slate-blue — never stark white or neon mint.
 @MainActor
 final class SoneRootTabBarController: UITabBarController, UITabBarControllerDelegate {
-    private let webEngine = SoneWebViewController()
+    private let webEngine = SoneWebViewController.shared
     private let homeVC = SoneTabHostViewController(
         tabSlug: "home",
         title: "Home",
@@ -332,10 +331,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
 
     /// Fallback docked glass capsule for iOS 17–18 (where UITabAccessory is unavailable).
     private var legacyMiniPlayerContainer: UIVisualEffectView?
-    private let liveActivity = SoneLiveActivityManager()
     private var needsForegroundUpdate = false
-    private var lastSyncedWidgetSnapshot: SoneWidgetSnapshot?
-    private var lastControlCenterKey: String = ""
     private var toastBanner: GlassToastBanner?
     private var currentPaperHex: String = SoneState.initialLaunchPalette().paper
 
@@ -399,10 +395,6 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
             SoneActionBus.shared.register { [weak self] action in
                 self?.performPendingAction(action)
             }
-        }
-        webEngine.onTerminate = { [weak self] in
-            self?.liveActivity.endAll()
-            self?.markWidgetPausedOnTerminate()
         }
     }
 
@@ -555,86 +547,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         }
     }
 
-    private func syncWidgetSnapshot(with state: SoneState, refreshing: Bool = false) {
-        let now = Date()
-        let mins: Int
-        if state.timerTotalSec >= 60 {
-            mins = max(1, Int((state.timerTotalSec / 60.0).rounded()))
-        } else {
-            mins = max(1, lastSyncedWidgetSnapshot?.timerMinutes ?? 25)
-        }
-
-        let isActivelyCounting =
-            state.isPlaying &&
-            state.timerRunning &&
-            state.timerMode != "infinite" &&
-            state.timerRemainingSec > 0
-
-        let endDate: Date?
-        if isActivelyCounting {
-            let computed = now.addingTimeInterval(state.timerRemainingSec)
-            if let prev = lastSyncedWidgetSnapshot?.timerEndDate,
-               abs(prev.timeIntervalSince(computed)) <= 3.0 {
-                endDate = prev
-            } else {
-                endDate = computed
-            }
-        } else {
-            endDate = nil
-        }
-
-        let next = SoneWidgetSnapshot(
-            mode: state.mode,
-            modeName: state.modeName,
-            mixPrint: state.mixPrint,
-            isPlaying: state.isPlaying,
-            timerMode: state.timerMode,
-            timerMinutes: mins,
-            timerRunning: state.timerRunning,
-            timerEndDate: endDate,
-            updatedAt: now,
-            paperBase: state.paperBase,
-            inkHex: state.inkHex,
-            accentHex: state.accentHex,
-            rustHex: state.rustHex,
-            skyPhase: state.skyPhase,
-            isDarkSky: state.isDarkSky
-        )
-
-        if let prev = lastSyncedWidgetSnapshot, !next.isMeaningfullyDifferent(from: prev) {
-            guard refreshing && next.needsRefresh(comparedTo: SoneWidgetStore.load()) else { return }
-        }
-        lastSyncedWidgetSnapshot = next
-        SoneWidgetStore.save(next)
-        WidgetCenter.shared.reloadTimelines(ofKind: SoneWidgetStore.widgetKind)
-
-        let controlKey = "\(state.isPlaying)|\(state.mode)"
-        if refreshing || controlKey != lastControlCenterKey {
-            lastControlCenterKey = controlKey
-            if #available(iOS 18.0, *) {
-                ControlCenter.shared.reloadAllControls()
-            }
-        }
-    }
-
-    private func markWidgetPausedOnTerminate() {
-        var snap = lastSyncedWidgetSnapshot ?? SoneWidgetStore.load()
-        guard snap.isPlaying || snap.timerRunning || snap.timerEndDate != nil else { return }
-        snap.isPlaying = false
-        snap.timerRunning = false
-        snap.timerEndDate = nil
-        snap.updatedAt = Date()
-        lastSyncedWidgetSnapshot = snap
-        SoneWidgetStore.save(snap)
-        WidgetCenter.shared.reloadTimelines(ofKind: SoneWidgetStore.widgetKind)
-        if #available(iOS 18.0, *) {
-            ControlCenter.shared.reloadAllControls()
-        }
-    }
-
     private func applyLiveState(_ state: SoneState) {
-        syncWidgetSnapshot(with: state)
-        liveActivity.sync(with: state)
         guard UIApplication.shared.applicationState != .background else {
             needsForegroundUpdate = true
             return
@@ -646,7 +559,6 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     @objc private func applyPendingForegroundState(_ notification: Notification) {
         if notification.name == UIApplication.didBecomeActiveNotification {
             webEngine.didBecomeActive()
-            syncWidgetSnapshot(with: webEngine.state, refreshing: true)
         }
         guard needsForegroundUpdate, UIApplication.shared.applicationState != .background else { return }
         needsForegroundUpdate = false
