@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Play, X } from 'lucide-react';
 import {
   Dialog,
   DialogBackdrop,
@@ -9,14 +9,17 @@ import {
   DialogTitle,
 } from '@ui-sdk/react/dialog';
 import type { SkyBucket, WeeklyStats } from '../hooks/usePersistence';
-import { MODE_META, type FocusSessionRecord, type MentalMode } from '../types/audio';
+import { MODE_META, type AudioMixConfig, type FocusSessionRecord, type MentalMode } from '../types/audio';
 import { TaperedRule } from './CottonPaperCanvas';
+import { describeMix } from '../lighting/mixIdentity';
+import { decodeMixFromHash } from '../storage/durability';
 import { InkStamp } from './InkStamp';
 
 interface LedgerSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   stats: WeeklyStats;
+  onListenAgain: (config: AudioMixConfig, name?: string) => void;
   inlinePage?: boolean;
   standardBuildSec?: number;
   standardBuildGoalSec?: number;
@@ -126,6 +129,74 @@ function deriveFallbackSeed(session: FocusSessionRecord, index: number): number 
   return (base >>> 0) || 1;
 }
 
+function sealKind(session: FocusSessionRecord) {
+  return session.timerMode === 'pomodoro' ? 'Pomodoro'
+    : session.timerMode === 'infinite' ? 'Continuous' : 'Standard';
+}
+
+interface SealSelection {
+  session: FocusSessionRecord;
+  seed: number;
+  ordinal: number;
+}
+
+export function SealDetail({
+  selection: { session, seed, ordinal }, onBack, onListenAgain, backLabel,
+}: {
+  selection: SealSelection;
+  onBack: () => void;
+  onListenAgain: LedgerSheetProps['onListenAgain'];
+  backLabel: string;
+}) {
+  const mix = session.mixHash ? decodeMixFromHash(session.mixHash) : null;
+  const mode = MODE_META[session.mode].name;
+  const title = session.mixName || mode;
+  const date = new Date(session.endedAt).toLocaleString(undefined, {
+    day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+  const oldSource = session.mode === 'pure' ? 'Atmosphere only'
+    : { hybrid: 'Ambient and lo-fi', ambient: 'Ambient', lofi: 'Lo-fi' }[session.source];
+  return (
+    <section aria-label={`Seal ${ordinal}, ${title}`} className="flex flex-col gap-5">
+      <button type="button" autoFocus onClick={onBack}
+        className="inline-flex items-center gap-2 self-start min-h-10 font-mono-tech text-xs text-[var(--ink-muted)] border-0 bg-transparent cursor-pointer hover:text-[var(--ink)]">
+        <ArrowLeft size={15} aria-hidden="true" /> Back to {backLabel}
+      </button>
+      <div className="flex flex-col items-center text-center gap-3 pb-2">
+        <InkStamp seed={seed} waveSignature={session.waveSignature} mode={session.mode}
+          durationSec={session.durationSec} timerMode={session.timerMode} cycleNumber={ordinal} size={114} />
+        <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+          {sealKind(session)} · {formatDurationCompact(session.durationSec / 60)}{session.mixName ? ` · ${mode}` : ''}
+        </span>
+        <h3 className="m-0 font-display font-normal text-[30px] leading-tight max-w-full [overflow-wrap:anywhere]">{title}</h3>
+        <p className="m-0 max-w-sm font-display italic text-lg leading-snug text-[var(--ink-muted)]">
+          {mix ? describeMix(mix, true) : oldSource + (session.binauralHz ? `, ${session.binauralHz} Hz` : '')}
+        </p>
+        <span className="font-mono-tech text-xs text-[var(--ink-muted)]">Sealed {date}</span>
+      </div>
+      <TaperedRule />
+      <div className="flex flex-col items-center gap-3 text-center">
+        {mix ? (
+          <>
+            <button type="button" onClick={() => onListenAgain(mix, session.mixName)}
+              className="sone-tactile inline-flex gap-2.5 items-center min-h-12 px-6 rounded-[2px] bg-[var(--accent)] text-[var(--paper)] border-0 cursor-pointer font-display text-xl">
+              <Play size={15} fill="currentColor" aria-hidden="true" /> Listen again
+            </button>
+            <p className="m-0 font-display italic text-[15px] leading-snug text-[var(--ink-muted)] max-w-xs">
+              Hear the mix as it was when sealed, at your current volume.
+              {mix.mode !== 'pure' && mix.music.volume > 0 ? ' The music plays anew each time.' : ''}
+            </p>
+          </>
+        ) : (
+          <p className="m-0 font-display italic text-[16px] text-[var(--ink-muted)]">
+            This seal has no saved mix. New seals will keep their mix for replay.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /**
  * Flat Acoustic Print v2 Session Ledger & Quiet Listening Archive.
  * - Forest-pine circular Standard seals (Tier I -> II -> III as sessions build up)
@@ -136,18 +207,41 @@ export function LedgerSheet({
   open,
   onOpenChange,
   stats,
+  onListenAgain,
   inlinePage = false,
   standardBuildSec = 0,
   standardBuildGoalSec = 1500,
   standardChainCount = 0,
 }: LedgerSheetProps) {
   const [ledgerTab, setLedgerTab] = useState<'seals' | 'log'>('seals');
-  const [showAllRows, setShowAllRows] = useState(false);
+  const [pages, setPages] = useState(1);
+  const [selected, setSelected] = useState<SealSelection | null>(null);
+  const returnTo = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      returnTo.current = null;
+      setSelected(null);
+    } else if (!selected && returnTo.current) {
+      const button = document.getElementById(returnTo.current);
+      button?.focus();
+      returnTo.current = null;
+    }
+  }, [open, selected]);
 
   const completed = stats.completedSessions;
   const totalCompleted = completed.length;
   const isSpecimenMode = totalCompleted === 0;
-  const visibleRows = showAllRows ? completed : completed.slice(0, 12);
+  const pageSize = ledgerTab === 'seals' ? 24 : 12;
+  const visibleRows = completed.slice(0, pageSize * pages);
+
+  function openSeal(session: FocusSessionRecord, index: number, button: HTMLButtonElement) {
+    returnTo.current = button.id;
+    setSelected({
+      session, seed: deriveFallbackSeed(session, index),
+      ordinal: session.cycleNumber ?? totalCompleted - index,
+    });
+  }
 
   const buildProgress = Math.max(
     0,
@@ -171,7 +265,10 @@ export function LedgerSheet({
     0,
   );
 
-  const ledgerBody = (
+  const ledgerBody = selected ? (
+    <SealDetail selection={selected} onBack={() => setSelected(null)}
+      backLabel={ledgerTab} onListenAgain={onListenAgain} />
+  ) : (
     <>
       {/* Quiet 3-Metric Hairline Summary Strip */}
       <div className="grid grid-cols-3 border border-[var(--rule)] rounded-[2px] divide-x divide-[var(--rule)] bg-[var(--paper-elevated)]/70">
@@ -335,15 +432,19 @@ export function LedgerSheet({
           </>
         ) : ledgerTab === 'seals' ? (
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
-            {completed.map((session, idx) => {
+            {visibleRows.map((session, idx) => {
               const mins = Math.max(1, Math.round(session.durationSec / 60));
               const seed = deriveFallbackSeed(session, idx);
               const ordinal = session.cycleNumber ?? totalCompleted - idx;
               const isPomodoro = session.timerMode === 'pomodoro';
               return (
-                <div
+                <button
+                  type="button"
+                  id={`seal-${session.id ?? idx}`}
+                  onClick={(event) => openSeal(session, idx, event.currentTarget)}
+                  aria-label={`Open ${session.mixName || MODE_META[session.mode].name} seal, ${mins} minutes, ${formatLedgerTimestamp(session.endedAt)}`}
                   key={session.id ?? `${session.endedAt}-${idx}`}
-                  className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-2.5 py-3 flex flex-col items-center text-center gap-2"
+                  className="min-w-0 cursor-pointer hover:border-[var(--accent)] rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-2.5 py-3 flex flex-col items-center text-center gap-2"
                 >
                   <InkStamp
                     seed={seed}
@@ -354,9 +455,9 @@ export function LedgerSheet({
                     cycleNumber={ordinal}
                     size={54}
                   />
-                  <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
+                  <span className="flex flex-col items-center gap-0.5 min-w-0 w-full">
                     <span className="font-display text-base leading-tight text-[var(--ink)] truncate max-w-full">
-                      {MODE_META[session.mode].name}
+                      {session.mixName || MODE_META[session.mode].name}
                     </span>
                     <span
                       className={`font-mono-tech text-xs ${
@@ -365,13 +466,13 @@ export function LedgerSheet({
                           : 'text-[var(--accent)]'
                       }`}
                     >
-                      {mins}m
+                      {session.mixName ? `${MODE_META[session.mode].name} · ` : ''}{mins}m
                     </span>
                     <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                       {formatShortDate(session.endedAt || session.startedAt)}
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -391,15 +492,15 @@ export function LedgerSheet({
                   {visibleRows.map((session, idx) => {
                     const mins = Math.max(1, Math.round(session.durationSec / 60));
                     const isPomodoro = session.timerMode === 'pomodoro';
-                    const sealTypeLabel = isPomodoro
-                      ? 'Pomodoro'
-                      : session.timerMode === 'infinite'
-                        ? 'Continuous'
-                        : 'Standard';
                     return (
-                      <tr key={session.id ?? `row-${session.endedAt}-${idx}`}>
+                      <tr className="relative hover:bg-[var(--rule)]/20" key={session.id ?? `row-${session.endedAt}-${idx}`}>
                         <td className="py-2 pr-3 font-display text-base text-[var(--ink)]">
-                          {MODE_META[session.mode].name}
+                          <button type="button" id={`entry-${session.id ?? idx}`}
+                            onClick={(event) => openSeal(session, idx, event.currentTarget)}
+                            aria-label={`Open ${session.mixName || MODE_META[session.mode].name} session, ${formatLedgerTimestamp(session.endedAt)}`}
+                            className="cursor-pointer border-0 bg-transparent text-[var(--accent)] px-0 py-1 underline underline-offset-4 after:absolute after:inset-0">
+                            {MODE_META[session.mode].name}
+                          </button>
                         </td>
                         <td className="py-2 px-3 font-mono-tech text-xs">
                           <span
@@ -409,7 +510,7 @@ export function LedgerSheet({
                                 : 'text-[var(--accent)]'
                             }
                           >
-                            {sealTypeLabel}
+                            {sealKind(session)}
                           </span>
                         </td>
                         <td className="py-2 px-3 font-mono-tech text-xs font-bold text-[var(--ink)] text-right">
@@ -426,16 +527,13 @@ export function LedgerSheet({
                 </tbody>
               </table>
             </div>
-            {completed.length > 12 ? (
-              <button
-                type="button"
-                onClick={() => setShowAllRows((prev) => !prev)}
-                className="self-center appearance-none bg-transparent border-0 pt-1 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] underline underline-offset-4 cursor-pointer"
-              >
-                {showAllRows ? 'Show recent 12' : `Show all ${completed.length} entries`}
-              </button>
-            ) : null}
           </div>
+        )}
+        {visibleRows.length < totalCompleted && (
+          <button type="button" onClick={() => setPages(n => n + 1)}
+            className="self-center min-h-11 bg-transparent border-0 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] underline underline-offset-4 cursor-pointer">
+            Show older {ledgerTab === 'seals' ? 'seals' : 'entries'} ({visibleRows.length} of {totalCompleted})
+          </button>
         )}
       </section>
 
@@ -581,7 +679,7 @@ export function LedgerSheet({
             Session Ledger
           </h2>
           <p className="font-display italic text-[14px] text-[var(--ink-muted)] m-0">
-            Collected acoustic seals and listening archive.
+            {isSpecimenMode ? 'Collected acoustic seals and listening archive.' : 'Open a seal to revisit its session.'}
           </p>
         </header>
 
@@ -604,7 +702,7 @@ export function LedgerSheet({
               Session Ledger
             </DialogTitle>
             <DialogDescription className="font-display italic text-[14px] text-[var(--ink-muted)] mt-0">
-              Collected acoustic seals and listening archive.
+              {isSpecimenMode ? 'Collected acoustic seals and listening archive.' : 'Open a seal to revisit its session.'}
             </DialogDescription>
           </div>
           <DialogClose

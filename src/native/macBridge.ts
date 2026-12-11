@@ -193,6 +193,10 @@ export function postMacState(snapshot: MacBridgeStateSnapshot): void {
   postRawToSwift({ type: 'state', payload: snapshot });
 }
 
+export function postNativeOpenHome(): void {
+  if (isIOSNativeApp()) postRawToSwift({ type: 'openHome' });
+}
+
 export function postNativeHaptic(kind: NativeHapticKind): void {
   if (!isIOSNativeApp()) return;
   postRawToSwift({ type: 'haptic', kind });

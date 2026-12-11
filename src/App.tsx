@@ -45,6 +45,7 @@ import {
   postNativeCloudPull,
   postNativeCloudPush,
   postNativeHaptic,
+  postNativeOpenHome,
   postNativeMixWithOtherAudio,
   postNativeNotificationPermissionRequest,
   postNativeToast,
@@ -57,7 +58,7 @@ import {
   normalizePathname,
   type SeoRouteDef,
 } from './routes/seoRoutes';
-import { encodeMixToHash, sanitizeAudioMixConfig } from './storage/durability';
+import { atCurrentVolume, encodeMixToHash, mixKey, sanitizeAudioMixConfig } from './storage/durability';
 import {
   areSyncSnapshotsEquivalent,
   generateSyncPhrase,
@@ -631,6 +632,12 @@ export function App() {
     isNative,
   );
 
+  const [loadedMix, setLoadedMix] = useState<{ key: string; name?: string } | null>(null);
+  const activeMix = useMemo(() => loadedMix && loadedMix.key === mixKey(audio.config)
+    ? loadedMix : null, [loadedMix, audio.config]);
+  const mixLibraryRef = useRef({ activeMix, presets: persistence.presets });
+  mixLibraryRef.current = { activeMix, presets: persistence.presets };
+
   // Refs for timer callbacks so they always read fresh config & handlers
   const configRef = useRef<AudioMixConfig>(audio.config);
   const isPlayingRef = useRef<boolean>(audio.isPlaying);
@@ -738,7 +745,12 @@ export function App() {
           }
         }
 
+        const { activeMix, presets } = mixLibraryRef.current;
+        const key = mixKey(cfg);
+        const mixName = activeMix?.name ?? presets.find(p => mixKey(p.config) === key)?.name;
         void logSessionRef.current({
+          mixHash: encodeMixToHash(cfg),
+          mixName,
           mode: cfg.mode,
           source: cfg.music.source,
           binauralHz: cfg.binaural.enabled ? cfg.binaural.beatHz : 0,
@@ -2753,6 +2765,31 @@ export function App() {
     [performIosTabTransition, showToast],
   );
 
+  async function saveMix(name: string, config: AudioMixConfig) {
+    const saved = await persistence.savePreset(name, config);
+    setLoadedMix({ key: mixKey(saved.config), name: saved.name });
+    return saved;
+  }
+
+  function loadMix(config: AudioMixConfig, name?: string) {
+    audio.setConfig(prev => atCurrentVolume(config, prev));
+    setLoadedMix({ key: mixKey(config), name });
+    if (isIOSNative) {
+      tabScrollYRef.current.home = 0;
+      postNativeOpenHome();
+    } else {
+      setLabOpen(false);
+      setLedgerOpen(false);
+    }
+  }
+
+  function listenAgain(config: AudioMixConfig, name?: string) {
+    postNativeHaptic('tap');
+    loadMix(config, name);
+    // start() reads the new config synchronously and leaves an active transport alone.
+    void audio.start().catch(() => showToast('Mix loaded. Tap play to start listening.'));
+  }
+
   macActionsRef.current = {
     togglePlay: (silent = false) => handleTogglePlay(silent),
     play: (silent = false) => {
@@ -3110,11 +3147,8 @@ export function App() {
             pinnedAtmospheres={persistence.pinnedAtmospheres}
             onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
             presets={persistence.presets}
-            onLoadPreset={(cfg, name) => {
-              audio.setConfig((prev) => ({ ...cfg, masterVolume: prev.masterVolume }));
-              showToast(`Loaded "${name}"`);
-            }}
-            onSavePreset={persistence.savePreset}
+            onLoadPreset={loadMix}
+            onSavePreset={saveMix}
             onToggleFavorite={persistence.toggleFavorite}
             onDeletePreset={persistence.deletePreset}
             onShareUrl={() => {
@@ -3128,6 +3162,7 @@ export function App() {
       ) : isIOSNative && iosTab === 'seals' ? (
         <LazySlot chunk={LedgerChunk} key="ios-seals" onError={handleIosPageLoadFailure}>
           <LedgerChunk.View
+            onListenAgain={listenAgain}
             open={true}
             inlinePage={true}
             onOpenChange={() => transitionToIosTab('home')}
@@ -3179,6 +3214,7 @@ export function App() {
       ) : (
         <>
           <SanctuaryView
+            loadedMix={activeMix}
             config={audio.config}
             telemetry={audio.telemetry}
             isPlaying={audio.isPlaying}
@@ -3289,11 +3325,8 @@ export function App() {
                     pinnedAtmospheres={persistence.pinnedAtmospheres}
                     onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
                     presets={persistence.presets}
-                    onLoadPreset={(cfg, name) => {
-                      audio.setConfig((prev) => ({ ...cfg, masterVolume: prev.masterVolume }));
-                      showToast(`Loaded "${name}"`);
-                    }}
-                    onSavePreset={persistence.savePreset}
+                    onLoadPreset={loadMix}
+                    onSavePreset={saveMix}
                     onToggleFavorite={persistence.toggleFavorite}
                     onDeletePreset={persistence.deletePreset}
                     onShareUrl={() => {
@@ -3320,6 +3353,7 @@ export function App() {
               <OpenAfterMount open={ledgerOpen}>
                 {(open) => (
                   <LedgerChunk.View
+                    onListenAgain={listenAgain}
                     open={open}
                     onOpenChange={setLedgerOpen}
                     stats={persistence.stats}

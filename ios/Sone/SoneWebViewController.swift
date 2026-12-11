@@ -31,6 +31,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     var onStateUpdated: ((SoneState) -> Void)?
     var onToastRequested: ((String, String, String, String) -> Void)?
+    var onOpenHome: (() -> Void)?
     var onBridgeReady: (() -> Void)?
     var onTerminate: (() -> Void)?
 
@@ -559,6 +560,9 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
                 return
             }
             applyState(decoded)
+
+        case "openHome":
+            onOpenHome?()
 
         case "haptic":
             if let kind = dict["kind"] as? String {

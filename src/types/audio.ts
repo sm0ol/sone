@@ -371,6 +371,9 @@ export interface FocusSessionRecord {
   stampSeed?: number;
   /** 24 normalized [-1, 1] wave samples captured at session completion */
   waveSignature?: number[];
+  /** Versioned mix captured at seal time, independent of the preset library. */
+  mixHash?: string;
+  mixName?: string;
   /** Timer mode active during this session */
   timerMode?: TimerMode;
   /** Ordinal completed session count assigned at completion */

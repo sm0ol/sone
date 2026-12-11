@@ -54,6 +54,8 @@ import {
   requestPersistentStorage,
   sanitizeAudioMixConfig,
   sanitizeWaveSignature,
+  sanitizeSession,
+  mergeStoredSessions,
   type StorageStatus,
 } from '../storage/durability';
 
@@ -238,9 +240,7 @@ function computeWeeklyStats(
     .slice(0, 12);
 
   const allCompleted = sessions.filter((s) => s.completed);
-  const completedSessions = [...allCompleted]
-    .sort((a, b) => b.startedAt - a.startedAt)
-    .slice(0, 40);
+  const completedSessions = allCompleted.sort((a, b) => b.endedAt - a.endedAt);
   const completedToday = allCompleted.filter(
     (s) => s.startedAt >= todayStart,
   ).length;
@@ -739,6 +739,8 @@ export function usePersistence(): UsePersistenceResult {
           endedAt: session.endedAt,
           durationSec: Math.max(0, Math.round(session.durationSec)),
           completed: session.completed,
+          ...(session.mixHash ? { mixHash: session.mixHash } : {}),
+          ...(session.mixName ? { mixName: session.mixName } : {}),
           ...(stampSeed !== undefined ? { stampSeed } : {}),
           ...(waveSignature !== undefined ? { waveSignature } : {}),
           ...(session.timerMode !== undefined
@@ -951,30 +953,9 @@ export function usePersistence(): UsePersistenceResult {
       }
 
       const validSessions: Omit<FocusSessionRecord, 'id'>[] = [];
-      for (const s of merged.sessions) {
-        if (
-          !s ||
-          typeof s.startedAt !== 'number' ||
-          typeof s.durationSec !== 'number'
-        ) {
-          continue;
-        }
-        const wave = sanitizeWaveSignature(s.waveSignature);
-        validSessions.push({
-          mode: ALL_MODES.includes(s.mode) ? s.mode : 'focus',
-          source: s.source ?? 'hybrid',
-          binauralHz: typeof s.binauralHz === 'number' ? s.binauralHz : 0,
-          startedAt: s.startedAt,
-          endedAt: s.endedAt || s.startedAt,
-          durationSec: Math.max(0, Math.round(s.durationSec)),
-          completed: Boolean(s.completed),
-          ...(typeof s.stampSeed === 'number' ? { stampSeed: s.stampSeed } : {}),
-          ...(wave ? { waveSignature: wave } : {}),
-          ...(s.timerMode ? { timerMode: s.timerMode } : {}),
-          ...(typeof s.cycleNumber === 'number'
-            ? { cycleNumber: s.cycleNumber }
-            : {}),
-        });
+      for (const raw of merged.sessions) {
+        const session = sanitizeSession(raw);
+        if (session) validSessions.push(session);
       }
 
       await db.transaction('rw', db.presets, db.sessions, db.kv, async () => {
@@ -982,10 +963,7 @@ export function usePersistence(): UsePersistenceResult {
         if (validPresets.length > 0) {
           await db.presets.bulkPut(validPresets);
         }
-        await db.sessions.clear();
-        if (validSessions.length > 0) {
-          await db.sessions.bulkAdd(validSessions);
-        }
+        await mergeStoredSessions(validSessions);
       });
 
       const mergedLocalArchiveByDevice: Record<string, ListeningArchive> = {

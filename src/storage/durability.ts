@@ -499,7 +499,7 @@ function sanitizePreset(raw: unknown): SavedPreset | null {
   };
 }
 
-function sanitizeSession(raw: unknown): Omit<FocusSessionRecord, 'id'> | null {
+export function sanitizeSession(raw: unknown): Omit<FocusSessionRecord, 'id'> | null {
   if (!isRecord(raw)) {
     return null;
   }
@@ -519,7 +519,8 @@ function sanitizeSession(raw: unknown): Omit<FocusSessionRecord, 'id'> | null {
   }
 
   const startedAt = Math.round(raw.startedAt);
-  const durationSec = Math.round(clamp(raw.durationSec, 0, 86400));
+  // Continuous seals are cumulative, including stretches longer than a day.
+  const durationSec = Math.round(clamp(raw.durationSec, 0, raw.timerMode === 'infinite' ? 31536000 : 86400));
   const endedAt =
     typeof raw.endedAt === 'number' && Number.isFinite(raw.endedAt)
       ? Math.round(raw.endedAt)
@@ -538,6 +539,11 @@ function sanitizeSession(raw: unknown): Omit<FocusSessionRecord, 'id'> | null {
       ? Math.round(raw.cycleNumber)
       : undefined;
 
+  const mix = typeof raw.mixHash === 'string' ? decodeMixFromHash(raw.mixHash) : null;
+  const mixHash = mix && mix.mode === raw.mode && mix.music.source === raw.source
+    ? encodeMixToHash(mix) : undefined;
+  const mixName = typeof raw.mixName === 'string' ? raw.mixName.trim().slice(0, 120) : '';
+
   return {
     mode: raw.mode,
     source: raw.source,
@@ -547,10 +553,59 @@ function sanitizeSession(raw: unknown): Omit<FocusSessionRecord, 'id'> | null {
     durationSec,
     completed: readBoolean(raw.completed, true),
     ...(stampSeed !== undefined ? { stampSeed } : {}),
+    ...(mixHash ? { mixHash } : {}),
+    ...(mixHash && mixName ? { mixName } : {}),
     ...(waveSignature !== undefined ? { waveSignature } : {}),
     ...(timerMode !== undefined ? { timerMode } : {}),
     ...(cycleNumber !== undefined ? { cycleNumber } : {}),
   };
+}
+
+export function sessionFingerprint(s: FocusSessionRecord): string {
+  const seedPart =
+    typeof s.stampSeed === 'number' && Number.isFinite(s.stampSeed)
+      ? String(s.stampSeed)
+      : '0';
+  return `${Math.round(s.startedAt / 1000)}|${s.mode}|${Math.round(s.durationSec)}|${s.timerMode ?? 'countdown'}|${seedPart}`;
+}
+
+// A second device or an older backup can have just the imprint or just the mix.
+export function mergeSessionDetails(
+  existing: FocusSessionRecord | undefined, incoming: FocusSessionRecord,
+): FocusSessionRecord {
+  if (!existing) return incoming;
+  const addWave = !existing.waveSignature && incoming.waveSignature;
+  const addMix = !existing.mixHash && incoming.mixHash;
+  const addName = !existing.mixName && incoming.mixName &&
+    (addMix || existing.mixHash === incoming.mixHash);
+  if (!addWave && !addMix && !addName) return existing;
+  return {
+    ...existing,
+    ...(addWave ? { waveSignature: incoming.waveSignature } : {}),
+    ...(addMix ? { mixHash: incoming.mixHash } : {}),
+    ...(addName ? { mixName: incoming.mixName } : {}),
+  };
+}
+
+// Called inside the import/sync transaction. The shared snapshot is capped,
+// so replacing the local table would discard older seals.
+export async function mergeStoredSessions(sessions: Omit<FocusSessionRecord, 'id'>[]) {
+  if (!sessions.length) return 0;
+  const local = await db.sessions.toArray();
+  const byKey = new Map(local.map(s => [sessionFingerprint(s), s]));
+  const writes = new Map<string, FocusSessionRecord>();
+  let added = 0;
+  for (const session of sessions) {
+    const key = sessionFingerprint(session);
+    const existing = byKey.get(key);
+    const merged = mergeSessionDetails(existing, session);
+    if (merged === existing) continue;
+    if (!existing) added++;
+    writes.set(key, merged);
+    byKey.set(key, merged);
+  }
+  if (writes.size) await db.sessions.bulkPut([...writes.values()]);
+  return added;
 }
 
 export async function importBackupJson(
@@ -609,24 +664,7 @@ export async function importBackupJson(
       await db.presets.bulkPut(validPresets);
     }
 
-    if (validSessions.length > 0) {
-      const existing = await db.sessions.toArray();
-      const existingKeys = new Set(
-        existing.map((s) => `${s.startedAt}:${s.durationSec}:${s.mode}`),
-      );
-      const uniqueSessions = validSessions.filter((s) => {
-        const key = `${s.startedAt}:${s.durationSec}:${s.mode}`;
-        if (existingKeys.has(key)) {
-          return false;
-        }
-        existingKeys.add(key);
-        return true;
-      });
-      if (uniqueSessions.length > 0) {
-        await db.sessions.bulkAdd(uniqueSessions);
-        addedSessions = uniqueSessions.length;
-      }
-    }
+    addedSessions = await mergeStoredSessions(validSessions);
 
     if (restoredLastConfig) {
       await setKv('lastConfig', restoredLastConfig);
@@ -904,6 +942,15 @@ export function encodeMixToHash(config: AudioMixConfig): string {
   const safe = sanitizeAudioMixConfig(config) ?? MODE_PRESETS.focus;
   const compact = toCompactPayload(safe);
   return `${HASH_PREFIX}${toBase64Url(JSON.stringify(compact))}`;
+}
+
+export function atCurrentVolume(config: AudioMixConfig, current: AudioMixConfig): AudioMixConfig {
+  return { ...config, masterVolume: current.masterVolume };
+}
+
+// Listening volume belongs to the current device, not the saved sound.
+export function mixKey(config: AudioMixConfig): string {
+  return encodeMixToHash({ ...config, masterVolume: 1 });
 }
 
 /**

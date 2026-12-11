@@ -1,3 +1,4 @@
+import { mergeSessionDetails, sessionFingerprint, sanitizeSession } from './durability';
 import {
   createEmptyListeningArchive,
   type ListeningArchive,
@@ -488,14 +489,6 @@ export function sumArchivesByDevice(
   return total;
 }
 
-function sessionFingerprint(s: FocusSessionRecord): string {
-  const seedPart =
-    typeof s.stampSeed === 'number' && Number.isFinite(s.stampSeed)
-      ? String(s.stampSeed)
-      : '0';
-  return `${Math.round(s.startedAt / 1000)}|${s.mode}|${Math.round(s.durationSec)}|${s.timerMode ?? 'countdown'}|${seedPart}`;
-}
-
 /**
  * Conflict-free merge between local and remote SoneSyncSnapshots:
  * - Seals/Sessions: union + dedupe (never drops a seal from either device)
@@ -529,13 +522,16 @@ export function mergeSyncSnapshots(
 
   // 3. Sessions / Seals (union + deduplicate, keep newest 250)
   const sessionMap = new Map<string, FocusSessionRecord>();
-  for (const s of [...local.sessions, ...remote.sessions]) {
-    if (!s || typeof s.startedAt !== 'number') continue;
-    const key = sessionFingerprint(s);
-    const existing = sessionMap.get(key);
-    if (!existing || (s.waveSignature && !existing.waveSignature)) {
-      sessionMap.set(key, s);
-    }
+  for (const localSession of local.sessions) {
+    const session = stripSessionId(localSession);
+    const key = sessionFingerprint(session);
+    sessionMap.set(key, mergeSessionDetails(sessionMap.get(key), session));
+  }
+  for (const raw of remote.sessions) {
+    const session = sanitizeSession(raw);
+    if (!session) continue;
+    const key = sessionFingerprint(session);
+    sessionMap.set(key, mergeSessionDetails(sessionMap.get(key), session));
   }
   const mergedSessions = Array.from(sessionMap.values())
     .sort((a, b) => a.startedAt - b.startedAt)

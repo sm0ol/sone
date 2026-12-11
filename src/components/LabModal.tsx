@@ -1,3 +1,4 @@
+import { SavedMixSlip } from './SavedMixSlip';
 import {
   useRef,
   useState,
@@ -21,8 +22,6 @@ import {
   Play,
   Share2,
   SlidersHorizontal,
-  Star,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -1986,7 +1985,7 @@ export function LabModal({
             className={
               inlinePage
                 ? 'flex flex-col gap-3 pt-4 border-t border-[var(--rule)]'
-                : 'shrink-0 max-h-[196px] overflow-y-auto border-t border-[var(--rule)] px-4 sm:px-6 py-3'
+                : 'shrink-0 max-h-[min(34vh,300px)] overflow-y-auto border-t border-[var(--rule)] px-4 sm:px-6 py-3'
             }
             style={
               inlinePage ? undefined : { backgroundColor: 'var(--paper-elevated)' }
@@ -2032,85 +2031,26 @@ export function LabModal({
                 reusable mix.
               </p>
             ) : (
-              <ul className="flex flex-col gap-1.5 list-none m-0 p-0">
-                {presets.map((preset) => {
-                  const modeName = MODE_META[preset.config.mode].name;
-                  const keyShort =
-                    KEY_OPTIONS[preset.config.music.keyIndex]?.short ?? 'Cm';
-                  const isDrumless = preset.config.music.drumsEnabled === false;
-
-                  return (
-                    <li
-                      key={preset.id}
-                      className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[2px] border border-[var(--rule)]/70 bg-[var(--paper-elevated)]/70"
-                    >
-                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
-                        <span className="font-mono-tech text-xs font-bold text-[var(--ink)] truncate">
-                          {preset.name}
-                        </span>
-                        <span className="font-mono-tech text-xs uppercase tracking-[0.06em] text-[var(--ink-faint)]">
-                          {modeName}
-                        </span>
-                        <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
-                          {keyShort}
-                        </span>
-                        {isDrumless ? (
-                          <span className="font-mono-tech text-xs text-[var(--accent)]">
-                            Drumless
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onTriggerFoley?.('mode');
-                            onLoadPreset(preset.config, preset.name);
-                          }}
-                          className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--rule)] bg-transparent font-mono-tech text-xs text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer transition-colors"
-                        >
-                          Load
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void onToggleFavorite(preset.id);
-                          }}
-                          aria-label={
-                            preset.favorite
-                              ? `Unfavorite ${preset.name}`
-                              : `Favorite ${preset.name}`
-                          }
-                          aria-pressed={preset.favorite}
-                          className={`appearance-none inline-flex items-center justify-center h-6 w-6 rounded-[2px] border bg-transparent cursor-pointer transition-colors ${
-                            preset.favorite
-                              ? 'border-[var(--accent)]/50 text-[var(--accent)]'
-                              : 'border-transparent text-[var(--ink-faint)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          <Star
-                            className={`h-3 w-3 ${
-                              preset.favorite ? 'fill-current' : ''
-                            }`}
-                            aria-hidden="true"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void onDeletePreset(preset.id);
-                            onNotify(`Deleted "${preset.name}"`);
-                          }}
-                          aria-label={`Delete ${preset.name}`}
-                          className="appearance-none inline-flex items-center justify-center h-6 w-6 rounded-[2px] border border-transparent bg-transparent text-[var(--ink-faint)] hover:text-[var(--rust)] cursor-pointer transition-colors"
-                        >
-                          <Trash2 className="h-3 w-3" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
+              <ul className="list-none m-0 p-0 border-t border-[var(--rule)]">
+                {presets.map((preset) => (
+                  <SavedMixSlip
+                    key={preset.id}
+                    preset={preset}
+                    onLoad={() => {
+                      onTriggerFoley?.('mode');
+                      onLoadPreset(preset.config, preset.name);
+                    }}
+                    onFavorite={() => void onToggleFavorite(preset.id)}
+                    onDelete={async () => {
+                      try {
+                        await onDeletePreset(preset.id);
+                        onNotify(`Deleted "${preset.name}"`);
+                      } catch {
+                        onNotify('Could not delete this mix');
+                      }
+                    }}
+                  />
+                ))}
               </ul>
             )}
           </section>

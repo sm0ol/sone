@@ -9,7 +9,7 @@ import { VerticalInkFader } from '../../src/components/VerticalInkFader';
 import { MiniSlipPiP } from '../../src/components/MiniSlipPiP';
 import { OpenBrainAudioEngine } from '../../src/audio/engine';
 import { restoreTimerEngine } from '../../src/hooks/useTimer';
-import { registerMacBridgeActions } from '../../src/native/macBridge';
+import { postNativeOpenHome, registerMacBridgeActions } from '../../src/native/macBridge';
 import { consumeSharedMomentParams, sendSessionNotification } from '../../src/utils/pwa';
 import { DspScopeBank } from '../../src/audio/scopeAdapter';
 import { followMusic } from '../../src/lighting/musicResponse';
@@ -17,8 +17,15 @@ import { advanceMusicInk, createMusicInk, musicContour, musicEcho } from '../../
 import { inkContour, updateInkWeights } from '../../src/lighting/atmosphereInk';
 import { computeCelestialState } from '../../src/lighting/celestial';
 import { ATMOSPHERE_KEYS, MODE_PRESETS } from '../../src/types/audio';
-import { cloneMixConfig } from '../../src/storage/db';
-import { sanitizeAudioMixConfig, encodeMixToHash, decodeMixFromHash } from '../../src/storage/durability';
+import { cloneMixConfig, db } from '../../src/storage/db';
+import { describeMix, mixImpression } from '../../src/lighting/mixIdentity';
+import { SavedMixSlip } from '../../src/components/SavedMixSlip';
+import { LedgerSheet, SealDetail } from '../../src/components/LedgerSheet';
+import { mergeSyncSnapshots, SYNC_MAX_SESSIONS, encryptSyncSnapshot } from '../../src/storage/sync';
+import {
+  sanitizeAudioMixConfig, encodeMixToHash, decodeMixFromHash, mixKey,
+  sanitizeSession, mergeStoredSessions, atCurrentVolume,
+} from '../../src/storage/durability';
 import { completionAction, creditedSeconds, followsPlayback } from '../../src/audio/sessionPolicy';
 import { sleepEnvelope } from '../../src/audio/sleepEnvelope';
 import {
@@ -587,4 +594,153 @@ test('Lucid reacts to voicing, timbre and crescendos at identical master volume'
   assert.ok(difference(trace(bed), trace([...bed.slice(0, 9), 0.35])) > 7);
   assert.ok(difference(trace([0.04, 0, 0, 0]), trace([0, 0, 0, 0.04])) > 12);
   assert.ok(height(trace(bed, 30)) > 1.4 * height(trace(bed.map(v => v * 0.1), 30)));
+});
+
+test('a mix has the same ink after saving, renaming, favoriting and changing volume', () => {
+  const config = cloneMixConfig(MODE_PRESETS.pure);
+  config.noise.rain = 0.08;
+  assert.equal(describeMix(config), 'Brown noise, soft rain');
+  const original = mixImpression(config);
+  const recalled = decodeMixFromHash(encodeMixToHash(config));
+  recalled.masterVolume = 0;
+  assert.equal(mixKey(recalled), mixKey(config));
+  assert.deepEqual(mixImpression(recalled), original);
+  recalled.noise.rain = 0.75;
+  assert.notDeepEqual(mixImpression(recalled), original);
+  const lines = Object.values(MODE_PRESETS).map(mix => mixImpression(mix)[0]);
+  assert.equal(new Set(lines).size, lines.length);
+  for (const line of lines) assert.doesNotMatch(line, /NaN|Infinity/);
+
+  const slip = (name, favorite) => renderToStaticMarkup(createElement(SavedMixSlip, {
+    preset: { name, favorite, config, createdAt: 1797033600000 },
+  }));
+  const html = slip('Front Range', true);
+  assert.match(html, /Load Front Range, Brown noise, soft rain/);
+  assert.match(html, /aria-pressed="true"/);
+  assert.ok(html.includes(original[0]) && slip('Rain', false).includes(original[0]));
+});
+
+function testSeal(mix = cloneMixConfig(MODE_PRESETS.pure)) {
+  return {
+    mode: mix.mode, source: mix.music.source, binauralHz: 0, startedAt: 1797033600000,
+    endedAt: 1797035100000, durationSec: 1500, completed: true, stampSeed: 147,
+    waveSignature: Array.from({ length: 24 }, (_, i) => Math.sin(i * 0.3)),
+    timerMode: 'infinite', cycleNumber: 1, mixHash: encodeMixToHash(mix), mixName: 'Front Range',
+  };
+}
+
+test('a seal owns its mix and replay keeps the current volume, including silence', () => {
+  const config = cloneMixConfig(MODE_PRESETS.focus);
+  config.music.palette = 'felt';
+  config.noiseTone.perSound.vinyl = { motion: 0.37 };
+  const seal = sanitizeSession(JSON.parse(JSON.stringify(testSeal(config))));
+  config.music.palette = 'halo';
+  const mix = decodeMixFromHash(seal.mixHash);
+  assert.equal(mix.music.palette, 'felt');
+  assert.equal(mix.noiseTone.perSound.vinyl.motion, 0.37);
+  for (const masterVolume of [0, 0.115, 1]) {
+    const restored = atCurrentVolume(mix, { ...config, masterVolume });
+    assert.equal(restored.masterVolume, masterVolume);
+    assert.equal(mixKey(restored), mixKey(mix));
+  }
+  assert.match(describeMix(mix), /Felt piano and cello/);
+});
+
+test('only seals with a valid matching mix offer Listen again', () => {
+  const detail = session => renderToStaticMarkup(createElement(SealDetail, {
+    selection: { session, seed: 147, ordinal: 1 }, backLabel: 'seals',
+  }));
+  const seal = testSeal();
+  const html = detail(sanitizeSession(seal));
+  assert.match(html, /Front Range/);
+  assert.match(html, /Listen again/);
+  assert.match(html, /Brown noise/);
+  for (const mixHash of [undefined, '#mix=oops', encodeMixToHash(MODE_PRESETS.focus)]) {
+    const historic = sanitizeSession({ ...seal, mixHash });
+    assert.equal(historic.mixHash, undefined);
+    assert.equal(historic.mixName, undefined);
+    assert.equal(historic.waveSignature.length, 24);
+    assert.doesNotMatch(detail(historic), /Listen again/);
+  }
+});
+
+function syncFixture(sessions) {
+  return {
+    schemaVersion: 1, updatedAt: 1, deviceId: 'test', preferences: { updatedAt: 1 },
+    pinnedAtmospheres: ['rain', 'vinyl', 'wind'], pinnedUpdatedAt: 1,
+    modeConfigs: {}, modeConfigsUpdatedAt: 1, presets: [], deletedPresetIds: {},
+    sessions, archiveByDevice: {}, standardBuildSec: 0, standardBuildUpdatedAt: 1,
+  };
+}
+
+test('sync combines partial seals in either order without losing the imprint or the mix', () => {
+  const seal = sanitizeSession(testSeal());
+  const legacy = syncFixture([{ ...seal, id: 71, mixHash: undefined, mixName: undefined }]);
+  const newer = syncFixture([{ ...seal, id: 52, waveSignature: undefined }]);
+  for (const [first, second] of [[legacy, newer], [newer, legacy]]) {
+    const merged = mergeSyncSnapshots(first, second);
+    assert.deepEqual(merged.sessions, [seal]);
+    assert.deepEqual(mergeSyncSnapshots(merged, legacy).sessions, [seal]);
+  }
+});
+
+test('a full sync window fits the encrypted payload and retains older local seals', async t => {
+  const seal = sanitizeSession(testSeal());
+  const history = Array.from({ length: SYNC_MAX_SESSIONS + 5 }, (_, i) => ({
+    ...seal, id: i + 1, stampSeed: i, cycleNumber: i + 1,
+    startedAt: seal.startedAt + 1500000 * i, endedAt: seal.endedAt + 1500000 * i,
+  }));
+  const merged = mergeSyncSnapshots(syncFixture([]), syncFixture(history));
+  assert.equal(merged.sessions.length, SYNC_MAX_SESSIONS);
+  const { envelope } = await encryptSyncSnapshot(merged, 'test-only-mix-archive-fixture');
+  assert.ok(Buffer.byteLength(JSON.stringify(envelope)) < 512 * 1024);
+
+  const local = history.slice(0, -1);
+  delete local.at(-1).mixHash;
+  delete local.at(-1).mixName;
+  t.mock.method(db.sessions, 'toArray', async () => local);
+  const write = t.mock.method(db.sessions, 'bulkPut', async () => {});
+  assert.equal(await mergeStoredSessions(merged.sessions), 1);
+  const [writes] = write.mock.calls[0].arguments;
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0].id, local.at(-1).id);
+  assert.equal(writes[0].mixHash, seal.mixHash);
+  assert.equal(writes[1].id, undefined);
+});
+
+test('the Ledger pages real seals and leaves specimens noninteractive', () => {
+  const ledger = completedSessions => renderToStaticMarkup(createElement(LedgerSheet, {
+    inlinePage: true, open: true, stats: {
+      todayMinutes: 0, weekMinutes: 0, allTimeMinutes: 0,
+      allTimeByModeMin: {}, allTimeBySkyMin: {}, completedSessions,
+    },
+  }));
+  const specimen = ledger([]);
+  assert.match(specimen, /Specimen Seals/);
+  assert.doesNotMatch(specimen, /id="seal-|Listen again/);
+  const populated = ledger(Array.from({ length: 70 }, (_, i) => ({ ...testSeal(), id: i + 1 })));
+  assert.equal(populated.match(/id="seal-/g).length, 24);
+  assert.match(populated, /24 of 70/);
+  assert.match(populated, /Open Front Range seal/);
+});
+
+test('returning home after recall selects the iOS tab through the shell', () => {
+  const previous = globalThis.window;
+  const tabs = [];
+  globalThis.window = {
+    __SONE_PLATFORM__: 'ios',
+    webkit: { messageHandlers: { sone: { postMessage: ({ type }) => {
+      if (type === 'openHome') window.__soneBridge.setTab('home');
+    } } } },
+  };
+  try {
+    const cleanup = registerMacBridgeActions({ setTab: tab => tabs.push(tab) });
+    window.__soneBridge.setTab('seals');
+    postNativeOpenHome();
+    assert.deepEqual(tabs, ['seals', 'home']);
+    cleanup();
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
 });

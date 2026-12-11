@@ -59,6 +59,7 @@ interface SanctuaryViewProps {
   waveSnapshotRef?: MutableRefObject<(() => number[]) | null>;
   /** True while another surface covers this view, so the wave can stop. */
   waveOccluded?: boolean;
+  loadedMix?: { name?: string } | null;
 }
 
 export type IntensityLevel = 'subtle' | 'balanced' | 'strong';
@@ -201,6 +202,7 @@ export function SanctuaryView({
   onOpenLedger,
   waveSnapshotRef,
   waveOccluded = false,
+  loadedMix,
 }: SanctuaryViewProps) {
   const [hoveredMode, setHoveredMode] = useState<MentalMode | null>(null);
   const [selection, setSelection] = useState(0);
@@ -212,7 +214,7 @@ export function SanctuaryView({
     setCaptionVisible(true);
     const timeout = window.setTimeout(() => setCaptionVisible(false), 1600);
     return () => window.clearTimeout(timeout);
-  }, [config.mode, selection]);
+  }, [config.mode, selection, loadedMix]);
 
   const isPureMode = config.mode === 'pure';
   const noiseTone = config.noiseTone ?? DEFAULT_NOISE_TONE;
@@ -437,7 +439,7 @@ export function SanctuaryView({
           <p
             aria-hidden="true"
             data-visible={captionVisible || hoveredMode !== null}
-            className="sone-mode-caption min-h-[1.75rem] flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 text-center m-0"
+            className="sone-mode-caption min-h-[1.75rem] flex items-baseline justify-center gap-x-2 gap-y-0.5 text-center m-0"
           >
             <span
               className={`ink-multiply font-display text-[17px] leading-none transition-colors ${
@@ -454,8 +456,8 @@ export function SanctuaryView({
             >
               —
             </span>
-            <span className="font-display italic text-[14px] leading-snug text-[var(--ink-muted)]">
-              {MODE_META[captionMode].cue}
+            <span className="font-display italic text-[14px] leading-snug text-[var(--ink-muted)] truncate">
+              {(!isHoverPreview && loadedMix?.name) || MODE_META[captionMode].cue}
             </span>
           </p>
         </div>

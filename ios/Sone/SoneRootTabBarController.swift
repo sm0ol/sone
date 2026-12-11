@@ -389,6 +389,9 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         webEngine.onToastRequested = { [weak self] message, inkHex, accentHex, rustHex in
             self?.toastBanner?.show(message: message, inkHex: inkHex, accentHex: accentHex, rustHex: rustHex)
         }
+        webEngine.onOpenHome = { [weak self] in
+            self?.selectTabIndex(0)
+        }
         webEngine.onBridgeReady = { [weak self] in
             guard let self else { return }
             self.syncSelectedTabToWeb()
