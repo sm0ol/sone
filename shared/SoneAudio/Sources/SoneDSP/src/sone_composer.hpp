@@ -275,7 +275,7 @@ private:
         float energy, rest_ratio;
     };
     struct Piece {
-        uint8_t tonic, mode, ens, groove, gen[2], n_theme[2], n_secs;
+        uint8_t tonic, mode, ens, groove, piano_style, gen[2], n_theme[2], n_secs;
         Chord theme[2][kMaxSlots];
         Motif motif[2];
         SecPlan secs[12];
@@ -339,54 +339,121 @@ private:
         {{0, -1, -1}, {3, 1, -1}, {4, -1, -1}}, {{0, 5, -1}, {1, 3, -1}, {4, -1, -1}}, {{0, 2, -1}, {3, 1, -1}, {4, 6, -1}}
     };
     static constexpr bool kMinorFamily[kModeCount] = {false, false, false, true, true, true, true, false, true};
-    /* Characteristic-tone vamps: {semitones above tonic, quality}, -1 ends a vamp. */
+    /* Warm 5-note singing pentatonic core per mode (zero harsh avoid-note clashes!). */
+    static constexpr uint16_t kPentaCore[kModeCount] = {
+        0x295, /* Ionian: 0,2,4,7,9 (major pentatonic) */
+        0x295, /* Lydian: 0,2,4,7,9 (major pentatonic; #4 is subtle color only) */
+        0x295, /* Mixolydian: 0,2,4,7,9 */
+        0x4A9, /* Dorian: 0,3,5,7,10 (minor pentatonic) */
+        0x4A9, /* Aeolian: 0,3,5,7,10 (minor pentatonic) */
+        0x4A9, /* Phrygian: 0,3,5,7,10 */
+        0x4A9, /* MelodicMinor: 0,3,5,7,10 */
+        0x295, /* Pentatonic: 0,2,4,7,9 */
+        0x4A9  /* Quartal: 0,3,5,7,10 */
+    };
+    /* Emotional 4-chord Lofi Girl & Melodic-Chill progressions per mode (100% consonant!). */
     struct VC { int8_t off; uint8_t q; };
-    static constexpr VC kVamp[kModeCount][3][4] = {
-        {{{0, qMaj7}, {5, qMaj7}, {-1, 0}, {-1, 0}}, {{0, qSix9}, {2, qMin9}, {-1, 0}, {-1, 0}}, {{0, qMaj7}, {9, qMin9}, {5, qMaj7}, {7, qSus9}}},
-        {{{0, qMaj7s11}, {2, qAdd9}, {-1, 0}, {-1, 0}}, {{0, qMaj7s11}, {7, qMaj7}, {-1, 0}, {-1, 0}}, {{0, qMaj7s11}, {11, qMin7}, {9, qMin9}, {2, qDom9}}},
-        {{{0, qDom9}, {10, qMaj7}, {-1, 0}, {-1, 0}}, {{0, qSus9}, {7, qMin9}, {-1, 0}, {-1, 0}}, {{0, qDom9}, {5, qMaj7}, {10, qMaj7}, {5, qSix9}}},
-        {{{0, qMin9}, {5, qDom9}, {-1, 0}, {-1, 0}}, {{0, qMin11}, {2, qMin7}, {-1, 0}, {-1, 0}}, {{0, qMin9}, {3, qMaj7}, {5, qDom9}, {10, qMaj7}}},
-        {{{0, qMin9}, {8, qMaj7}, {-1, 0}, {-1, 0}}, {{0, qMin9}, {10, qDom9}, {-1, 0}, {-1, 0}}, {{0, qMin9}, {8, qMaj7}, {3, qMaj7}, {10, qSus9}}},
-        {{{0, qMin7}, {1, qMaj7}, {-1, 0}, {-1, 0}}, {{0, qMin7}, {10, qMin7}, {-1, 0}, {-1, 0}}, {{0, qMin7}, {1, qMaj7s11}, {3, qDom9}, {1, qMaj7}}},
-        {{{0, qMinMaj}, {5, qDom9}, {-1, 0}, {-1, 0}}, {{0, qMin6}, {2, qMin7}, {-1, 0}, {-1, 0}}, {{0, qMin6}, {5, qDom9}, {7, qDom9}, {0, qMinMaj}}},
-        {{{0, qSix9}, {9, qMin7}, {-1, 0}, {-1, 0}}, {{0, qAdd9}, {7, qSus2}, {-1, 0}, {-1, 0}}, {{0, qSix9}, {2, qSus9}, {9, qMin7}, {7, qSus2}}},
-        {{{0, qQuartal}, {2, qQuartal}, {-1, 0}, {-1, 0}}, {{0, qQuartal}, {7, qQuartal}, {-1, 0}, {-1, 0}}, {{0, qQuartal}, {5, qSus9}, {7, qQuartal}, {2, qQuartal}}}
+    static constexpr VC kVamp[kModeCount][6][4] = {
+        /* Ionian (Warm Nostalgic Major — Porter Robinson / Kupla / Lofi Girl canon) */
+        {{{5, qMaj7}, {7, qAdd9}, {4, qMin7}, {9, qMin9}},      /* IVmaj7 -> Vadd9 -> iii7 -> vi9 (Royal Road!) */
+         {{9, qMin9}, {5, qMaj7}, {0, qAdd9}, {7, qSus9}},      /* vi9 -> IVmaj7 -> Iadd9 -> Vsus9 (Melodic anthem) */
+         {{0, qAdd9}, {7, qAdd9}, {9, qMin9}, {5, qMaj7}},      /* Iadd9 -> Vadd9 -> vi9 -> IVmaj7 (Warm ballad) */
+         {{2, qMin9}, {7, qSus9}, {0, qMaj7}, {9, qMin9}},      /* ii9 -> Vsus9 -> Imaj7 -> vi9 (Classic lofi) */
+         {{5, qMaj7}, {0, qMaj7}, {7, qAdd9}, {9, qMin9}},      /* IVmaj7 -> Imaj7 -> Vadd9 -> vi9 (Golden sunset) */
+         {{0, qMaj7}, {4, qMin7}, {9, qMin9}, {5, qMaj7}}},     /* Imaj7 -> iii7 -> vi9 -> IVmaj7 (Sunlit morning) */
+        /* Lydian (Dreamy Floating Major) */
+        {{{0, qMaj7}, {2, qAdd9}, {9, qMin9}, {7, qAdd9}},      /* Imaj7 -> IIadd9 -> vi9 -> Vadd9 */
+         {{0, qMaj7}, {2, qAdd9}, {4, qMin7}, {9, qMin9}},      /* Imaj7 -> IIadd9 -> iii7 -> vi9 */
+         {{0, qSix9}, {7, qAdd9}, {2, qAdd9}, {0, qMaj7}},      /* I6/9 -> Vadd9 -> IIadd9 -> Imaj7 */
+         {{9, qMin9}, {2, qAdd9}, {0, qMaj7}, {7, qSus9}},      /* vi9 -> IIadd9 -> Imaj7 -> Vsus9 */
+         {{0, qMaj7}, {4, qMin7}, {2, qAdd9}, {9, qMin9}},      /* Imaj7 -> iii7 -> IIadd9 -> vi9 */
+         {{2, qAdd9}, {9, qMin9}, {0, qMaj7}, {7, qAdd9}}},     /* IIadd9 -> vi9 -> Imaj7 -> Vadd9 */
+        /* Mixolydian (Warm Sunlit Gold) */
+        {{{0, qAdd9}, {10, qMaj7}, {5, qMaj7}, {0, qSix9}},     /* Iadd9 -> bVIImaj7 -> IVmaj7 -> I6/9 */
+         {{0, qSix9}, {7, qMin9}, {5, qMaj7}, {10, qAdd9}},     /* I6/9 -> v9 -> IVmaj7 -> bVIIadd9 */
+         {{5, qMaj7}, {10, qAdd9}, {0, qAdd9}, {7, qMin9}},     /* IVmaj7 -> bVIIadd9 -> Iadd9 -> v9 */
+         {{9, qMin9}, {5, qMaj7}, {10, qAdd9}, {0, qAdd9}},     /* vi9 -> IVmaj7 -> bVIIadd9 -> Iadd9 */
+         {{0, qAdd9}, {5, qMaj7}, {10, qMaj7}, {5, qSix9}},     /* Iadd9 -> IVmaj7 -> bVIImaj7 -> IV6/9 */
+         {{10, qMaj7}, {5, qMaj7}, {0, qAdd9}, {7, qMin7}}},    /* bVIImaj7 -> IVmaj7 -> Iadd9 -> v7 */
+        /* Dorian (Warm Soulful Evening Lofi) */
+        {{{0, qMin9}, {5, qAdd9}, {10, qMaj7}, {0, qMin9}},     /* i9 -> IVadd9 -> bVIImaj7 -> i9 */
+         {{0, qMin9}, {3, qMaj7}, {5, qAdd9}, {10, qMaj7}},     /* i9 -> bIIImaj7 -> IVadd9 -> bVIImaj7 */
+         {{2, qMin7}, {5, qAdd9}, {0, qMin9}, {10, qMaj7}},     /* ii7 -> IVadd9 -> i9 -> bVIImaj7 */
+         {{3, qMaj7}, {5, qAdd9}, {0, qMin9}, {2, qMin7}},      /* bIIImaj7 -> IVadd9 -> i9 -> ii7 */
+         {{0, qMin9}, {5, qSix9}, {2, qMin7}, {10, qMaj7}},     /* i9 -> IV6/9 -> ii7 -> bVIImaj7 */
+         {{10, qMaj7}, {5, qAdd9}, {3, qMaj7}, {0, qMin9}}},    /* bVIImaj7 -> IVadd9 -> bIIImaj7 -> i9 */
+        /* Aeolian (Emotional Melodic Minor — Sleepermane / Purrple Cat / Seven Lions acoustic) */
+        {{{0, qMin9}, {8, qMaj7}, {3, qMaj7}, {10, qAdd9}},     /* i9 -> bVImaj7 -> bIIImaj7 -> bVIIadd9 */
+         {{8, qMaj7}, {10, qAdd9}, {0, qMin9}, {3, qMaj7}},     /* bVImaj7 -> bVIIadd9 -> i9 -> bIIImaj7 */
+         {{0, qMin9}, {10, qAdd9}, {8, qMaj7}, {5, qMin9}},     /* i9 -> bVIIadd9 -> bVImaj7 -> iv9 */
+         {{5, qMin9}, {8, qMaj7}, {0, qMin9}, {10, qAdd9}},     /* iv9 -> bVImaj7 -> i9 -> bVIIadd9 */
+         {{8, qMaj7}, {3, qMaj7}, {10, qAdd9}, {0, qMin9}},     /* bVImaj7 -> bIIImaj7 -> bVIIadd9 -> i9 */
+         {{0, qMin9}, {5, qMin9}, {8, qMaj7}, {10, qSus9}}},    /* i9 -> iv9 -> bVImaj7 -> bVIIsus9 */
+        /* Phrygian (unused in auto, kept consonant if ever forced) */
+        {{{0, qMin7}, {10, qMin7}, {8, qMaj7}, {5, qMin9}},
+         {{0, qMin9}, {8, qMaj7}, {3, qMaj7}, {10, qAdd9}},
+         {{0, qMin7}, {5, qMin9}, {8, qMaj7}, {10, qMin7}},
+         {{0, qMin9}, {8, qMaj7}, {3, qMaj7}, {10, qAdd9}},
+         {{0, qMin7}, {10, qMin7}, {8, qMaj7}, {5, qMin9}},
+         {{0, qMin7}, {5, qMin9}, {8, qMaj7}, {10, qMin7}}},
+        /* MelodicMinor (unused in auto, kept consonant) */
+        {{{0, qMin9}, {5, qAdd9}, {3, qMaj7}, {10, qAdd9}},
+         {{0, qMin9}, {2, qMin7}, {5, qAdd9}, {0, qMin9}},
+         {{0, qMin9}, {5, qAdd9}, {7, qMin7}, {0, qMin9}},
+         {{0, qMin9}, {5, qAdd9}, {3, qMaj7}, {10, qAdd9}},
+         {{0, qMin9}, {2, qMin7}, {5, qAdd9}, {0, qMin9}},
+         {{0, qMin9}, {5, qAdd9}, {7, qMin7}, {0, qMin9}}},
+        /* Open Pentatonic (Airy, Pure, Zero Tension) */
+        {{{0, qAdd9}, {9, qMin7}, {5, qMaj7}, {7, qSus2}},
+         {{9, qMin7}, {5, qMaj7}, {0, qAdd9}, {7, qSus2}},
+         {{0, qSix9}, {2, qMin7}, {9, qMin7}, {7, qSus2}},
+         {{5, qMaj7}, {0, qAdd9}, {9, qMin7}, {7, qSus2}},
+         {{0, qAdd9}, {7, qSus2}, {9, qMin7}, {5, qMaj7}},
+         {{0, qSix9}, {9, qMin7}, {2, qMin7}, {7, qSus2}}},
+        /* Quartal (unused in auto, kept consonant) */
+        {{{0, qMin9}, {5, qAdd9}, {10, qMaj7}, {0, qMin9}},
+         {{0, qMin9}, {3, qMaj7}, {5, qAdd9}, {10, qMaj7}},
+         {{0, qMin9}, {5, qAdd9}, {2, qMin7}, {10, qMaj7}},
+         {{0, qMin9}, {5, qAdd9}, {10, qMaj7}, {0, qMin9}},
+         {{0, qMin9}, {3, qMaj7}, {5, qAdd9}, {10, qMaj7}},
+         {{0, qMin9}, {5, qAdd9}, {2, qMin7}, {10, qMaj7}}}
     };
     static constexpr EnsDef kEns[kEnsCount] = {
         {"Tide", HARP, csArp, VIBRAPHONE, CHAMBER_CELLO, SUB_BASS, bsSustain, CELESTA, txDroplets, dfNone, 32,
-            48, 76, 72, 55, 86, 0.00f, 1.00f, 0x0C, 0.00f, 1.15f, 5.8f, 0.35f, 0.18f, 0.30f, 30.0f, 4200.0f, 11000.0f, {0.5f, 0.0f, 0.0f, 0.0f, -5.0f}},
+            48, 76, 72, 55, 86, 0.00f, 1.00f, 0x0C, 0.00f, 1.15f, 5.4f, 0.30f, 0.16f, 0.00f, 30.0f, 4400.0f, 11500.0f, {0.5f, 0.0f, 0.0f, 0.0f, -5.0f}},
         {"Felt", FELT_PIANO, csBlock, FELT_PIANO, CHAMBER_CELLO, UPRIGHT_BASS, bsSparse, HARP, txFill, dfNone, 16,
-            43, 72, 72, 55, 67, 0.30f, 0.45f, 0x0F, 0.00f, 0.85f, 3.2f, 0.06f, 0.20f, 0.18f, 28.0f, 5200.0f, 12500.0f, {0.0f, 0.5f, 0.5f, 0.0f, -4.5f}},
-        {"Hearth", WURLITZER, csStabs, NYLON_GUITAR, FELT_PIANO, UPRIGHT_BASS, bsLofi, KALIMBA, txFill, dfBrush, 16,
-            45, 72, 67, 72, 76, 0.82f, 0.30f, 0x00, 0.14f, 0.72f, 2.2f, 0.00f, 0.36f, 0.30f, 24.0f, 5400.0f, 10500.0f, {-0.5f, -2.0f, -2.0f, 0.0f, 2.0f}},
+            45, 72, 72, 55, 69, 0.30f, 0.42f, 0x0F, 0.00f, 0.78f, 3.0f, 0.05f, 0.16f, 0.00f, 26.0f, 5400.0f, 13000.0f, {-1.5f, 1.0f, 1.0f, 2.5f, -5.0f}},
+        {"Hearth", WURLITZER, csStabs, FELT_PIANO, NYLON_GUITAR, UPRIGHT_BASS, bsLofi, KALIMBA, txFill, dfBrush, 16,
+            48, 72, 71, 67, 76, 0.82f, 0.28f, 0x00, 0.11f, 0.68f, 2.2f, 0.00f, 0.28f, 0.00f, 24.0f, 5600.0f, 11500.0f, {-1.5f, 0.5f, 0.5f, 2.0f, -3.5f}},
         {"Lattice", MARIMBA, csLattice, KALIMBA, VIBRAPHONE, SUB_BASS, bsSustain, VIBRAPHONE, txInterlock, dfShaker, 16,
-            50, 77, 74, 70, 72, 0.50f, 0.35f, 0x0A, 0.00f, 0.82f, 2.8f, 0.14f, 0.15f, 0.12f, 24.0f, 6500.0f, 14000.0f, {0.0f, 0.0f, 0.0f, -2.5f, 0.0f}},
+            50, 77, 74, 70, 72, 0.50f, 0.32f, 0x0A, 0.00f, 0.78f, 2.8f, 0.12f, 0.14f, 0.00f, 24.0f, 6500.0f, 14000.0f, {0.0f, 0.0f, 0.0f, -1.0f, -1.5f}},
         {"Ember", MODELED_RHODES, csStabs, FELT_PIANO, VIBRAPHONE, UPRIGHT_BASS, bsLofi, NYLON_GUITAR, txOffbeat, dfBoomBap, 16,
-            45, 72, 70, 74, 62, 1.00f, 0.25f, 0x00, 0.20f, 0.68f, 2.1f, 0.00f, 0.42f, 0.36f, 24.0f, 5000.0f, 9500.0f, {-0.5f, -2.5f, -2.5f, 0.5f, 3.0f}},
+            48, 72, 72, 74, 64, 1.00f, 0.24f, 0x00, 0.14f, 0.64f, 2.0f, 0.00f, 0.32f, 0.00f, 22.0f, 5400.0f, 11000.0f, {-1.5f, 0.5f, 0.5f, 2.0f, -3.5f}},
         {"Halo", HARP, csArp, CELESTA, VIBRAPHONE, SUB_BASS, bsSustain, CHAMBER_CELLO, txSwell, dfNone, 32,
-            50, 77, 82, 70, 50, 0.12f, 1.00f, 0x0F, 0.00f, 1.15f, 6.0f, 0.55f, 0.12f, 0.16f, 34.0f, 6200.0f, 13500.0f, {0.5f, 0.0f, 0.0f, -1.0f, -5.0f}},
+            50, 77, 81, 70, 50, 0.12f, 1.00f, 0x0F, 0.00f, 1.10f, 5.8f, 0.50f, 0.12f, 0.00f, 32.0f, 6200.0f, 13500.0f, {0.5f, 0.0f, 0.0f, 0.5f, -5.0f}},
         {"Nocturne", FELT_PIANO, csBlock, FELT_PIANO, MODELED_RHODES, UPRIGHT_BASS, bsSparse, CHAMBER_CELLO, txSwell, dfBrush, 16,
-            43, 72, 70, 67, 53, 0.62f, 0.35f, 0x03, 0.10f, 0.85f, 3.0f, 0.04f, 0.26f, 0.22f, 28.0f, 5000.0f, 11500.0f, {-0.5f, -1.5f, -1.5f, 0.5f, 0.0f}}
+            45, 72, 72, 69, 55, 0.62f, 0.32f, 0x03, 0.08f, 0.78f, 2.8f, 0.04f, 0.20f, 0.00f, 26.0f, 5200.0f, 12500.0f, {-1.5f, 1.0f, 1.0f, 2.5f, -5.0f}}
     };
     /* Ensemble weight per SoneMode (PURE, RELAX, FOCUS, ADHD_BETA, ADHD_GAMMA). */
     static constexpr float kEnsMode[5][kEnsCount] = {
         {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
-        {1.00f, 0.90f, 0.35f, 0.25f, 0.15f, 0.90f, 0.60f},
-        {0.50f, 0.80f, 0.80f, 0.80f, 0.70f, 0.50f, 0.70f},
-        {0.15f, 0.30f, 0.90f, 0.90f, 1.00f, 0.20f, 0.40f},
-        {0.30f, 0.50f, 0.50f, 1.00f, 0.60f, 0.70f, 0.40f}
+        {0.95f, 1.00f, 0.35f, 0.25f, 0.20f, 0.85f, 0.70f},
+        {0.45f, 0.95f, 0.85f, 0.65f, 0.80f, 0.45f, 0.85f},
+        {0.15f, 0.45f, 0.90f, 0.80f, 1.00f, 0.20f, 0.60f},
+        {0.30f, 0.75f, 0.60f, 0.90f, 0.75f, 0.65f, 0.55f}
     };
+    /* Pure lush emotional modes only: Ionian, Lydian, gentle Mixolydian, Dorian, Aeolian, Pentatonic.
+     * Phrygian, Melodic Minor, and Quartal disabled (0.0) so harmony is never sour or discordant! */
     static constexpr float kModeWeight[5][kModeCount] = {
-        {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f},
-        {0.70f, 1.00f, 0.50f, 0.70f, 0.60f, 0.25f, 0.20f, 0.90f, 0.60f},
-        {0.50f, 0.70f, 0.60f, 1.00f, 0.80f, 0.30f, 0.35f, 0.60f, 0.70f},
-        {0.50f, 0.40f, 0.90f, 1.00f, 0.70f, 0.40f, 0.50f, 0.50f, 0.60f},
-        {0.60f, 1.00f, 0.70f, 0.60f, 0.40f, 0.20f, 0.40f, 0.70f, 0.80f}
+        {1.0f, 0.8f, 0.15f, 0.8f, 1.0f, 0.0f, 0.0f, 0.6f, 0.0f},
+        {0.90f, 0.95f, 0.10f, 0.65f, 0.85f, 0.0f, 0.0f, 0.75f, 0.0f},
+        {1.00f, 0.75f, 0.15f, 0.85f, 1.00f, 0.0f, 0.0f, 0.55f, 0.0f},
+        {1.00f, 0.55f, 0.20f, 0.80f, 1.00f, 0.0f, 0.0f, 0.45f, 0.0f},
+        {0.95f, 1.00f, 0.15f, 0.60f, 0.75f, 0.0f, 0.0f, 0.65f, 0.0f}
     };
-    /* Negative-space budget (share of silent melody steps) per SoneMode:
-     * Drift 60-75 %, Steady 55-70 %, Pulse 35-50 %, Lucid 45-60 %. */
-    static constexpr float kRest[5][2] = {{0.60f, 0.75f}, {0.60f, 0.75f}, {0.55f, 0.70f}, {0.35f, 0.50f}, {0.45f, 0.60f}};
-    static constexpr float kEnergy[kSecCount] = {0.35f, 0.60f, 0.70f, 0.80f, 0.65f, 0.85f, 0.75f, 0.40f, 0.35f};
+    /* Song-like melodic presence (~55-68% active melody with natural breath between phrases). */
+    static constexpr float kRest[5][2] = {{0.42f, 0.56f}, {0.42f, 0.56f}, {0.34f, 0.48f}, {0.26f, 0.40f}, {0.30f, 0.44f}};
+    static constexpr float kEnergy[kSecCount] = {0.45f, 0.65f, 0.74f, 0.84f, 0.72f, 0.86f, 0.78f, 0.48f, 0.42f};
     /* Drum skeletons: 9..5 = fixed hit, 4..1 = ghost probability, 0 = empty.
      * Lanes: kick, snare/rim/tap, hat/swirl, shaker/open hat. */
     static constexpr uint8_t kSkel[kDrumFamCount][4][16] = {
@@ -404,7 +471,8 @@ private:
         {{4, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
          {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, {7, 2, 5, 2, 6, 2, 5, 3, 7, 2, 5, 2, 6, 2, 5, 3}}
     };
-    static constexpr float kPocket[kRoleCount] = {0.0f, 0.006f, 0.010f, 0.004f, 0.012f, 0.002f};
+    /* Tight, cohesive pro pocket (zero sloppy hand-to-hand lag!). */
+    static constexpr float kPocket[kRoleCount] = {0.0f, 0.002f, 0.003f, 0.001f, 0.003f, 0.002f};
     static constexpr float kPadCycle[kPads] = {13.7f, 19.3f, 23.9f, 31.1f};
     static constexpr float kPadCenter[kPads] = {45.0f, 57.0f, 64.0f, 71.0f};
 
@@ -447,20 +515,21 @@ private:
     static Chord make(int root, int qual, int fn = 0) {
         return Chord{static_cast<uint8_t>(pc(root)), static_cast<uint8_t>(qual), static_cast<uint8_t>(pc(root)), static_cast<uint8_t>(fn)};
     }
-    /* Seventh chord on a scale degree, built from stacked thirds of the parent scale. */
+    /* Warm consonant chord on a scale degree (never emits harsh m7b5, m(maj7), or #11 clashes). */
     static Chord diatonic(int tonic, int mode, int degree, int fn = 0) {
         const int8_t* sc = kScale[mode];
         degree = ((degree % 7) + 7) % 7;
         const int r = sc[degree];
         const int t = pc(sc[(degree + 2) % 7] - r), f = pc(sc[(degree + 4) % 7] - r);
         const int s = pc(sc[(degree + 6) % 7] - r), n = pc(sc[(degree + 1) % 7] - r);
-        int q = qSus2;
-        if (t == 4 && f == 7 && s == 11) q = pc(sc[(degree + 3) % 7] - r) == 6 ? qMaj7s11 : qMaj7;
-        else if (t == 4 && f == 7 && s == 10) q = n == 2 ? qDom9 : qSus9;
-        else if (t == 3 && f == 7 && s == 10) q = n == 2 ? qMin9 : qMin7;
-        else if (t == 3 && f == 6) q = qM7b5;
-        else if (t == 3 && f == 7 && s == 11) q = qMinMaj;
+        int q = qAdd9;
+        if (t == 4 && f == 7 && s == 11) q = qMaj7;
+        else if (t == 4 && f == 7 && s == 10) q = (n == 2) ? qAdd9 : qSus9;
+        else if (t == 3 && f == 7 && s == 10) q = (n == 2) ? qMin9 : qMin7;
+        else if (t == 3 && f == 6) return make(tonic + sc[(degree + 2) % 7], qMin7, fn); /* substitute warm relative minor */
+        else if (t == 3 && f == 7 && s == 11) q = qMin9;
         else if (t == 4) q = qAdd9;
+        else q = qMin7;
         return make(tonic + r, q, fn);
     }
     const Piece& cur_piece() const { return pieces_[started_ ? ph_[cur_].piece : 0]; }
@@ -497,11 +566,11 @@ private:
             }
         }
     }
-    /* Colors a bare triad with the richest extension that stays inside the key. */
+    /* Colors a bare triad with the warmest consonant extension inside the key. */
     static Chord color_triad(int id, uint16_t key) {
         const int root = id % 12;
         if (id >= 12) return make(root, has(key, root + 2) && has(key, root + 10) ? qMin9 : (has(key, root + 10) ? qMin7 : qMin));
-        if (has(key, root + 11)) return make(root, has(key, root + 6) && !has(key, root + 5) ? qMaj7s11 : qMaj7);
+        if (has(key, root + 11)) return make(root, qMaj7);
         return make(root, has(key, root + 2) ? qAdd9 : qMaj);
     }
     static int triad_of(const Chord& c) {
@@ -651,17 +720,12 @@ private:
         while (i < n) { out[i] = tonic_chord(p); ++i; }
     }
 
-    /* Characteristic-tone vamps with optional modal interchange. */
+    /* Pure emotional 4-chord Lofi Girl / Melodic-Chill progression (100% diatonic & consonant). */
     void gen_modal(const Piece& p, Chord* out, int n, int vamp, Rng& r) const {
-        const VC* v = kVamp[p.mode][vamp % 3];
-        int len = 0;
-        while (len < 4 && v[len].off >= 0) ++len;
-        for (int i = 0; i < n; ++i) out[i] = make(p.tonic + v[i % len].off, v[i % len].q, i % len == 0 ? 0 : 1);
-        if (n >= 3 && p.mode != kPentatonic && r.chance(0.3f)) {
-            const int at = r.range_int(1, n - 2 > 1 ? n - 2 : 1);
-            if (p.mode == kQuartal) out[at] = make(p.tonic + 10, qMaj7, 1);
-            else if (!kMinorFamily[p.mode]) out[at] = r.chance(0.5f) ? make(p.tonic + 8, qMaj7, 1) : make(p.tonic + 5, qMin6, 1);
-            else out[at] = r.chance(0.6f) ? make(p.tonic + 5, qDom9, 1) : make(p.tonic + 1, qMaj7, 1);
+        (void)r;
+        const VC* v = kVamp[p.mode][((vamp % 6) + 6) % 6];
+        for (int i = 0; i < n; ++i) {
+            out[i] = make(p.tonic + v[i & 3].off, v[i & 3].q, (i & 3) == 0 ? 0 : 1);
         }
     }
 
@@ -703,10 +767,15 @@ private:
     }
 
     void gen_theme(Piece& p, int which, int n, Rng& r) const {
+        /* 75% curated 4-chord emotional progressions (guaranteed song-like & consonant),
+         * 25% diatonic functional harmony — zero out-of-key Tonnetz dissonance! */
         const int gen = p.gen[which];
-        if (gen == gFunctional) gen_functional(p, p.theme[which], n, which == 0 ? cadHalf : cadDeceptive, which == 1, r);
-        else if (gen == gModal) gen_modal(p, p.theme[which], n, r.range_int(0, 2) + which, r);
-        else gen_tonnetz(p, p.theme[which], n, false, r);
+        if (gen == gFunctional) {
+            gen_functional(p, p.theme[which], n, which == 0 ? cadHalf : cadDeceptive, which == 1, r);
+        } else {
+            const int base_vamp = which == 0 ? r.range_int(0, 5) : (r.range_int(1, 5));
+            gen_modal(p, p.theme[which], n, base_vamp, r);
+        }
         p.n_theme[which] = static_cast<uint8_t>(n);
     }
 
@@ -807,21 +876,78 @@ private:
         }
         if (m.count > 0) m.n[m.count - 1].acc = 2;       /* the last note resolves to a chord tone */
     }
+    /* Curated Lofi Girl & Melodic-EDM 2-bar rhythmic hooks + smooth singing contour.
+     * Each hook has memorable rhythmic phrasing, singing held notes, and natural breath. */
     void gen_motif(Motif& m, int cls, float density, Rng& r) const {
-        for (int tries = 0; tries < 6; ++tries) {
-            m.count = 0;
-            m.cls = static_cast<uint8_t>(cls);
-            m.span = static_cast<uint8_t>(r.chance(0.6f) ? 32 : 16);
-            rhythm_tree(m, 0, m.span, 0, density, r);
-            if (m.count >= 3) break;
+        struct HookStep { uint8_t step, dur, acc; };
+        struct Hook { uint8_t count, span; HookStep n[9]; };
+        static constexpr Hook kHooks[12] = {
+            /* 0: Iconic Lofi Girl lyrical arch (1 bar + breath) */
+            {5, 16, {{0,3,2}, {3,3,0}, {6,4,1}, {10,2,0}, {12,4,2}}},
+            /* 1: Melodic-EDM dotted-8th bounce (3-3-2 syncopation) */
+            {6, 32, {{0,3,2}, {3,3,0}, {6,2,1}, {8,4,1}, {14,2,0}, {16,8,2}}},
+            /* 2: Porter / Nurture singing pickup into soaring hold */
+            {6, 32, {{2,2,0}, {4,2,1}, {6,4,1}, {12,4,0}, {16,6,2}, {22,6,2}}},
+            /* 3: Gentle descending sigh (Kupla / Sleepermane style) */
+            {5, 32, {{0,4,2}, {4,2,0}, {6,6,1}, {14,2,0}, {16,10,2}}},
+            /* 4: Bright melodic-chill anthem call */
+            {7, 32, {{0,2,2}, {2,2,0}, {4,4,1}, {8,3,1}, {11,3,0}, {14,2,0}, {16,8,2}}},
+            /* 5: Syncopated sunset whisper (late-bar lift) */
+            {5, 16, {{2,4,1}, {6,2,0}, {8,4,2}, {12,2,0}, {14,4,2}}},
+            /* 6: Flowing 8th-note piano melody (song-like) */
+            {7, 32, {{0,2,2}, {2,2,0}, {4,2,1}, {6,4,1}, {12,2,0}, {14,2,0}, {16,10,2}}},
+            /* 7: Emotional high-peak hold + stepwise float down */
+            {6, 32, {{0,6,2}, {6,2,0}, {8,4,1}, {12,4,0}, {16,4,1}, {20,8,2}}},
+            /* 8: Dreamy Drift floating phrase (spacious, warm) */
+            {4, 32, {{0,6,2}, {6,6,1}, {14,4,0}, {18,10,2}}},
+            /* 9: Melodic-EDM upbeat pulse hook */
+            {7, 32, {{0,3,2}, {3,3,1}, {6,4,1}, {10,2,0}, {12,2,0}, {14,2,1}, {16,8,2}}},
+            /* 10: Intimate 3-note call + tender 3-note answer */
+            {6, 32, {{0,4,2}, {4,2,0}, {6,6,1}, {16,4,1}, {20,2,0}, {22,6,2}}},
+            /* 11: Gentle nocturnal waltz-feel over 4/4 */
+            {5, 32, {{0,4,2}, {6,4,1}, {12,4,0}, {16,6,2}, {24,6,2}}}
+        };
+        /* Bias hook choice slightly by mode energy (spacious hooks for Drift, buoyant hooks for Pulse/Lucid). */
+        int idx;
+        if (density < 0.42f) {
+            static constexpr int kCalm[6] = {0, 3, 5, 8, 10, 11};
+            idx = kCalm[r.range_int(0, 5)];
+        } else if (density > 0.62f) {
+            static constexpr int kEnergetic[6] = {1, 2, 4, 6, 7, 9};
+            idx = kEnergetic[r.range_int(0, 5)];
+        } else {
+            idx = r.range_int(0, 11);
         }
-        if (m.count < 3) {       /* deterministic fallback after the try cap */
-            static constexpr uint8_t kStep[3] = {0, 6, 12};
-            m.count = 3;
-            m.span = 16;
-            for (int i = 0; i < 3; ++i) m.n[i] = MNote{kStep[i], static_cast<uint8_t>(i == 2 ? 4 : 5), static_cast<uint8_t>(i == 0 ? 2 : 0), 0};
+        const Hook& h = kHooks[idx];
+        m.count = h.count;
+        m.span = h.span;
+        m.cls = static_cast<uint8_t>(cls);
+        /* Build a smooth, singable pentatonic-ladder contour (steps & sweet 3rds, zero wild jumps). */
+        int deg = (cls == 1) ? 3 : ((cls == 2) ? -1 : 1);
+        for (int i = 0; i < h.count; ++i) {
+            m.n[i].step = h.n[i].step;
+            m.n[i].dur = h.n[i].dur;
+            m.n[i].acc = h.n[i].acc;
+            if (i > 0) {
+                const float where = static_cast<float>(i) / static_cast<float>(h.count);
+                int dir;
+                switch (cls) {
+                    case 0: dir = where < 0.45f ? 1 : -1; break;      /* classic singing arch */
+                    case 1: dir = -1; break;                          /* tender descent */
+                    case 2: dir = where < 0.75f ? 1 : -1; break;      /* hopeful climb + soft landing */
+                    case 3: dir = (i & 1) ? 1 : -1; break;            /* gentle sway */
+                    case 4: dir = r.chance(0.55f) ? 1 : -1; break;    /* lingering center */
+                    default: dir = i == 1 ? 1 : -1; break;            /* emotional leap up, float down */
+                }
+                if (cls == 5 && i == 1) deg += 2;
+                else if (r.chance(0.18f)) { /* sweet repeated singing note */ }
+                else if (r.chance(0.22f)) deg += dir * 2;             /* warm 3rd/4th interval */
+                else deg += dir;                                       /* smooth stepwise motion */
+                deg = clampi(deg, -3, 5);
+            }
+            m.n[i].deg = static_cast<int8_t>(deg);
         }
-        contour_walk(m, r);
+        if (m.count > 0) m.n[m.count - 1].acc = 2; /* always resolve cleanly to a chord tone */
     }
     /* Development operators. `amount` is the sequence interval in scale steps. */
     static void develop(const Motif& src, Motif& dst, int op, int amount) {
@@ -898,13 +1024,13 @@ private:
             else if (e.drum_fam != dfBrush || np.r_groove.chance(0.30f)) np.groove = static_cast<uint8_t>(drawn);
         }
 
-        /* Themes, with 4-gram novelty rejection against the last 12 pieces. */
-        const bool modal_mode = np.mode == kLydian || np.mode == kMixolydian || np.mode == kDorian || np.mode == kPhrygian;
-        float gw[kGenCount] = {0.50f, 0.25f, 0.25f};
-        if (modal_mode) { gw[0] = 0.20f; gw[1] = 0.55f; gw[2] = 0.25f; }
-        if (np.mode == kPentatonic || np.mode == kQuartal) { gw[0] = 0.0f; gw[1] = 0.70f; gw[2] = 0.30f; }
-        if (ambient) { gw[0] *= 0.6f; gw[2] *= 1.5f; } else { gw[0] *= 1.4f; }
-        const int theme_len = ambient ? np.r_harm.range_int(3, 4) : np.r_harm.range_int(4, 7);
+        /* Piano accompaniment pattern variety (4 flowing broken-chord / pulse styles per piece). */
+        np.piano_style = static_cast<uint8_t>(np.r_groove.range_int(0, 3));
+
+        /* Themes: 75% curated 4-chord emotional progressions + 25% diatonic functional harmony.
+         * Zero chromatic Tonnetz detours! */
+        float gw[kGenCount] = {0.25f, 0.75f, 0.0f};
+        const int theme_len = 4;
         Chord best[kMaxSlots];
         uint8_t best_gen = gModal;
         float best_overlap = 9.0f;
@@ -919,15 +1045,15 @@ private:
                 best_gen = np.gen[0];
                 for (int i = 0; i < theme_len; ++i) best[i] = np.theme[0][i];
             }
-            if (overlap <= 0.6f) break;
+            if (overlap <= 0.5f) break;
         }
         np.gen[0] = best_gen;
         for (int i = 0; i < theme_len; ++i) np.theme[0][i] = best[i];
         np.n_theme[0] = static_cast<uint8_t>(theme_len);
-        /* Theme B uses another generator for contrast. */
-        gw[np.gen[0]] *= 0.15f;
-        np.gen[1] = static_cast<uint8_t>(pick(np.r_harm, gw, kGenCount));
-        gen_theme(np, 1, ambient ? np.r_harm.range_int(3, 4) : np.r_harm.range_int(4, 6), np.r_harm);
+        /* Theme B: contrasting 4-chord emotional progression from the same key. */
+        np.gen[1] = gModal;
+        gen_modal(np, np.theme[1], 4, (np.index + np.r_harm.range_int(1, 5)) % 6, np.r_harm);
+        np.n_theme[1] = 4;
 
         /* Ledger. */
         const int slot = static_cast<int>(np.index % kLedgerPieces);
@@ -1009,23 +1135,20 @@ private:
         } else if (cadence == cadDeceptive) {
             ph.slots[n - 1].ch = deceptive_chord(p);
         } else if (!kMinorFamily[p.mode] && p.mode != kPentatonic && n >= 3) {
-            ph.slots[n - 2].ch = make(p.tonic + 10, qDom9, 2);
+            /* Warm plagal cadence (IVmaj7 -> Imaj7) in major/Lydian, or bVIIadd9 -> I in Mixolydian */
+            ph.slots[n - 2].ch = (p.mode == kMixolydian) ? make(p.tonic + 10, qAdd9, 2) : make(p.tonic + 5, qMaj7, 1);
             ph.slots[n - 1].ch = tonic_chord(p);
         }
     }
-    /* Reharmonization of one or two interior chords. */
+    /* 100% diatonic gentle turnaround variation (never introduces out-of-key sour chords). */
     void reharmonize(const Piece& p, Phrase& ph, int count, Rng& r) const {
         const int n = ph.n_slots;
-        if (n < 3) return;
-        const uint16_t key = key_mask(p);
-        for (int k = 0; k < count; ++k) {
-            const int at = r.range_int(1, n - 2);
-            const Chord next = ph.slots[at + 1].ch;
-            const Chord old = ph.slots[at].ch;
-            const int kind = r.range_int(0, 2);
-            if (kind == 0) ph.slots[at].ch = make(next.root + 7, qSus9, 3);                       /* softened V of the next chord */
-            else if (kind == 1) ph.slots[at].ch = color_triad(tonnetz_op(triad_of(old), 2), key); /* relative */
-            else ph.slots[at].ch = color_triad(tonnetz_op(triad_of(old), 1), key);                /* leading-tone exchange */
+        if (n < 4) return;
+        const int at = n - 2; /* gently brighten or soften the pre-cadence bar only */
+        if (count > 0 && r.chance(0.45f)) {
+            const bool minor = kMinorFamily[p.mode];
+            if (minor) ph.slots[at].ch = r.chance(0.5f) ? make(p.tonic + 5, qMin9, 1) : make(p.tonic + 10, qAdd9, 2);
+            else ph.slots[at].ch = r.chance(0.5f) ? make(p.tonic + 2, qMin9, 1) : make(p.tonic + 7, qSus9, 2);
         }
     }
 
@@ -1051,8 +1174,8 @@ private:
         }
         const int home_a = from.tonic + (kMinorFamily[from.mode] ? 12 : 0);
         const int home_b = to.tonic + (kMinorFamily[to.mode] ? 12 : 0);
-        float tw[3] = {have_pivot ? 0.45f : 0.0f, 0.25f, 0.30f};
-        if (tz_dist_[home_a][home_b] > 4) tw[2] = 0.15f;
+        /* Always prefer warm pivot-chord or common-tone bridges over chromatic Tonnetz detours. */
+        float tw[3] = {have_pivot ? 0.65f : 0.0f, 0.35f, 0.0f};
         const int type = pick(r, tw, 3);
         if (type == brPivot) {
             seq[len++] = pivot;
@@ -1091,54 +1214,32 @@ private:
         return type;
     }
 
-    /* Independent bass line: roots, pedal (2-8 bars), descending or ascending
-     * line, or stepwise inversions. A non-root bass makes a slash chord. */
+    /* Clean, consonant bass line: strictly chord roots (80%) or smooth stepwise
+     * 1st-inversion 3rds (20%, e.g. I/3 or V/7). Zero clashing pedal or chromatic notes! */
     void plan_bass(const Piece& p, Phrase& ph, const EnsDef& e, Rng& r) {
+        (void)p;
         const int n = ph.n_slots;
         const bool sub = e.bass == SUB_BASS;
-        const int lo = sub ? 26 : 28, hi = sub ? 43 : 47;
-        float w[5] = {0.35f, 0.20f, 0.15f, 0.10f, 0.20f};
-        if (p.gen[ph.sec == sB ? 1 : 0] == gModal || e.motion < 0.4f) w[1] = 0.40f;
-        if (ph.is_bridge) { w[0] = 0.6f; w[1] = 0.1f; }
-        const int plan = pick(r, w, 5);
-        const int pedal_pc = r.chance(0.75f) ? p.tonic : pc(p.tonic + 7);
-        const int pedal_steps = 32 * r.range_int(1, 4);
-        const uint16_t key = parent_mask(p.tonic, p.mode);
+        const int lo = sub ? 28 : 31, hi = sub ? 45 : 48;
+        const bool allow_inv = !ph.is_bridge && r.chance(0.35f);
         int prev = prev_bass_ > 0 ? prev_bass_ : 36;
         for (int i = 0; i < n; ++i) {
             Slot& sl = ph.slots[i];
             const QualDef& q = kQual[sl.ch.qual];
-            const uint16_t tones = chord_mask(sl.ch);
             int target_pc = sl.ch.root;
-            int want = prev;
-            if (plan == 1 && sl.start < pedal_steps && i < n - 1) {
-                target_pc = pedal_pc;
-            } else if ((plan == 2 || plan == 3) && i > 0) {
-                /* Line cliche: step down (or up) by one or two semitones. */
-                const int dir = plan == 2 ? -1 : 1;
-                int found = -1;
-                for (int step = 1; step <= 2 && found < 0; ++step) {
-                    const int cand = pc(prev + dir * step);
-                    bool clash = false;
-                    for (int t = 0; t < 12; ++t) if (has(tones, t) && pc(t - cand) == 1) clash = true;
-                    if (has(tones, cand) || (has(key, cand) && !clash)) found = cand;
-                }
-                if (found >= 0) { target_pc = found; want = prev + dir; }
-            } else if (plan == 4 && i > 0) {
-                /* Stepwise inversion: the chord tone nearest to the previous bass note. */
-                const int options[3] = {sl.ch.root, pc(sl.ch.root + q.third), pc(sl.ch.root + q.fifth)};
-                int best = 99;
-                for (int k = 0; k < 3; ++k) {
-                    int d = pc(options[k] - prev);
-                    if (d > 6) d = 12 - d;
-                    d += k == 0 ? 0 : 2;       /* root position unless the inversion gives a step */
-                    if (d < best) { best = d; target_pc = options[k]; }
+            /* Allow a smooth 1st-inversion slash chord (like V/7 or I/3) ONLY on interior
+             * chords when the 3rd creates a gentle stepwise bass line to/from its neighbor. */
+            if (allow_inv && i > 0 && i < n - 1 && q.third == 4) {
+                const int third_pc = pc(sl.ch.root + q.third);
+                int d_root = pc(sl.ch.root - prev); if (d_root > 6) d_root = 12 - d_root;
+                int d_third = pc(third_pc - prev); if (d_third > 6) d_third = 12 - d_third;
+                if (d_third >= 1 && d_third <= 2 && d_third < d_root) {
+                    target_pc = third_pc;
                 }
             }
-            if (i == n - 1 && ph.last_in_section) target_pc = sl.ch.root;
-            /* Octave nearest to the previous note, inside the bass register. */
-            int midi = want - pc(want - target_pc);
-            if (want - midi > 6) midi += 12;
+            /* Octave nearest to the previous note, inside the warm bass register. */
+            int midi = prev - pc(prev - target_pc);
+            if (prev - midi > 6) midi += 12;
             while (midi < lo) midi += 12;
             while (midi > hi) midi -= 12;
             sl.ch.bass = static_cast<uint8_t>(target_pc);
@@ -1442,41 +1543,66 @@ private:
         const int sec = ph.sec;
         /* The plan always holds the melody. melody_enabled is a gate in
          * schedule_step, so the toggle acts on the next 16th step. */
-        if (sec != sIntro) {
+        if (sec == sIntro) {
+            /* Tender opening statement on bars 2..3 so the melody welcomes the listener early! */
+            if (ph.bars >= 4) {
+                const int role = rLead;
+                place_motif(ph, p.motif[0], 2, role, e.lead_center, 0.60f, 0);
+            }
+        } else {
             Motif var;
             int bar = sec == sBridge ? 1 : 0;
             int turn = 0;
-            const int seq = r.chance(0.5f) ? 1 : -1;
+            const int seq = r.chance(0.55f) ? 1 : -1;
+            const bool harmonic_bloom = (sec == sB || sec == sReturn || sec == sDev);
             while (bar < ph.bars && turn < 8) {
                 const bool answer = (turn & 1) == 1;
                 const Motif& base = p.motif[(sec == sB || (sec == sDev && (turn & 2))) ? 1 : 0];
                 int op = opNone, amount = 0, flags = 0;
                 switch (sec) {
                     case sA: op = answer ? opSequence : opNone; amount = seq; break;
-                    case sA1: op = answer ? opFragment : opSequence; amount = answer ? 1 : seq; break;
-                    case sB: op = answer ? opSequence : opNone; amount = -seq; break;
-                    case sA2: op = opFragment; amount = answer ? 2 : 1; break;
+                    case sA1: op = answer ? opSequence : opNone; amount = answer ? seq : 0; break;
+                    case sB: op = answer ? opSequence : opNone; amount = answer ? 1 : 2; break; /* emotional chorus lift! */
+                    case sA2: op = answer ? opFragment : opSequence; amount = answer ? 1 : seq; break;
                     case sDev: {
-                        static constexpr uint8_t kDev[4] = {opInversion, opRetrograde, opAugment, opSequence};
-                        op = kDev[r.range_int(0, 3)];
-                        amount = 2 * seq;
-                        if (r.chance(0.5f)) flags |= nfSwap;          /* instrument transfer */
+                        op = answer ? opFragment : opSequence;
+                        amount = seq;
+                        if (r.chance(0.35f)) flags |= nfSwap;
                         break;
                     }
                     case sReturn: op = answer ? opSequence : opNone; amount = seq; break;
                     case sOutro: op = opAugment; break;
-                    default: op = opAugment; flags |= nfSecondEns; break;     /* bridge: the thread instrument */
+                    default: op = opAugment; flags |= nfSecondEns; break;
                 }
                 develop(base, var, op, amount);
                 const int role = (answer && sec != sBridge && sec != sOutro) ? rAnswer : rLead;
                 const EnsDef& voice = (flags & nfSecondEns) ? kEns[pieces_[ph.piece2].ens] : e;
                 const int center = role == rLead ? voice.lead_center : voice.answer_center;
-                const float vel = (role == rLead ? 0.62f : 0.52f) * (0.7f + 0.5f * ph.energy);
+                const float vel = (role == rLead ? 0.72f : 0.60f) * (0.76f + 0.34f * ph.energy);
                 const int before = ph.n_notes;
                 place_motif(ph, var, bar, role, center, vel, flags);
-                if (melody_coverage(ph) > max_sound + 0.04f && turn > 0) { ph.n_notes = static_cast<uint8_t>(before); break; }
+                /* Lush 3rd/6th double-stop harmony on accented peak notes in B / Return / Dev! */
+                if (harmonic_bloom && role == rLead && (voice.lead == FELT_PIANO || voice.lead == MODELED_RHODES)) {
+                    const int added_end = ph.n_notes;
+                    for (int ni = before; ni < added_end; ++ni) {
+                        const PNote lead_n = ph.notes[ni];
+                        if ((lead_n.flags & nfChordTone) && lead_n.dur >= 4 && lead_n.midi >= 64) {
+                            const Slot& sl = ph.slots[slot_at(ph, lead_n.step)];
+                            /* Find a sweet consonant 3rd or 6th below (3, 4, 8, or 9 semitones down inside scale) */
+                            static constexpr int kHarm[4] = {4, 3, 9, 8};
+                            for (int h = 0; h < 4; ++h) {
+                                const int hm = lead_n.midi - kHarm[h];
+                                if (has(sl.scale, hm)) {
+                                    add_note(ph, lead_n.step, lead_n.dur, hm, (lead_n.vel / 127.0f) * 0.62f, rLead, 0);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (melody_coverage(ph) > max_sound + 0.06f && turn > 0) { ph.n_notes = static_cast<uint8_t>(before); break; }
                 const int span_bars = (var.span + 15) / 16;
-                const int gap = melody_coverage(ph) >= want_sound ? 2 : (r.chance(0.5f) ? 1 : 0);
+                const int gap = melody_coverage(ph) >= want_sound ? 1 : (r.chance(0.35f) ? 1 : 0);
                 bar += span_bars + gap;
                 ++turn;
             }
@@ -1769,14 +1895,14 @@ private:
             Chord fresh[kMaxSlots];
             switch (sec) {
                 case sIntro:
-                    gen_modal(*p, fresh, n, 0, rh);
-                    for (int i = 0; i < n; ++i) ph.slots[i].ch = fresh[i];
+                    fill_from_theme(*p, ph, 0, cadHalf, rh);
                     break;
                 case sB:
                     fill_from_theme(*p, ph, 1, cadence, rh);
                     break;
                 case sDev:
-                    gen_tonnetz(*p, fresh, n, ph.last_in_section, rh);
+                    /* Contrasting diatonic emotional progression (never chromatic out-of-key Tonnetz!) */
+                    gen_modal(*p, fresh, n, (p->index + 2) % 6, rh);
                     for (int i = 0; i < n; ++i) ph.slots[i].ch = fresh[i];
                     break;
                 case sOutro:
@@ -1784,19 +1910,20 @@ private:
                     break;
                 default:
                     fill_from_theme(*p, ph, 0, cadence, rh);
-                    if (sec == sA1 || sec == sA2) reharmonize(*p, ph, sec == sA1 ? 1 : 2, rh);
+                    if (sec == sA1 || sec == sA2) reharmonize(*p, ph, 1, rh);
                     break;
             }
         }
-        /* Melody scale per chord. In a bridge the new key takes over half way. */
+        /* Singing pentatonic-core melody scale per chord: warm 5-note pentatonic core + sweet chord tones,
+         * strictly excluding avoid notes (semitone above any chord tone). */
         for (int i = 0; i < ph.n_slots; ++i) {
             Slot& sl = ph.slots[i];
             const Piece& key_piece = (ph.is_bridge && i >= bridge_key_switch_) ? pieces_[ph.piece2] : *p;
             const uint16_t tones = chord_mask(sl.ch);
-            const uint16_t key = rotate(kMelodyMask[key_piece.mode], key_piece.tonic);
+            const uint16_t penta = rotate(kPentaCore[key_piece.mode], key_piece.tonic);
             uint16_t clash = 0;      /* avoid notes: a semitone above a chord tone */
             for (int t = 0; t < 12; ++t) if (has(tones, t)) clash |= bit(t + 1);
-            sl.scale = static_cast<uint16_t>(tones | (key & ~clash));
+            sl.scale = static_cast<uint16_t>(tones | (penta & ~clash));
         }
         plan_bass(*p, ph, e, p->r_bass);
         plan_quartal_ = p->mode == kQuartal && !ph.is_bridge;
@@ -1874,13 +2001,12 @@ private:
         Phrase& ph = ph_[cur_];
         const int total = ph.bars * 16;
 
-        /* 2. Ensemble timing drift: 60 % shared + 40 % per player, each the sum
-         *    of a fast and a slow Ornstein-Uhlenbeck process (a 1/f-like drift). */
-        drift_shared_[0] = ou(drift_shared_[0], step_sec_, 1.6f, 0.0025f, rng_time_);
-        drift_shared_[1] = ou(drift_shared_[1], step_sec_, 14.0f, 0.0040f, rng_time_);
+        /* 2. Tight, subtle human micro-timing (no sloppy hand lag!). */
+        drift_shared_[0] = ou(drift_shared_[0], step_sec_, 1.6f, 0.0012f, rng_time_);
+        drift_shared_[1] = ou(drift_shared_[1], step_sec_, 14.0f, 0.0018f, rng_time_);
         for (int i = 0; i < kRoleCount; ++i) {
-            drift_ind_[i][0] = ou(drift_ind_[i][0], step_sec_, 1.1f, 0.0030f, rng_time_);
-            drift_ind_[i][1] = ou(drift_ind_[i][1], step_sec_, 9.0f, 0.0030f, rng_time_);
+            drift_ind_[i][0] = ou(drift_ind_[i][0], step_sec_, 1.1f, 0.0010f, rng_time_);
+            drift_ind_[i][1] = ou(drift_ind_[i][1], step_sec_, 9.0f, 0.0010f, rng_time_);
         }
 
         /* 3. Things that happen exactly now. */
@@ -1975,65 +2101,160 @@ private:
         }
         const float dur_step = step_sec_;
 
-        /* --- comp */
-        const float comp_vel = (0.48f + 0.30f * en) * fade;
+        /* --- comp (mode-blended pianist accompaniment: flowing broken-chord in Drift/Steady,
+         *     buoyant melodic-EDM piano pulse in Pulse/Lucid; tight 3-4ms pro hand sync!) */
+        const float comp_vel = (0.46f + 0.26f * en) * fade;
         const bool is_keys = e.comp == FELT_PIANO || e.comp == MODELED_RHODES || e.comp == WURLITZER;
+        const bool edm_pulse = (c_.mode == SONE_MODE_ADHD_BETA || c_.mode == SONE_MODE_ADHD_GAMMA);
         switch (e.comp_style) {
-            case csBlock: {
-                const bool upper = !slot_start && st == 8 && (sl.len > 16 || rg.chance(0.35f * en));
-                if (slot_start || upper) {
-                    const int first = upper ? (sl.n > 2 ? sl.n - 2 : 0) : 0;
-                    const float roll = 0.012f + 0.014f * (1.0f - en);
-                    const float dur = static_cast<float>(sl.len - (s - sl.start)) * dur_step * 0.98f;
-                    /* Real pianist left-hand anchor in the resonant C2..C3 register on chord downbeats */
-                    float rh_offset = 0.0f;
-                    if (slot_start && is_keys && sl.n > 0) {
-                        int lh = sl.bass_midi;
-                        while (lh > 48) lh -= 12;
-                        while (lh < 36) lh += 12;
+            case csBlock:
+            case csStabs: {
+                if (sl.n == 0) break;
+                const InstrumentKind ck = static_cast<InstrumentKind>(e.comp);
+                const float tight_roll = 0.0035f; /* 3.5 ms/note (~12 ms max total: crisp, zero hand lag!) */
+                int lh = sl.bass_midi;
+                while (lh > 48) lh -= 12;
+                while (lh < 36) lh += 12;
+                /* Use the chord's true 5th above lh (never lh+7 on a 1st-inversion slash chord!). */
+                const int fifth_pc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
+                int lh5 = lh + pc(fifth_pc - lh);
+                if (lh5 < lh + 3) lh5 += 12;
+                const int lh8 = lh + 12;
+                const int rel_step = s - sl.start;
+                const float rem_dur = static_cast<float>(sl.len - rel_step) * dur_step * 0.96f;
+
+                if (is_keys && !edm_pulse) {
+                    /* FLOWING BROKEN-CHORD / ROLLING LOFI GIRL PIANO (Drift & Steady) */
+                    if (slot_start) {
+                        /* Warm left-hand root + clean right-hand shell landing TOGETHER */
+                        float off_sec = 0.0f;
                         if (sl.v[0] > lh + 3) {
-                            inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(lh),
-                                human(comp_vel * 0.96f), dur, -0.24f, bright, 0.20f * e.wet, speaker,
-                                when(base, rComp, st, 0.0f));
-                            rh_offset = roll;
-                            if (e.comp == FELT_PIANO && sl.len >= 16 && sl.v[0] >= lh + 10) {
-                                inst.trigger_note(FELT_PIANO, static_cast<float>(lh + 7),
-                                    human(comp_vel * 0.66f), dur, -0.14f, bright, 0.20f * e.wet, speaker,
-                                    when(base, rComp, st, roll * 0.65f));
-                                rh_offset = roll * 1.35f;
+                            inst.trigger_note(ck, static_cast<float>(lh), human(comp_vel * 0.94f),
+                                rem_dur, -0.22f, bright, 0.20f * e.wet, speaker, when(base, rComp, st, 0.0f));
+                            off_sec = tight_roll;
+                        }
+                        for (int i = 0; i < sl.n; ++i) {
+                            const float v = comp_vel * (i == sl.n - 1 ? 0.96f : 0.78f + 0.04f * i);
+                            inst.trigger_note(ck, sl.v[i], human(v), minf(rem_dur, 10.0f * dur_step),
+                                -0.14f + 0.10f * i, bright, 0.20f * e.wet, speaker,
+                                when(base, rComp, st, off_sec + tight_roll * i));
+                        }
+                    } else if (!ph.is_bridge) {
+                        /* Gentle rolling 8th-note inner motion so the piano flows like water */
+                        int note_a = -1, note_b = -1;
+                        float vel_mul = 0.0f;
+                        float ndur = 3.2f * dur_step;
+                        const int pat = piece.piano_style & 3;
+                        const int n_top = sl.n - 1;
+                        const int v0 = sl.v[0];
+                        const int v1 = sl.v[n_top >= 1 ? 1 : 0];
+                        const int vt = sl.v[n_top];
+                        if (pat == 0) {
+                            /* Classic Lofi Girl rolling 1-5-v0-v1-vt-v1-5-v0 */
+                            switch (st) {
+                                case 2:  note_a = lh5; vel_mul = 0.56f; break;
+                                case 4:  note_a = v0;  vel_mul = 0.62f; break;
+                                case 6:  note_a = v1;  vel_mul = 0.58f; break;
+                                case 8:  note_a = vt;  vel_mul = 0.64f; ndur = 4.0f * dur_step; break;
+                                case 10: note_a = v1;  vel_mul = 0.52f; break;
+                                case 12: note_a = lh5; vel_mul = 0.56f; break;
+                                case 14: note_a = v0;  vel_mul = 0.50f; break;
+                                default: break;
+                            }
+                        } else if (pat == 1) {
+                            /* Porter / Nurture acoustic arpeggio with open breath at bar end */
+                            switch (st) {
+                                case 2:  note_a = lh5; vel_mul = 0.56f; break;
+                                case 4:  note_a = (lh8 < v1) ? lh8 : v0; vel_mul = 0.62f; break;
+                                case 6:  note_a = v1;  vel_mul = 0.60f; break;
+                                case 8:  note_a = vt;  vel_mul = 0.66f; ndur = 4.5f * dur_step; break;
+                                case 10: note_a = v0;  vel_mul = 0.52f; break;
+                                case 12: note_a = lh5; vel_mul = 0.54f; break;
+                                default: break;
+                            }
+                        } else if (pat == 2) {
+                            /* Warm ballad syncopated inner pulse */
+                            switch (st) {
+                                case 4:  note_a = lh5; vel_mul = 0.58f; break;
+                                case 6:  note_a = v0; note_b = v1; vel_mul = 0.64f; ndur = 4.0f * dur_step; break;
+                                case 10: note_a = vt;  vel_mul = 0.60f; break;
+                                case 12: note_a = lh5; vel_mul = 0.54f; break;
+                                case 14: note_a = v1;  vel_mul = 0.52f; break;
+                                default: break;
+                            }
+                        } else {
+                            /* Intimate dotted-8th ripple */
+                            switch (st) {
+                                case 3:  note_a = lh5; vel_mul = 0.58f; break;
+                                case 6:  note_a = v1;  vel_mul = 0.64f; break;
+                                case 8:  note_a = lh; note_b = vt; vel_mul = 0.60f; ndur = 4.0f * dur_step; break;
+                                case 12: note_a = v0;  vel_mul = 0.54f; break;
+                                case 14: note_a = v1;  vel_mul = 0.50f; break;
+                                default: break;
                             }
                         }
+                        if (note_a > 0) {
+                            const float pan_a = clampf((static_cast<float>(note_a) - 60.0f) / 32.0f, -0.35f, 0.35f);
+                            inst.trigger_note(ck, static_cast<float>(note_a), human(comp_vel * vel_mul),
+                                minf(rem_dur, ndur), pan_a, bright * 0.92f, 0.22f * e.wet, speaker,
+                                when(base, rComp, st, 0.0f));
+                        }
+                        if (note_b > 0 && note_b != note_a) {
+                            const float pan_b = clampf((static_cast<float>(note_b) - 60.0f) / 32.0f, -0.35f, 0.35f);
+                            inst.trigger_note(ck, static_cast<float>(note_b), human(comp_vel * vel_mul * 0.92f),
+                                minf(rem_dur, ndur), pan_b, bright * 0.94f, 0.22f * e.wet, speaker,
+                                when(base, rComp, st, tight_roll));
+                        }
                     }
-                    for (int i = first; i < sl.n; ++i) {
-                        const float v = comp_vel * (upper ? 0.7f : 1.0f) * (i == sl.n - 1 ? 1.08f : 0.86f + 0.04f * i);
-                        inst.trigger_note(static_cast<InstrumentKind>(e.comp), sl.v[i], human(v), dur, -0.16f + 0.11f * i, bright,
-                            0.22f * e.wet, speaker, when(base, rComp, st, rh_offset + roll * (i - first)));
+                } else {
+                    /* BRIGHTER MELODIC-EDM PIANO PULSE (Pulse & Lucid — buoyant 3-3-2 syncopated lift!) */
+                    const int pat = piece.piano_style & 1;
+                    /* Pattern 0: 0 (full), 3 (arp), 6 (push), 10 (push), 12 (warm), 14 (sparkle pickup)
+                     * Pattern 1: 0 (full), 4 (arp), 6 (push), 8 (bass+top), 12 (push), 14 (pickup) */
+                    int hit = 0; /* 1=full chord, 2=upper push, 3=single sparkle arp */
+                    if (slot_start || st == 0) hit = 1;
+                    else if (pat == 0) {
+                        if (st == 6 || st == 10) hit = 2;
+                        else if (st == 3 || st == 12 || st == 14) hit = 3;
+                    } else {
+                        if (st == 6 || st == 12) hit = 2;
+                        else if (st == 4 || st == 8 || st == 14) hit = 3;
                     }
-                }
-                break;
-            }
-            case csStabs: {
-                const int v = ph.comp[st];
-                if (v == 0) break;
-                int gap = 1;
-                while (gap < 8 && ph.comp[(st + gap) & 15] == 0) ++gap;
-                const float dur = static_cast<float>(gap > 6 ? 6 : gap) * dur_step * 0.88f;
-                /* Warm left-hand chord root anchor on downbeats for Rhodes / Wurlitzer */
-                if (slot_start && is_keys && sl.n > 0) {
-                    int lh = sl.bass_midi;
-                    while (lh > 48) lh -= 12;
-                    while (lh < 36) lh += 12;
-                    if (sl.v[0] > lh + 3) {
-                        const float lh_dur = minf(static_cast<float>(sl.len) * dur_step * 0.85f, maxf(dur, 4.0f * dur_step));
-                        inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(lh),
-                            human(comp_vel * 0.90f), lh_dur, -0.22f, bright, 0.18f * e.wet, speaker,
+                    if (hit == 1) {
+                        const float dur = 4.5f * dur_step;
+                        float off_sec = 0.0f;
+                        if (sl.v[0] > lh + 3) {
+                            inst.trigger_note(ck, static_cast<float>(lh), human(comp_vel * 0.96f),
+                                minf(rem_dur, 6.0f * dur_step), -0.20f, bright, 0.18f * e.wet, speaker,
+                                when(base, rComp, st, 0.0f));
+                            off_sec = tight_roll;
+                        }
+                        for (int i = 0; i < sl.n; ++i) {
+                            const float v = comp_vel * (i == sl.n - 1 ? 1.04f : 0.84f);
+                            inst.trigger_note(ck, sl.v[i], human(v), minf(rem_dur, dur),
+                                -0.16f + 0.11f * i, minf(1.0f, bright + 0.08f), 0.18f * e.wet, speaker,
+                                when(base, rComp, st, off_sec + tight_roll * i));
+                        }
+                    } else if (hit == 2) {
+                        const float dur = 3.2f * dur_step;
+                        const int start_i = sl.n > 3 ? 1 : 0;
+                        if (st == 6) {
+                            inst.trigger_note(ck, static_cast<float>(lh5), human(comp_vel * 0.62f),
+                                dur, -0.16f, bright, 0.16f * e.wet, speaker, when(base, rComp, st, 0.0f));
+                        }
+                        for (int i = start_i; i < sl.n; ++i) {
+                            const float v = comp_vel * (st == 6 ? 0.84f : 0.72f);
+                            inst.trigger_note(ck, sl.v[i], human(v), minf(rem_dur, dur),
+                                -0.12f + 0.11f * i, minf(1.0f, bright + 0.10f), 0.18f * e.wet, speaker,
+                                when(base, rComp, st, tight_roll * (i - start_i)));
+                        }
+                    } else if (hit == 3) {
+                        const int n_top = sl.n - 1;
+                        const int note = (st == 3 || st == 4) ? lh5 : ((st == 14) ? sl.v[n_top] : sl.v[n_top >= 1 ? 1 : 0]);
+                        inst.trigger_note(ck, static_cast<float>(note), human(comp_vel * 0.58f),
+                            2.4f * dur_step, 0.12f, minf(1.0f, bright + 0.08f), 0.20f * e.wet, speaker,
                             when(base, rComp, st, 0.0f));
                     }
-                }
-                for (int i = 0; i < sl.n; ++i) {
-                    const float vel = comp_vel * (static_cast<float>(v) / 96.0f) * (i == sl.n - 1 ? 1.05f : 0.88f);
-                    inst.trigger_note(static_cast<InstrumentKind>(e.comp), sl.v[i], human(vel), dur, -0.22f + 0.13f * i, bright,
-                        0.20f * e.wet, speaker, when(base, rComp, st, 0.005f * (i + 1)));
                 }
                 break;
             }
@@ -2086,7 +2307,9 @@ private:
                 if (slot_start) {
                     inst.trigger_note(bk, sl.bass_midi, human(bv), static_cast<float>(sl.len > 10 ? 10 : sl.len) * dur_step, 0.0f, bright, 0.06f, speaker, when(base, rBass, st, 0.0f));
                 } else if (st == 10 && rg.chance(0.3f * en)) {
-                    const int fifth = sl.bass_midi + 7 <= 50 ? sl.bass_midi + 7 : sl.bass_midi - 5;
+                    const int fpc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
+                    int fifth = sl.bass_midi + pc(fpc - sl.bass_midi);
+                    if (fifth > 50) fifth -= 12;
                     inst.trigger_note(bk, static_cast<float>(fifth), human(bv * 0.7f), 3.0f * dur_step, 0.0f, bright, 0.06f, speaker, when(base, rBass, st, 0.0f));
                 }
             } else {
@@ -2094,12 +2317,19 @@ private:
                 if (kind != 0) {
                     int midi = sl.bass_midi;
                     float vel = bv;
-                    if (kind == 2) { midi = sl.bass_midi + 7 <= 50 ? sl.bass_midi + 7 : sl.bass_midi - 5; vel *= 0.8f; }
-                    else if (kind == 3) { midi = sl.bass_midi + 12 <= 52 ? sl.bass_midi + 12 : sl.bass_midi; vel *= 0.75f; }
+                    if (kind == 2) {
+                        const int fpc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
+                        midi = sl.bass_midi + pc(fpc - sl.bass_midi);
+                        if (midi > 50) midi -= 12;
+                        vel *= 0.8f;
+                    } else if (kind == 3) { midi = sl.bass_midi + 12 <= 52 ? sl.bass_midi + 12 : sl.bass_midi; vel *= 0.75f; }
                     else if (kind == 4) {
-                        /* Approach the next bass note from a step below or above. */
+                        /* Clean diatonic scale approach to the next bass note (never chromatic clash!). */
                         const int next = si + 1 < ph.n_slots ? ph.slots[si + 1].bass_midi : (next_ready_ ? ph_[1 - cur_].slots[0].bass_midi : sl.bass_midi);
-                        midi = next + (next >= sl.bass_midi ? -1 : 1) * (has(sl.scale, next - 1) || has(sl.scale, next + 1) ? 1 : 2);
+                        const int dir = next >= sl.bass_midi ? -1 : 1;
+                        if (has(sl.scale, next + dir)) midi = next + dir;
+                        else if (has(sl.scale, next + 2 * dir)) midi = next + 2 * dir;
+                        else midi = sl.bass_midi;
                         vel *= 0.7f;
                     }
                     int gap = 1;

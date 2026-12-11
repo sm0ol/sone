@@ -73,15 +73,22 @@ public:
     }
     void process(float &l, float &r) {
         float d = drive.next();
-        float lag =
-            2 + sr * .0014f *
-                    (1 + depth.next() * (.84f * slow.tick(1.37f, sr) + .16f * fast.tick(9.7f, sr)));
+        float w = depth.next();
         float x[] = {audio_input(l), audio_input(r)};
-        for (unsigned i = 0; i < 2; ++i) {
-            Channel &c = ch[i];
-            float y = convert(c, x[i], d);
-            x[i] = c.wow.read(lag);
-            c.wow.push(y);
+        if (w > 1e-4f) {
+            float lag =
+                2 + sr * .00045f *
+                        (1 + w * (.84f * slow.tick(1.1f, sr) + .16f * fast.tick(6.5f, sr)));
+            for (unsigned i = 0; i < 2; ++i) {
+                Channel &c = ch[i];
+                float y = convert(c, x[i], d);
+                x[i] = c.wow.read(lag);
+                c.wow.push(y);
+            }
+        } else {
+            for (unsigned i = 0; i < 2; ++i) {
+                x[i] = convert(ch[i], x[i], d);
+            }
         }
         pos = (pos + 1) & 31;
         bump.process(x[0], x[1]);
