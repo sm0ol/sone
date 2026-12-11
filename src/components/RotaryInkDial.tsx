@@ -33,12 +33,12 @@ const NEEDLE_INNER_R = 12;
 const TEXT_R = 60;
 const MAX_ANGLE_DEG = 130;
 const TICK_COUNT = 11;
-const DETENT_ANGLE_DEG = 5;
+const DETENT_ANGLE_DEG = 3.5;
 const BOTTOM_GAP_ANGLE_DEG = 145;
 const IOS_HOME_GUARD_PX = 32;
 const KNOB_HIT_RADIUS_SVG = 47;
 const KNOB_SWEEP_PX = 108;
-const CENTER_DETENT_HALF = 0.026;
+const CENTER_DETENT_HALF = 0.014;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -181,7 +181,7 @@ export function RotaryInkDial({
 }: RotaryInkDialProps) {
   const clampedValue = clamp(value, 0, 1);
   const [displayVal, setDisplayVal] = useState<number>(clampedValue);
-  const [isGrabbed, setIsGrabbed] = useState<boolean>(false);
+  const [isGrabbed, setIsGrabbed] = useState(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const targetValRef = useRef<number>(clampedValue);
@@ -355,17 +355,21 @@ export function RotaryInkDial({
 
     if (stepX === 0 && stepY === 0) return;
 
-    // Unified arc + horizontal knob physics:
-    // - Dragging horizontally right/left ALWAYS turns smoothly past +/-90 deg all the way to stops.
-    // - Curving downward along either rim (3->4:30 or 9->7:30) adds positive/negative tangential torque
-    //   via sin(theta), so tracing around the dial past +/-90 deg NEVER fights your thumb!
+    // Unified arc + horizontal + vertical DAW knob physics:
+    // - Dragging horizontally right/left always turns smoothly past +/-90 deg.
+    // - Dragging vertically up/down turns smoothly at 12 o'clock (DAW standard) AND follows
+    //   tangential rim motion past +/-90 deg via sin(theta).
     const currentThetaRad = ((drag.rawVal - 0.5) * 2 * MAX_ANGLE_DEG * Math.PI) / 180;
     const sinT = Math.sin(currentThetaRad);
     const absCosT = Math.abs(Math.cos(currentThetaRad));
     const horizontalWeight = 0.62 + 0.38 * absCosT;
-    const arcStepPx = stepX * horizontalWeight + stepY * sinT;
+    const verticalWeight = sinT - 0.65 * (1 - Math.abs(sinT));
+    const arcStepPx = stepX * horizontalWeight + stepY * verticalWeight;
 
-    drag.rawVal = clamp(drag.rawVal + arcStepPx / KNOB_SWEEP_PX, 0, 1);
+    // Ease into the center detent without snapping across a wide band.
+    const distance = Math.min(1, Math.abs(drag.rawVal - 0.5) / 0.09);
+    const response = 0.65 + 0.35 * distance;
+    drag.rawVal = clamp(drag.rawVal + response * arcStepPx / KNOB_SWEEP_PX, 0, 1);
 
     let nextVal = drag.rawVal;
     if (Math.abs(nextVal - 0.5) <= CENTER_DETENT_HALF) {
@@ -406,12 +410,15 @@ export function RotaryInkDial({
         event.clientX,
         event.clientY,
       );
-      if (dist >= 16 && Math.abs(rawTheta) <= BOTTOM_GAP_ANGLE_DEG) {
+      const renderedW = svgEl.getBoundingClientRect().width || VB_W;
+      const innerDeadzoneCssPx = (INNER_R / VB_W) * renderedW * 0.85;
+      if (dist >= innerDeadzoneCssPx && Math.abs(rawTheta) <= BOTTOM_GAP_ANGLE_DEG) {
         const snapped = snapTheta(rawTheta);
         startVal = thetaToValue(snapped);
         emitDragValue(startVal);
       }
     } else {
+      postNativeHaptic('prepare');
       postNativeHaptic('tick');
     }
 
@@ -507,22 +514,22 @@ export function RotaryInkDial({
     if (next !== null) {
       event.preventDefault();
       if (Math.abs(next - 0.5) <= 0.01) next = 0.5;
-      onChange(next);
+      emitDragValue(next);
     }
   };
 
-  const valueText =
-    clampedValue <= 0.04
-      ? leftLabel
-      : clampedValue >= 0.96
-        ? rightLabel
-        : `${Math.round((1 - clampedValue) * 100)}% ${leftLabel}, ${Math.round(clampedValue * 100)}% ${rightLabel}`;
+  const side = clampedValue < 0.5 ? leftLabel : rightLabel;
+  const distance = Math.abs(clampedValue - 0.5);
+  const valueText = distance < 0.02 ? 'Centered'
+    : distance >= 0.46 ? side
+    : distance < 0.2 ? `Slightly toward ${side}`
+    : `Toward ${side}`;
 
   return (
     <div
       className={`flex flex-col items-center gap-0.5 select-none ${className}`}
     >
-      <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-faint)]">
+      <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
         {label}
       </span>
 
@@ -692,7 +699,7 @@ export function RotaryInkDial({
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill="var(--ink-faint)"
-                  opacity={(0.62 - 0.32 * p).toFixed(3)}
+                  opacity={(0.82 - 0.52 * p).toFixed(3)}
                 >
                   {glyph.ch}
                 </text>
@@ -763,7 +770,7 @@ export function RotaryInkDial({
                   textAnchor="middle"
                   dominantBaseline="central"
                   fill="var(--ink-faint)"
-                  opacity={(0.62 - 0.32 * p).toFixed(3)}
+                  opacity={(0.82 - 0.52 * p).toFixed(3)}
                 >
                   {glyph.ch}
                 </text>

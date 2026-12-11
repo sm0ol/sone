@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { X } from 'lucide-react';
 import {
   Dialog,
@@ -140,9 +141,13 @@ export function LedgerSheet({
   standardBuildGoalSec = 1500,
   standardChainCount = 0,
 }: LedgerSheetProps) {
+  const [ledgerTab, setLedgerTab] = useState<'seals' | 'log'>('seals');
+  const [showAllRows, setShowAllRows] = useState(false);
+
   const completed = stats.completedSessions;
   const totalCompleted = completed.length;
   const isSpecimenMode = totalCompleted === 0;
+  const visibleRows = showAllRows ? completed : completed.slice(0, 12);
 
   const buildProgress = Math.max(
     0,
@@ -171,7 +176,7 @@ export function LedgerSheet({
       {/* Quiet 3-Metric Hairline Summary Strip */}
       <div className="grid grid-cols-3 border border-[var(--rule)] rounded-[2px] divide-x divide-[var(--rule)] bg-[var(--paper-elevated)]/70">
         <div className="p-3.5 flex flex-col gap-0.5">
-          <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+          <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-faint)]">
             Today
           </span>
           <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
@@ -180,7 +185,7 @@ export function LedgerSheet({
         </div>
 
         <div className="p-3.5 flex flex-col gap-0.5">
-          <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+          <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-faint)]">
             7 Days
           </span>
           <span className="font-mono-tech text-lg font-bold text-[var(--ink)]">
@@ -189,7 +194,7 @@ export function LedgerSheet({
         </div>
 
         <div className="p-3.5 flex flex-col gap-0.5">
-          <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+          <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-faint)]">
             Seals
           </span>
           <div className="flex items-baseline gap-2 flex-wrap">
@@ -197,7 +202,7 @@ export function LedgerSheet({
               {totalCompleted}
             </span>
             {stats.streakDays > 0 ? (
-              <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-muted)]">
+              <span className="font-mono-tech text-xs text-[var(--ink-muted)]">
                 {stats.streakDays}d streak
               </span>
             ) : null}
@@ -208,7 +213,7 @@ export function LedgerSheet({
       {/* Live Standard Seal Build-Up Progress (forest-pine open-ended listening charge) */}
       {standardBuildSec > 0 ? (
         <div className="rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-3.5 py-2.5 flex flex-col gap-2">
-          <div className="flex items-baseline justify-between gap-2 font-mono-tech text-[0.6875rem]">
+          <div className="flex items-baseline justify-between gap-2 font-mono-tech text-xs">
             <span className="text-[var(--accent)]">
               Building Standard Seal ({nextTierLabel})
             </span>
@@ -225,71 +230,110 @@ export function LedgerSheet({
         </div>
       ) : null}
 
-      {/* Collected Acoustic Seals Gallery (or Specimen Preview when 0 real sessions) */}
+      {/* Collected Acoustic Seals Gallery / Session Log (or Specimen Preview when 0 real sessions) */}
       <section aria-label="Collected Acoustic Seals" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.1em] text-[var(--ink-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-muted)]">
             {isSpecimenMode
-              ? 'SPECIMEN SEALS — Forest Standard & Rust Pomodoro'
-              : 'Collected Acoustic Seals'}
+              ? 'Specimen Seals'
+              : ledgerTab === 'seals'
+                ? 'Collected Acoustic Seals'
+                : 'Session Log'}
           </span>
-          {!isSpecimenMode ? (
-            <div className="flex items-baseline gap-3 font-mono-tech text-[0.65rem]">
-              {stats.completedStandard > 0 ? (
-                <span className="text-[var(--accent)]">
-                  {stats.completedStandard} Standard
-                </span>
-              ) : null}
-              {stats.completedPomodoros > 0 ? (
-                <span className="text-[var(--rust)]">
-                  {stats.completedPomodoros}{' '}
-                  {stats.completedPomodoros === 1 ? 'Pomodoro' : 'Pomodoros'}
-                </span>
-              ) : null}
+
+          {isSpecimenMode ? (
+            <span className="font-display italic text-[13px] text-[var(--ink-faint)]">
+              Pine for focus blocks, vermilion for Pomodoros
+            </span>
+          ) : (
+            <div className="flex items-center gap-3">
+              <div className="hidden sm:flex items-baseline gap-2.5 font-mono-tech text-xs">
+                {stats.completedStandard > 0 ? (
+                  <span className="text-[var(--accent)]">
+                    {stats.completedStandard} Standard
+                  </span>
+                ) : null}
+                {stats.completedPomodoros > 0 ? (
+                  <span className="text-[var(--vermilion)]">
+                    {stats.completedPomodoros}{' '}
+                    {stats.completedPomodoros === 1 ? 'Pomodoro' : 'Pomodoros'}
+                  </span>
+                ) : null}
+              </div>
+              <div
+                role="tablist"
+                aria-label="Ledger View"
+                className="inline-flex items-center rounded-[2px] border border-[var(--rule)] overflow-hidden"
+              >
+                {(['seals', 'log'] as const).map((tab) => {
+                  const active = ledgerTab === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setLedgerTab(tab)}
+                      className={`appearance-none px-2.5 py-1 border-0 font-mono-tech text-xs uppercase tracking-[0.08em] cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[var(--accent)] text-[var(--paper)] font-bold'
+                          : 'bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      {tab === 'seals' ? 'Seals' : 'Log'}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          ) : null}
+          )}
         </div>
 
         {isSpecimenMode ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {SPECIMEN_SEALS.map((specimen) => {
-              const isPomodoro = specimen.timerMode === 'pomodoro';
-              return (
-                <div
-                  key={specimen.id}
-                  className="rounded-[2px] border border-dashed border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-3 py-4 flex flex-col items-center text-center gap-2.5"
-                >
-                  <InkStamp
-                    seed={specimen.seed}
-                    waveSignature={specimen.waveSignature}
-                    mode={specimen.mode}
-                    durationSec={specimen.durationSec}
-                    timerMode={specimen.timerMode}
-                    cycleNumber={specimen.cycleNumber}
-                    size={54}
-                  />
-                  <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
-                    <span className="font-display text-base leading-tight text-[var(--ink)]">
-                      {MODE_META[specimen.mode].name}
-                    </span>
-                    <span
-                      className={`font-mono-tech text-[0.65rem] ${
-                        isPomodoro
-                          ? 'text-[var(--rust)]'
-                          : 'text-[var(--accent)]'
-                      }`}
-                    >
-                      {specimen.subtitle}
-                    </span>
-                    <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
-                      Specimen {String(specimen.cycleNumber).padStart(2, '0')}
-                    </span>
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {SPECIMEN_SEALS.map((specimen) => {
+                const isPomodoro = specimen.timerMode === 'pomodoro';
+                return (
+                  <div
+                    key={specimen.id}
+                    className="rounded-[2px] border border-dashed border-[var(--rule)] bg-[var(--paper-elevated)]/55 px-3 py-4 flex flex-col items-center text-center gap-2.5"
+                  >
+                    <InkStamp
+                      seed={specimen.seed}
+                      waveSignature={specimen.waveSignature}
+                      mode={specimen.mode}
+                      durationSec={specimen.durationSec}
+                      timerMode={specimen.timerMode}
+                      cycleNumber={specimen.cycleNumber}
+                      size={54}
+                    />
+                    <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
+                      <span className="font-display text-base leading-tight text-[var(--ink)]">
+                        {MODE_META[specimen.mode].name}
+                      </span>
+                      <span
+                        className={`font-mono-tech text-xs ${
+                          isPomodoro
+                            ? 'text-[var(--vermilion)]'
+                            : 'text-[var(--accent)]'
+                        }`}
+                      >
+                        {specimen.subtitle}
+                      </span>
+                      <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
+                        Specimen {String(specimen.cycleNumber).padStart(2, '0')}
+                      </span>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
+                );
+              })}
+            </div>
+            <p className="m-0 border-t border-b border-[var(--rule)] py-4 text-center font-display italic text-[14px] text-[var(--ink-muted)] leading-relaxed">
+              Every 25 minutes of open listening presses a pine seal (Tier I to Tier III). Every completed Pomodoro presses a vermilion seal etched with that session&apos;s wave.
+            </p>
+          </>
+        ) : ledgerTab === 'seals' ? (
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
             {completed.map((session, idx) => {
               const mins = Math.max(1, Math.round(session.durationSec / 60));
@@ -315,15 +359,15 @@ export function LedgerSheet({
                       {MODE_META[session.mode].name}
                     </span>
                     <span
-                      className={`font-mono-tech text-[0.65rem] ${
+                      className={`font-mono-tech text-xs ${
                         isPomodoro
-                          ? 'text-[var(--rust)]'
+                          ? 'text-[var(--vermilion)]'
                           : 'text-[var(--accent)]'
                       }`}
                     >
                       {mins}m
                     </span>
-                    <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
+                    <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                       {formatShortDate(session.endedAt || session.startedAt)}
                     </span>
                   </div>
@@ -331,213 +375,197 @@ export function LedgerSheet({
               );
             })}
           </div>
-        )}
-      </section>
-
-      {/* Vintage Ledger Table */}
-      <section aria-label="Session History Table" className="flex flex-col gap-2">
-        <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-          Ledger Entries
-        </span>
-
-        {isSpecimenMode ? (
-          <div className="border-t border-b border-[var(--ink)] py-5 text-center font-mono-tech text-xs text-[var(--ink-faint)] leading-relaxed">
-            Every 25 minutes of open-ended listening builds a Forest Standard seal (growing from Tier I to Tier III), and every Pomodoro block presses a Vermilion square seal.
-          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="border-t border-b border-[var(--ink)] font-mono-tech text-[0.6875rem] uppercase tracking-[0.08em] text-[var(--ink-muted)]">
-                  <th className="py-2 pr-3 font-normal">Mode</th>
-                  <th className="py-2 px-3 font-normal">Seal</th>
-                  <th className="py-2 px-3 font-normal text-right">Duration</th>
-                  <th className="py-2 pl-3 font-normal text-right">Recorded</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--rule)]">
-                {completed.map((session, idx) => {
-                  const mins = Math.max(1, Math.round(session.durationSec / 60));
-                  const isPomodoro = session.timerMode === 'pomodoro';
-                  const sealTypeLabel = isPomodoro
-                    ? 'Pomodoro'
-                    : session.timerMode === 'infinite'
-                      ? 'Continuous'
-                      : 'Standard';
-                  return (
-                    <tr key={session.id ?? `row-${session.endedAt}-${idx}`}>
-                      <td className="py-2 pr-3 font-display text-base text-[var(--ink)]">
-                        {MODE_META[session.mode].name}
-                      </td>
-                      <td className="py-2 px-3 font-mono-tech text-xs">
-                        <span
-                          className={
-                            isPomodoro
-                              ? 'text-[var(--rust)]'
-                              : 'text-[var(--accent)]'
-                          }
-                        >
-                          {sealTypeLabel}
-                        </span>
-                      </td>
-                      <td className="py-2 px-3 font-mono-tech text-xs font-bold text-[var(--ink)] text-right">
-                        {mins} min
-                      </td>
-                      <td className="py-2 pl-3 font-mono-tech text-xs text-[var(--ink-faint)] text-right whitespace-nowrap">
-                        {formatLedgerTimestamp(
-                          session.endedAt || session.startedAt,
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="flex flex-col gap-2">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left">
+                <thead>
+                  <tr className="border-t border-b border-[var(--ink)] font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                    <th className="py-2 pr-3 font-normal">Mode</th>
+                    <th className="py-2 px-3 font-normal">Seal</th>
+                    <th className="py-2 px-3 font-normal text-right">Duration</th>
+                    <th className="py-2 pl-3 font-normal text-right">Recorded</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--rule)]">
+                  {visibleRows.map((session, idx) => {
+                    const mins = Math.max(1, Math.round(session.durationSec / 60));
+                    const isPomodoro = session.timerMode === 'pomodoro';
+                    const sealTypeLabel = isPomodoro
+                      ? 'Pomodoro'
+                      : session.timerMode === 'infinite'
+                        ? 'Continuous'
+                        : 'Standard';
+                    return (
+                      <tr key={session.id ?? `row-${session.endedAt}-${idx}`}>
+                        <td className="py-2 pr-3 font-display text-base text-[var(--ink)]">
+                          {MODE_META[session.mode].name}
+                        </td>
+                        <td className="py-2 px-3 font-mono-tech text-xs">
+                          <span
+                            className={
+                              isPomodoro
+                                ? 'text-[var(--vermilion)]'
+                                : 'text-[var(--accent)]'
+                            }
+                          >
+                            {sealTypeLabel}
+                          </span>
+                        </td>
+                        <td className="py-2 px-3 font-mono-tech text-xs font-bold text-[var(--ink)] text-right">
+                          {mins} min
+                        </td>
+                        <td className="py-2 pl-3 font-mono-tech text-xs text-[var(--ink-faint)] text-right whitespace-nowrap">
+                          {formatLedgerTimestamp(
+                            session.endedAt || session.startedAt,
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {completed.length > 12 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllRows((prev) => !prev)}
+                className="self-center appearance-none bg-transparent border-0 pt-1 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] underline underline-offset-4 cursor-pointer"
+              >
+                {showAllRows ? 'Show recent 12' : `Show all ${completed.length} entries`}
+              </button>
+            ) : null}
           </div>
         )}
       </section>
 
-      {/* Quiet Listening Archive & Lifetime Statistics */}
-      <TaperedRule />
+      {/* Quiet Listening Archive & Lifetime Statistics (shown once user has listening history) */}
+      {stats.allTimeMinutes > 0 ? (
+        <>
+          <TaperedRule />
 
-      <section aria-label="Listening Archive Statistics" className="flex flex-col gap-4">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-            Listening Archive
-          </span>
-          <span className="font-mono-tech text-[0.65rem] text-[var(--ink-faint)]">
-            All-time on this device
-          </span>
-        </div>
+          <section aria-label="Listening Archive Statistics" className="flex flex-col gap-4">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+                Listening Archive
+              </span>
+              <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
+                All-time on this device
+              </span>
+            </div>
 
-        {/* 6-Cell Hairline Metric Ledger */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 border border-[var(--rule)] rounded-[2px] bg-[var(--paper-elevated)]/55">
-          <div className="p-3 flex flex-col gap-0.5 border-b border-r border-[var(--rule)]">
-            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
-              Total Listened
-            </span>
-            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
-              {formatDurationCompact(stats.allTimeMinutes)}
-            </span>
-          </div>
-
-          <div className="p-3 flex flex-col gap-0.5 border-b sm:border-r border-[var(--rule)]">
-            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
-              Standard Seals
-            </span>
-            <span className="font-mono-tech text-sm font-bold text-[var(--accent)]">
-              {stats.completedStandard}
-            </span>
-          </div>
-
-          <div className="p-3 flex flex-col gap-0.5 border-b border-r sm:border-r-0 border-[var(--rule)]">
-            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
-              Pomodoros
-            </span>
-            <span className="font-mono-tech text-sm font-bold text-[var(--rust)]">
-              {stats.completedPomodoros}
-            </span>
-          </div>
-
-          <div className="p-3 flex flex-col gap-0.5 border-b sm:border-b-0 sm:border-r border-[var(--rule)]">
-            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
-              Longest Stretch
-            </span>
-            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
-              {formatDurationCompact(stats.longestSessionMinutes)}
-            </span>
-          </div>
-
-          <div className="p-3 flex flex-col gap-0.5 border-r border-[var(--rule)]">
-            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
-              Best Streak
-            </span>
-            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
-              {stats.bestStreakDays} {stats.bestStreakDays === 1 ? 'day' : 'days'}
-            </span>
-          </div>
-
-          <div className="p-3 flex flex-col gap-0.5">
-            <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.09em] text-[var(--ink-faint)]">
-              Active Days
-            </span>
-            <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
-              {stats.activeDaysCount}
-              {stats.stretchesCount > 0 ? (
-                <span className="font-normal text-[0.6875rem] text-[var(--ink-faint)] ml-1.5">
-                  ({stats.stretchesCount} plays)
+            {/* 4-Cell Hairline Metric Ledger */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 border border-[var(--rule)] rounded-[2px] bg-[var(--paper-elevated)]/55">
+              <div className="p-3 flex flex-col gap-0.5 border-b sm:border-b-0 border-r border-[var(--rule)]">
+                <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+                  Total Listened
                 </span>
-              ) : null}
-            </span>
-          </div>
-        </div>
+                <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+                  {formatDurationCompact(stats.allTimeMinutes)}
+                </span>
+              </div>
 
-        {/* Mode Listening Breakdown */}
-        <div className="flex flex-col gap-2">
-          <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
-            Time by Mode
-          </span>
-          <div className="flex flex-col gap-2">
-            {MODE_ORDER.map((modeId) => {
-              const mins = stats.allTimeByModeMin[modeId] ?? 0;
-              const pct = mins > 0 ? Math.max(4, (mins / maxModeMinutes) * 100) : 0;
-              return (
-                <div
-                  key={modeId}
-                  className="grid grid-cols-[62px_1fr_52px] items-center gap-3 font-mono-tech text-xs"
-                >
-                  <span className="font-display text-[15px] leading-none text-[var(--ink)]">
-                    {MODE_META[modeId].name}
-                  </span>
-                  <div className="h-[3px] w-full bg-[var(--rule)] overflow-hidden">
-                    <div
-                      className="h-full bg-[var(--accent)] transition-[width] duration-300"
-                      style={{ width: `${pct.toFixed(1)}%` }}
-                    />
-                  </div>
-                  <span className="text-right text-[0.7rem] text-[var(--ink-muted)]">
-                    {formatDurationCompact(mins)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+              <div className="p-3 flex flex-col gap-0.5 border-b sm:border-b-0 sm:border-r border-[var(--rule)]">
+                <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+                  Longest Stretch
+                </span>
+                <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+                  {formatDurationCompact(stats.longestSessionMinutes)}
+                </span>
+              </div>
 
-        {/* Circadian Sky Breakdown */}
-        <div className="flex flex-col gap-2">
-          <span className="font-mono-tech text-[0.625rem] uppercase tracking-[0.1em] text-[var(--ink-faint)]">
-            Time by Sky
-          </span>
-          <div className="grid grid-cols-4 border border-[var(--rule)] rounded-[2px] divide-x divide-[var(--rule)] bg-[var(--paper-elevated)]/45">
-            {SKY_ORDER.map((sky) => {
-              const mins = stats.allTimeBySkyMin[sky] ?? 0;
-              const share =
-                totalSkyMinutes > 0
-                  ? Math.round((mins / totalSkyMinutes) * 100)
-                  : 0;
-              return (
-                <div
-                  key={sky}
-                  className="px-2 py-2.5 flex flex-col items-center text-center gap-0.5"
-                >
-                  <span className="font-mono-tech text-[0.625rem] text-[var(--ink-faint)]">
-                    {sky}
-                  </span>
-                  <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
-                    {formatDurationCompact(mins)}
-                  </span>
-                  {share > 0 ? (
-                    <span className="font-mono-tech text-[0.6rem] text-[var(--ink-faint)]">
-                      {share}%
+              <div className="p-3 flex flex-col gap-0.5 border-r border-[var(--rule)]">
+                <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+                  Best Streak
+                </span>
+                <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+                  {stats.bestStreakDays} {stats.bestStreakDays === 1 ? 'day' : 'days'}
+                </span>
+              </div>
+
+              <div className="p-3 flex flex-col gap-0.5">
+                <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-faint)]">
+                  Active Days
+                </span>
+                <span className="font-mono-tech text-sm font-bold text-[var(--ink)]">
+                  {stats.activeDaysCount}
+                  {stats.stretchesCount > 0 ? (
+                    <span className="font-normal text-xs text-[var(--ink-faint)] ml-1.5">
+                      ({stats.stretchesCount} plays)
                     </span>
                   ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+                </span>
+              </div>
+            </div>
+
+            {/* Mode Listening Breakdown */}
+            <div className="flex flex-col gap-2">
+              <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+                Time by Mode
+              </span>
+              <div className="flex flex-col gap-2">
+                {MODE_ORDER.map((modeId) => {
+                  const mins = stats.allTimeByModeMin[modeId] ?? 0;
+                  const pct = mins > 0 ? Math.max(4, (mins / maxModeMinutes) * 100) : 0;
+                  return (
+                    <div
+                      key={modeId}
+                      className="grid grid-cols-[62px_1fr_52px] items-center gap-3 font-mono-tech text-xs"
+                    >
+                      <span className="font-display text-[15px] leading-none text-[var(--ink)]">
+                        {MODE_META[modeId].name}
+                      </span>
+                      <div className="h-[3px] w-full bg-[var(--rule)] overflow-hidden">
+                        <div
+                          className="h-full bg-[var(--accent)] transition-[width] duration-300"
+                          style={{ width: `${pct.toFixed(1)}%` }}
+                        />
+                      </div>
+                      <span className="text-right text-xs text-[var(--ink-muted)]">
+                        {formatDurationCompact(mins)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Circadian Sky Breakdown */}
+            <div className="flex flex-col gap-2">
+              <span className="font-mono-tech text-xs uppercase tracking-[0.1em] text-[var(--ink-faint)]">
+                Time by Sky
+              </span>
+              <div className="grid grid-cols-4 border border-[var(--rule)] rounded-[2px] divide-x divide-[var(--rule)] bg-[var(--paper-elevated)]/45">
+                {SKY_ORDER.map((sky) => {
+                  const mins = stats.allTimeBySkyMin[sky] ?? 0;
+                  const share =
+                    totalSkyMinutes > 0
+                      ? Math.round((mins / totalSkyMinutes) * 100)
+                      : 0;
+                  return (
+                    <div
+                      key={sky}
+                      className="px-2 py-2.5 flex flex-col items-center text-center gap-0.5"
+                    >
+                      <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
+                        {sky}
+                      </span>
+                      <span className="font-mono-tech text-xs font-bold text-[var(--ink)]">
+                        {formatDurationCompact(mins)}
+                      </span>
+                      {share > 0 ? (
+                        <span className="font-mono-tech text-[0.6rem] text-[var(--ink-faint)]">
+                          {share}%
+                        </span>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        </>
+      ) : null}
     </>
   );
 
@@ -575,7 +603,7 @@ export function LedgerSheet({
             <DialogTitle className="ink-multiply font-display text-[24px] font-normal text-[var(--ink)] leading-tight m-0">
               Session Ledger
             </DialogTitle>
-            <DialogDescription className="font-mono-tech text-xs text-[var(--ink-muted)] mt-0">
+            <DialogDescription className="font-display italic text-[14px] text-[var(--ink-muted)] mt-0">
               Collected acoustic seals and listening archive.
             </DialogDescription>
           </div>

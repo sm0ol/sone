@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react';
 import { SEO_ROUTES, type SeoRouteDef } from '../routes/seoRoutes';
+import { TaperedRule } from './CottonPaperCanvas';
 
 export interface FieldNoteFooterProps {
   route: SeoRouteDef;
@@ -23,16 +24,30 @@ function handleSpaNavigation(
   }
 }
 
+function selectRelatedRoutes(current: SeoRouteDef): SeoRouteDef[] {
+  const idx = SEO_ROUTES.findIndex((r) => r.slug === current.slug);
+  const others = SEO_ROUTES.filter((r) => r.slug !== current.slug);
+  if (idx < 0 || others.length <= 4) return others.slice(0, 4);
+  const picked: SeoRouteDef[] = [];
+  for (let offset = 1; offset <= 4; offset += 1) {
+    picked.push(others[(idx + offset - 1) % others.length]);
+  }
+  return picked;
+}
+
 export function FieldNoteFooter({ route, onNavigate }: FieldNoteFooterProps) {
+  const related = selectRelatedRoutes(route);
+
   return (
     <section
       aria-label={route.heading}
-      className="relative z-10 w-full max-w-[780px] mx-auto px-5 sm:px-8 pt-10 pb-16"
+      className="relative z-10 w-full max-w-[780px] mx-auto px-5 sm:px-8 pt-6 pb-16"
     >
       <div className="max-w-[580px] mx-auto">
-        <div className="flex items-baseline justify-between gap-4 font-mono-tech text-[0.7rem] tracking-[0.08em] text-[var(--ink-faint)] mb-2.5">
+        <TaperedRule className="mb-8" />
+
+        <div className="font-mono-tech text-xs tracking-[0.08em] text-[var(--ink-faint)] mb-2.5">
           <span>Field note</span>
-          <span>{`sone.audio${route.slug}`}</span>
         </div>
 
         <h2 className="font-display text-[1.55rem] font-normal text-[var(--ink)] leading-snug mb-3 mt-0 ink-multiply">
@@ -53,7 +68,7 @@ export function FieldNoteFooter({ route, onNavigate }: FieldNoteFooterProps) {
             {route.faq.map((entry) => (
               <details
                 key={entry.question}
-                className="group border-b border-[var(--rule)]/50 py-3"
+                className="group border-b border-[var(--rule)] py-3"
               >
                 <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer flex items-baseline justify-between gap-4 select-none">
                   <span className="font-display text-[1.1rem] leading-snug text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">
@@ -82,34 +97,26 @@ export function FieldNoteFooter({ route, onNavigate }: FieldNoteFooterProps) {
         ) : null}
 
         <nav
-          aria-label="Presets and about"
+          aria-label="Related soundscapes"
           className="flex flex-wrap gap-x-5 gap-y-2.5 mt-8 font-mono-tech text-xs"
         >
-          {SEO_ROUTES.map((item) => {
-            const isActive = item.slug === route.slug;
-            return (
-              <a
-                key={item.slug}
-                href={item.slug}
-                aria-current={isActive ? 'page' : undefined}
-                onClick={(e) => handleSpaNavigation(e, item.slug, onNavigate)}
-                className={
-                  isActive
-                    ? 'text-[var(--accent)] underline decoration-[var(--accent)] underline-offset-4 transition-colors'
-                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)] underline-offset-4 hover:underline transition-colors'
-                }
-              >
-                {item.shortLabel}
-              </a>
-            );
-          })}
+          {related.map((item) => (
+            <a
+              key={item.slug}
+              href={item.slug}
+              onClick={(e) => handleSpaNavigation(e, item.slug, onNavigate)}
+              className="text-[var(--ink-muted)] hover:text-[var(--ink)] underline-offset-4 hover:underline transition-colors"
+            >
+              {item.shortLabel}
+            </a>
+          ))}
 
           <a
             href="/about"
             onClick={(e) => handleSpaNavigation(e, '/about', onNavigate)}
-            className="text-[var(--ink-muted)] hover:text-[var(--ink)] underline-offset-4 hover:underline transition-colors"
+            className="text-[var(--accent)] hover:text-[var(--ink)] underline underline-offset-4 transition-colors"
           >
-            About Sone
+            All soundscapes &amp; About
           </a>
         </nav>
       </div>

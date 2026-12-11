@@ -30,20 +30,31 @@ struct SoneWidgetProvider: TimelineProvider {
             entries.append(SoneWidgetEntry(date: endDate.addingTimeInterval(1.0), snapshot: settled))
         }
 
-        // Schedule circadian palette transitions every 2 hours across the next 16 hours
-        for step in 1...8 {
-            if let future = cal.date(byAdding: .hour, value: step * 2, to: now) {
-                let futureSnap: SoneWidgetSnapshot
-                if let endDate = liveSnapshot.activeCountdownTarget, future >= endDate {
-                    var settled = liveSnapshot
-                    settled.timerRunning = false
-                    settled.timerEndDate = nil
-                    futureSnap = settled
-                } else {
-                    futureSnap = liveSnapshot
+        // Schedule exact circadian phase boundary transitions (5:00 Dawn, 8:00 Daylight, 17:00 Golden, 20:00 Moonlit)
+        let boundaryHours = [5, 8, 17, 20]
+        var boundaryDates: [Date] = []
+        for dayOffset in 0...1 {
+            guard let baseDay = cal.date(byAdding: .day, value: dayOffset, to: cal.startOfDay(for: now)) else { continue }
+            for hour in boundaryHours {
+                if let boundary = cal.date(bySettingHour: hour, minute: 0, second: 0, of: baseDay),
+                   boundary > now.addingTimeInterval(60),
+                   boundary <= now.addingTimeInterval(24 * 3600) {
+                    boundaryDates.append(boundary)
                 }
-                entries.append(SoneWidgetEntry(date: future, snapshot: futureSnap))
             }
+        }
+
+        for future in boundaryDates {
+            var futureSnap = liveSnapshot
+            // Clear stale app-pushed sky override once a new solar boundary arrives
+            futureSnap.paperBase = nil
+            futureSnap.skyPhase = nil
+            futureSnap.isDarkSky = nil
+            if let endDate = liveSnapshot.activeCountdownTarget, future >= endDate {
+                futureSnap.timerRunning = false
+                futureSnap.timerEndDate = nil
+            }
+            entries.append(SoneWidgetEntry(date: future, snapshot: futureSnap))
         }
 
         entries.sort { $0.date < $1.date }
@@ -77,29 +88,56 @@ private struct SoneCircadianPalette {
     let fiberDark: Color
     let fiberLight: Color
 
+    static func resolve(date: Date, snapshot: SoneWidgetSnapshot) -> SoneCircadianPalette {
+        let base = forDate(date)
+        // Prefer the app's live solar sky if synced recently (within 45 minutes)
+        if let paperHex = snapshot.paperBase,
+           let skyPhase = snapshot.skyPhase,
+           !paperHex.isEmpty,
+           abs(date.timeIntervalSince(snapshot.updatedAt)) < 45 * 60 {
+            let dark = snapshot.isDarkSky ?? base.isDark
+            let ref = dark ? moonlit : base
+            return SoneCircadianPalette(
+                label: skyPhase,
+                isDark: dark,
+                paper: Color(soneHex: paperHex),
+                ink: snapshot.inkHex.map { Color(soneHex: $0) } ?? ref.ink,
+                accent: snapshot.accentHex.map { Color(soneHex: $0) } ?? ref.accent,
+                rust: snapshot.rustHex.map { Color(soneHex: $0) } ?? ref.rust,
+                beamLight: ref.beamLight,
+                beamShade: ref.beamShade,
+                fiberDark: ref.fiberDark,
+                fiberLight: ref.fiberLight
+            )
+        }
+        return base
+    }
+
+    private static let moonlit = SoneCircadianPalette(
+        label: "Moonlit",
+        isDark: true,
+        paper: Color(soneHex: "#7E8898"),
+        ink: Color(soneHex: "#111318"),
+        accent: Color(soneHex: "#032016"),
+        rust: Color(soneHex: "#390E08"),
+        beamLight: Color(red: 0.839, green: 0.894, blue: 0.973).opacity(0.32),
+        beamShade: Color(red: 0.145, green: 0.180, blue: 0.245).opacity(0.28),
+        fiberDark: Color(red: 0.067, green: 0.086, blue: 0.122).opacity(0.065),
+        fiberLight: Color(red: 0.886, green: 0.925, blue: 0.980).opacity(0.14)
+    )
+
     static func forDate(_ date: Date) -> SoneCircadianPalette {
         let hour = Calendar.current.component(.hour, from: date)
         if hour >= 20 || hour < 5 {
-            return SoneCircadianPalette(
-                label: "Moonlit",
-                isDark: true,
-                paper: Color(red: 0.549, green: 0.588, blue: 0.651),
-                ink: Color(red: 0.086, green: 0.094, blue: 0.114),
-                accent: Color(red: 0.094, green: 0.227, blue: 0.173),
-                rust: Color(red: 0.490, green: 0.188, blue: 0.102),
-                beamLight: Color(red: 0.839, green: 0.894, blue: 0.973).opacity(0.36),
-                beamShade: Color(red: 0.173, green: 0.212, blue: 0.282).opacity(0.28),
-                fiberDark: Color(red: 0.078, green: 0.102, blue: 0.141).opacity(0.065),
-                fiberLight: Color(red: 0.886, green: 0.925, blue: 0.980).opacity(0.16)
-            )
+            return moonlit
         } else if hour >= 5 && hour < 8 {
             return SoneCircadianPalette(
                 label: "Dawn",
                 isDark: false,
-                paper: Color(red: 0.914, green: 0.847, blue: 0.745),
-                ink: Color(red: 0.149, green: 0.141, blue: 0.125),
-                accent: Color(red: 0.165, green: 0.294, blue: 0.227),
-                rust: Color(red: 0.620, green: 0.267, blue: 0.157),
+                paper: Color(soneHex: "#E9D8BE"),
+                ink: Color(soneHex: "#262420"),
+                accent: Color(soneHex: "#2A4B3A"),
+                rust: Color(soneHex: "#9E4428"),
                 beamLight: Color(red: 1.0, green: 0.839, blue: 0.682).opacity(0.42),
                 beamShade: Color(red: 0.690, green: 0.525, blue: 0.400).opacity(0.20),
                 fiberDark: Color(red: 0.361, green: 0.267, blue: 0.188).opacity(0.06),
@@ -109,10 +147,10 @@ private struct SoneCircadianPalette {
             return SoneCircadianPalette(
                 label: "Golden",
                 isDark: false,
-                paper: Color(red: 0.922, green: 0.855, blue: 0.757),
-                ink: Color(red: 0.149, green: 0.141, blue: 0.125),
-                accent: Color(red: 0.165, green: 0.294, blue: 0.227),
-                rust: Color(red: 0.620, green: 0.267, blue: 0.157),
+                paper: Color(soneHex: "#EBDAC1"),
+                ink: Color(soneHex: "#262420"),
+                accent: Color(soneHex: "#2A4B3A"),
+                rust: Color(soneHex: "#9E4428"),
                 beamLight: Color(red: 1.0, green: 0.871, blue: 0.635).opacity(0.46),
                 beamShade: Color(red: 0.643, green: 0.494, blue: 0.322).opacity(0.22),
                 fiberDark: Color(red: 0.361, green: 0.275, blue: 0.173).opacity(0.06),
@@ -122,10 +160,10 @@ private struct SoneCircadianPalette {
             return SoneCircadianPalette(
                 label: "Daylight",
                 isDark: false,
-                paper: Color(red: 0.945, green: 0.929, blue: 0.894),
-                ink: Color(red: 0.149, green: 0.141, blue: 0.125),
-                accent: Color(red: 0.165, green: 0.294, blue: 0.227),
-                rust: Color(red: 0.620, green: 0.267, blue: 0.157),
+                paper: Color(soneHex: "#F1EDE4"),
+                ink: Color(soneHex: "#262420"),
+                accent: Color(soneHex: "#2A4B3A"),
+                rust: Color(soneHex: "#9E4428"),
                 beamLight: Color(red: 1.0, green: 0.973, blue: 0.910).opacity(0.50),
                 beamShade: Color(red: 0.855, green: 0.808, blue: 0.722).opacity(0.22),
                 fiberDark: Color(red: 0.329, green: 0.282, blue: 0.220).opacity(0.055),
@@ -170,13 +208,16 @@ private struct SonePlayCircleSeal: View {
 
 private struct SoneWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
     let date: Date
     let snapshot: SoneWidgetSnapshot
 
     var body: some View {
-        let palette = SoneCircadianPalette.forDate(date)
+        let palette = SoneCircadianPalette.resolve(date: date, snapshot: snapshot)
         let activeCycles = soneWaveCycles(for: snapshot.mode)
-        let countdownEnd = snapshot.activeCountdownTarget
+        let now = Date()
+        let countdownEnd = snapshot.activeCountdownTarget.flatMap { $0 > now ? $0 : nil }
+        let isAccented = renderingMode == .accented
 
         switch family {
         case .accessoryCircular:
@@ -185,13 +226,13 @@ private struct SoneWidgetEntryView: View {
                 SoneEmblemMark(ink: .primary, accent: .primary, rust: .primary, cycles: activeCycles)
                     .padding(5)
             }
-            .widgetURL(URL(string: "sone-action://toggle"))
+            .widgetURL(snapshot.playbackActionURL)
             .containerBackground(.clear, for: .widget)
 
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
-                    Image(systemName: snapshot.isPlaying ? "pause.fill" : "waveform.path")
+                    Image(systemName: "waveform.path")
                         .font(.system(size: 10.5, weight: .semibold))
                     Text("Sone")
                         .font(SoneWidgetFont.serif(14, weight: .semibold))
@@ -203,11 +244,12 @@ private struct SoneWidgetEntryView: View {
                     cycles: activeCycles,
                     isPlaying: snapshot.isPlaying,
                     primaryColor: .primary,
-                    secondaryColor: .primary
+                    secondaryColor: .primary,
+                    showBlurHalo: false
                 )
                 .frame(height: 14)
                 if let endDate = countdownEnd {
-                    Text(endDate, style: .timer)
+                    Text(timerInterval: now...endDate, countsDown: true)
                         .font(SoneWidgetFont.mono(10.5, bold: true))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -229,26 +271,27 @@ private struct SoneWidgetEntryView: View {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text("Sone")
                             .font(SoneWidgetFont.serif(17.5, weight: .medium))
-                            .foregroundStyle(palette.ink)
+                            .foregroundStyle(isAccented ? .primary : palette.ink)
 
                         HStack(spacing: 4) {
                             SoneCircadianGlyph(
                                 isDarkSky: palette.isDark,
-                                color: palette.ink.opacity(0.56)
+                                skyPhase: palette.label,
+                                color: isAccented ? .secondary : palette.ink.opacity(0.56)
                             )
                             .frame(width: 11, height: 11)
 
                             Text(palette.label)
                                 .font(SoneWidgetFont.mono(10))
                                 .tracking(0.35)
-                                .foregroundStyle(palette.ink.opacity(0.56))
+                                .foregroundStyle(isAccented ? .secondary : palette.ink.opacity(0.56))
                         }
                         .alignmentGuide(.firstTextBaseline) { d in d[.bottom] - 1.5 }
                     }
 
                     Spacer(minLength: 8)
 
-                    // Bare hairline synced timer link (live ticking countdown when active, else synced duration)
+                    // Bare hairline synced timer link
                     Link(destination: snapshot.timerActionURL) {
                         VStack(spacing: 2.5) {
                             HStack(spacing: 5) {
@@ -256,7 +299,7 @@ private struct SoneWidgetEntryView: View {
                                     .fill(countdownEnd != nil || snapshot.staticTimerLabel != "∞" ? palette.rust : palette.ink.opacity(0.45))
                                     .frame(width: 4.5, height: 4.5)
                                 if let endDate = countdownEnd {
-                                    Text(endDate, style: .timer)
+                                    Text(timerInterval: now...endDate, countsDown: true)
                                         .font(SoneWidgetFont.mono(10.5, bold: true))
                                         .monospacedDigit()
                                         .foregroundStyle(palette.rust)
@@ -274,6 +317,7 @@ private struct SoneWidgetEntryView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.vertical, 2)
                     }
+                    .widgetAccentable()
                 }
 
                 Spacer(minLength: 4)
@@ -288,14 +332,16 @@ private struct SoneWidgetEntryView: View {
                             glyphColor: palette.paper
                         )
                     }
+                    .widgetAccentable()
 
                     SoneFeatheredCapillaryWaveView(
                         cycles: activeCycles,
                         isPlaying: snapshot.isPlaying,
                         primaryColor: palette.accent,
-                        secondaryColor: palette.ink
+                        secondaryColor: isAccented ? .secondary : palette.ink
                     )
                     .frame(height: 44)
+                    .widgetAccentable()
                 }
 
                 Spacer(minLength: 4)
@@ -303,7 +349,7 @@ private struct SoneWidgetEntryView: View {
                 // Bottom unboxed 5-mode Sanctuary strip (always synced to active/last mode)
                 VStack(spacing: 8) {
                     Rectangle()
-                        .fill(palette.ink.opacity(0.14))
+                        .fill((isAccented ? Color.primary : palette.ink).opacity(0.14))
                         .frame(height: 0.65)
 
                     HStack(spacing: 0) {
@@ -313,13 +359,18 @@ private struct SoneWidgetEntryView: View {
                                 VStack(spacing: 3) {
                                     Text(item.name)
                                         .font(SoneWidgetFont.serif(13, weight: isActive ? .semibold : .regular))
-                                        .foregroundStyle(isActive ? palette.accent : palette.ink.opacity(0.58))
+                                        .foregroundStyle(
+                                            isActive
+                                                ? (isAccented ? .primary : palette.accent)
+                                                : (isAccented ? .secondary : palette.ink.opacity(0.58))
+                                        )
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.9)
 
                                     Rectangle()
                                         .fill(isActive ? palette.accent : .clear)
                                         .frame(width: 16, height: 1.25)
+                                        .widgetAccentable()
                                 }
                                 .frame(maxWidth: .infinity)
                                 .contentShape(Rectangle())
@@ -332,27 +383,31 @@ private struct SoneWidgetEntryView: View {
             .padding(.vertical, 14)
             .widgetURL(snapshot.playbackActionURL)
             .containerBackground(for: .widget) {
-                SoneCottonPaperBackground(
-                    baseColor: palette.paper,
-                    beamLight: palette.beamLight,
-                    beamShade: palette.beamShade,
-                    fiberDark: palette.fiberDark,
-                    fiberLight: palette.fiberLight
-                )
+                if isAccented {
+                    Color.clear
+                } else {
+                    SoneCottonPaperBackground(
+                        baseColor: palette.paper,
+                        beamLight: palette.beamLight,
+                        beamShade: palette.beamShade,
+                        fiberDark: palette.fiberDark,
+                        fiberLight: palette.fiberLight
+                    )
+                }
             }
 
         default:
-            // systemSmall — The Archival Slip (Live-Synced Compact)
-            let secondaryMode = (snapshot.mode == "pure") ? ("Steady", "focus") : ("Pure", "pure")
+            // systemSmall — Single cohesive Archival Slip (tapping anywhere requests the displayed action)
             VStack(spacing: 0) {
                 HStack(alignment: .center) {
                     Text("Sone")
                         .font(SoneWidgetFont.serif(16.5, weight: .medium))
-                        .foregroundStyle(palette.ink)
+                        .foregroundStyle(isAccented ? .primary : palette.ink)
                     Spacer()
                     SoneCircadianGlyph(
                         isDarkSky: palette.isDark,
-                        color: palette.ink.opacity(0.56)
+                        skyPhase: palette.label,
+                        color: isAccented ? .secondary : palette.ink.opacity(0.56)
                     )
                     .frame(width: 12, height: 12)
                 }
@@ -364,63 +419,49 @@ private struct SoneWidgetEntryView: View {
                     cycles: activeCycles,
                     isPlaying: snapshot.isPlaying,
                     primaryColor: palette.accent,
-                    secondaryColor: palette.ink
+                    secondaryColor: isAccented ? .secondary : palette.ink
                 )
                 .frame(height: 46)
                 .padding(.horizontal, -4)
+                .widgetAccentable()
 
                 Spacer(minLength: 4)
 
-                // Hairline footer: Synced Play/Pause Seal + Mode / Timer | Quick Contrast Link
+                // Hairline footer: Synced Play/Pause Seal + Active Mode & Countdown
                 VStack(spacing: 8) {
                     Rectangle()
-                        .fill(palette.ink.opacity(0.14))
+                        .fill((isAccented ? Color.primary : palette.ink).opacity(0.14))
                         .frame(height: 0.65)
 
-                    HStack(alignment: .center, spacing: 6) {
-                        Link(destination: snapshot.playbackActionURL) {
-                            HStack(spacing: 7) {
-                                SonePlayCircleSeal(
-                                    size: 26,
-                                    isPlaying: snapshot.isPlaying,
-                                    fillColor: palette.accent,
-                                    glyphColor: palette.paper
-                                )
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(snapshot.modeName)
-                                        .font(SoneWidgetFont.serif(12.5, weight: .semibold))
-                                        .foregroundStyle(palette.accent)
-                                        .lineLimit(1)
-                                    if let endDate = countdownEnd {
-                                        Text(endDate, style: .timer)
-                                            .font(SoneWidgetFont.mono(8.5, bold: true))
-                                            .monospacedDigit()
-                                            .foregroundStyle(palette.rust)
-                                            .lineLimit(1)
-                                    } else {
-                                        Text(snapshot.staticTimerLabel)
-                                            .font(SoneWidgetFont.mono(8.5))
-                                            .foregroundStyle(palette.ink.opacity(0.56))
-                                            .lineLimit(1)
-                                    }
-                                }
-                            }
-                        }
+                    HStack(alignment: .center, spacing: 8) {
+                        SonePlayCircleSeal(
+                            size: 26,
+                            isPlaying: snapshot.isPlaying,
+                            fillColor: palette.accent,
+                            glyphColor: palette.paper
+                        )
+                        .widgetAccentable()
 
-                        Spacer(minLength: 4)
-
-                        Link(destination: URL(string: "sone-action://play?mode=\(secondaryMode.1)")!) {
-                            VStack(spacing: 1.5) {
-                                Text(secondaryMode.0)
-                                    .font(SoneWidgetFont.mono(9.5))
-                                    .foregroundStyle(palette.ink.opacity(0.60))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(snapshot.modeName)
+                                .font(SoneWidgetFont.serif(13.5, weight: .semibold))
+                                .foregroundStyle(isAccented ? .primary : palette.accent)
+                                .lineLimit(1)
+                            if let endDate = countdownEnd {
+                                Text(timerInterval: now...endDate, countsDown: true)
+                                    .font(SoneWidgetFont.mono(9, bold: true))
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.rust)
                                     .lineLimit(1)
-                                Rectangle()
-                                    .fill(palette.ink.opacity(0.22))
-                                    .frame(height: 0.75)
+                            } else {
+                                Text(snapshot.isPlaying ? "Playing  \(snapshot.staticTimerLabel)" : "Tap to play  \(snapshot.staticTimerLabel)")
+                                    .font(SoneWidgetFont.mono(8.5))
+                                    .foregroundStyle(isAccented ? .secondary : palette.ink.opacity(0.58))
+                                    .lineLimit(1)
                             }
-                            .fixedSize(horizontal: true, vertical: false)
                         }
+
+                        Spacer(minLength: 0)
                     }
                 }
             }
@@ -428,13 +469,17 @@ private struct SoneWidgetEntryView: View {
             .padding(.vertical, 13)
             .widgetURL(snapshot.playbackActionURL)
             .containerBackground(for: .widget) {
-                SoneCottonPaperBackground(
-                    baseColor: palette.paper,
-                    beamLight: palette.beamLight,
-                    beamShade: palette.beamShade,
-                    fiberDark: palette.fiberDark,
-                    fiberLight: palette.fiberLight
-                )
+                if isAccented {
+                    Color.clear
+                } else {
+                    SoneCottonPaperBackground(
+                        baseColor: palette.paper,
+                        beamLight: palette.beamLight,
+                        beamShade: palette.beamShade,
+                        fiberDark: palette.fiberDark,
+                        fiberLight: palette.fiberLight
+                    )
+                }
             }
         }
     }

@@ -13,15 +13,23 @@ final class HapticBridge {
     private var lastTickTimestamp: TimeInterval = 0
 
     init() {
+        prepareAll()
+    }
+
+    private func prepareAll() {
         selectionGenerator.prepare()
         softImpact.prepare()
         rigidImpact.prepare()
         lightImpact.prepare()
         mediumImpact.prepare()
+        notificationGenerator.prepare()
     }
 
     func trigger(_ kind: String) {
         switch kind {
+        case "prepare":
+            selectionGenerator.prepare()
+            rigidImpact.prepare()
         case "tick":
             let now = ProcessInfo.processInfo.systemUptime
             guard now - lastTickTimestamp >= 0.024 else { return }
@@ -30,19 +38,18 @@ final class HapticBridge {
             selectionGenerator.prepare()
         case "detent":
             rigidImpact.impactOccurred(intensity: 0.54)
-            rigidImpact.prepare()
         case "tab":
             softImpact.impactOccurred(intensity: 0.62)
-            softImpact.prepare()
         case "tap":
             lightImpact.impactOccurred(intensity: 0.72)
-            lightImpact.prepare()
         case "seal":
             mediumImpact.impactOccurred(intensity: 0.82)
-            mediumImpact.prepare()
         case "success":
             notificationGenerator.notificationOccurred(.success)
-            notificationGenerator.prepare()
+        case "warning":
+            notificationGenerator.notificationOccurred(.warning)
+        case "error":
+            notificationGenerator.notificationOccurred(.error)
         default:
             break
         }

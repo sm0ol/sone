@@ -52,6 +52,9 @@ chmod +x "$APP_BUNDLE/Contents/MacOS/Sone"
 cp "$MACOS_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$MACOS_DIR/Resources/Sone.icns" "$APP_BUNDLE/Contents/Resources/Sone.icns"
 cp -R "$DIST_WEB/." "$APP_BUNDLE/Contents/Resources/web/"
+rm -rf "$APP_BUNDLE/Contents/Resources/web/og"
+rm -f "$APP_BUNDLE/Contents/Resources/web/sw.js" "$APP_BUNDLE/Contents/Resources/web/workbox-"*.js \
+  "$APP_BUNDLE/Contents/Resources/web/_routes.json" "$APP_BUNDLE/Contents/Resources/web/_headers"
 printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 
 echo "4/6 Signing Sone.app with Hardened Runtime + secure timestamp..."

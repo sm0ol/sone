@@ -1,6 +1,6 @@
 type SkyBucket = 'dawn' | 'day' | 'golden' | 'moonlit';
 type ModeId = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
-type OgModeId = 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
+type OgModeId = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
 
 interface CfContentOptions {
   html?: boolean;
@@ -160,7 +160,7 @@ const ABOUT_FAQ_LD = {
       name: 'Can I embed Sone in Notion?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'Yes. Paste https://sone.audio/embed?mode=focus&sky=day into a Notion embed block. Add ?sky=moonlit for dark dashboards or ?mode=focus to choose a starting mode.',
+        text: 'Yes. Paste https://sone.audio/embed?mode=steady&sky=day into a Notion embed block. Add ?sky=moonlit for dark dashboards or ?mode=steady to choose a starting mode.',
       },
     },
   ],
@@ -173,7 +173,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free brown noise generator that runs in your browser. Continuous 6 dB per octave low-end sound for study, ADHD focus, and sleep, with no loops, ads, or account.',
     ogSky: 'day',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'What is brown noise?',
@@ -248,7 +248,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free continuous rain sound generator in your browser. Rain over a soft brown noise bed with no loop seams, no ads, and no account, for study and sleep.',
     ogSky: 'moonlit',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'Does this rain sound loop?',
@@ -303,12 +303,12 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
       {
         question: 'How long is a Pomodoro with this timer?',
         answer:
-          'The preset runs a 25 minute focus block and a 5 minute break. The timer repeats the cycle, and the audio follows a three-stage arc inside each block.',
+          'Each focus block lasts 25 minutes. Breaks last 5 minutes, or 15 minutes after every fourth completed block.',
       },
       {
         question: 'Does the timer stay accurate in a background tab?',
         answer:
-          'Yes. The clock runs in a background worker, so it does not drift when the browser throttles inactive tabs. The audio engine keeps playing alongside it.',
+          'Sone measures elapsed time even when the browser slows screen updates. If the browser suspends the tab, the chime and phase change may wait until it wakes up.',
       },
       {
         question: 'Do I need an account to keep my sessions?',
@@ -348,7 +348,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free white noise generator that runs in your browser. Equal energy at every frequency masks office and traffic noise for focus, baby sleep, and rest, with no ads or loop seams.',
     ogSky: 'day',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'What is the difference between white, pink, and brown noise?',
@@ -373,7 +373,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free pink noise generator in your browser. A 3 dB per octave roll-off is softer than white noise and brighter than brown noise, for sleep, reading, and focus. No ads or loops.',
     ogSky: 'dawn',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'What is pink noise?',
@@ -398,7 +398,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free ocean waves sound generator in your browser. Continuous surf with a light breeze and no loop seams, ads, or account, for sleep, reading, and calm.',
     ogSky: 'golden',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'Does this ocean sound loop?',
@@ -423,7 +423,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free crackling fireplace sound generator in your browser. Warm hearth ambience for reading and winter study, with no loop seams, ads, or account.',
     ogSky: 'golden',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'Does the fireplace sound loop?',
@@ -448,7 +448,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free rain and thunderstorm sound generator in your browser. Distant rolling thunder over continuous rain for sleep and focus, with no mid-roll ads or loop seams.',
     ogSky: 'moonlit',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'Will the thunder wake me up?',
@@ -473,7 +473,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free wind sound generator in your browser. A soft outdoor breeze of slow stereo gusts for writing and rest, with no loop seams, ads, or account.',
     ogSky: 'dawn',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'Does the wind sound loop?',
@@ -498,7 +498,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free vinyl crackle sound generator in your browser. Warm record surface texture for lo-fi study and reading, with no harsh pops, no loop seams, and no ads.',
     ogSky: 'golden',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'Will the vinyl crackle have harsh pops?',
@@ -523,7 +523,7 @@ const SEO_ROUTE_META: Record<string, SeoRouteMeta> = {
     metaDescription:
       'Free Tibetan singing bowl sound generator in your browser. Resonant harmonic overtones for meditation, breathwork, and quiet resets, with continuous offline audio.',
     ogSky: 'moonlit',
-    ogMode: 'relax',
+    ogMode: 'pure',
     faq: [
       {
         question: 'Is this a recording of a singing bowl?',
@@ -554,14 +554,15 @@ function normalizePathname(pathname: string): string {
   return (withoutTrailing || '/').toLowerCase();
 }
 
-function isValidMode(value: string | null): value is ModeId {
-  return (
-    value === 'pure' ||
-    value === 'relax' ||
-    value === 'focus' ||
-    value === 'adhd-beta' ||
-    value === 'adhd-gamma'
-  );
+function normalizeModeParam(value: string | null): ModeId | null {
+  if (!value) return null;
+  const v = value.trim().toLowerCase();
+  if (v === 'pure') return 'pure';
+  if (v === 'relax' || v === 'drift') return 'relax';
+  if (v === 'focus' || v === 'steady') return 'focus';
+  if (v === 'adhd-beta' || v === 'pulse') return 'adhd-beta';
+  if (v === 'adhd-gamma' || v === 'lucid') return 'adhd-gamma';
+  return null;
 }
 
 function isValidSky(value: string | null): value is SkyBucket {
@@ -772,10 +773,10 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const sky: SkyBucket =
     explicitSky ?? minutesToSky(parsedMinutes !== null ? parsedMinutes : 720);
   const rawMode = url.searchParams.get('mode');
-  const mode: ModeId = isValidMode(rawMode) ? rawMode : 'focus';
+  const mode: ModeId = normalizeModeParam(rawMode) ?? 'focus';
   const phaseLabel = SKY_LABELS[sky];
 
-  const ogAssetMode: OgModeId = mode === 'pure' ? 'relax' : mode;
+  const ogAssetMode: OgModeId = mode;
   const ogImage = `${url.origin}/og/${sky}-${ogAssetMode}.jpg`;
   const ogTitle =
     parsedMinutes !== null

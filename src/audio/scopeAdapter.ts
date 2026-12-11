@@ -4,6 +4,8 @@
  */
 export interface ScopeReader {
   readonly fftSize: number;
+  /** Music band RMS (4), pitched attacks (5), percussion (1). */
+  readonly musicMeters?: Float32Array;
   getFloatTimeDomainData(array: Float32Array<ArrayBuffer>): void;
 }
 
@@ -18,6 +20,8 @@ export class DspScopeBank {
   private readonly leftBuf: Float32Array;
   private readonly rightBuf: Float32Array;
   private readonly masterBuf: Float32Array;
+  private readonly meters = new Float32Array(10);
+  private hasMeters = false;
 
   readonly leftAnalyser: ScopeReader;
   readonly rightAnalyser: ScopeReader;
@@ -45,7 +49,9 @@ export class DspScopeBank {
       },
     };
 
+    const bank = this;
     this.masterAnalyser = {
+      get musicMeters() { return bank.hasMeters ? bank.meters : undefined; },
       fftSize: frameCount,
       getFloatTimeDomainData: (out) => {
         const n = Math.min(out.length, this.masterBuf.length);
@@ -54,7 +60,9 @@ export class DspScopeBank {
     };
   }
 
-  pushFloatStereo(left: Float32Array, right: Float32Array): void {
+  pushFloatStereo(left: Float32Array, right: Float32Array, meters?: Float32Array): void {
+    this.hasMeters = meters?.length === this.meters.length;
+    if (this.hasMeters && meters) this.meters.set(meters);
     const n = Math.min(this.frameCount, left.length, right.length);
     for (let i = 0; i < n; i++) {
       const l = left[i];
@@ -82,6 +90,13 @@ export class DspScopeBank {
       }
       const view = new DataView(bytes.buffer);
       const inv = 1 / 32768;
+      const offset = this.frameCount * 4;
+      this.hasMeters = byteLen === offset + this.meters.length * 2;
+      if (this.hasMeters) {
+        for (let i = 0; i < this.meters.length; i++) {
+          this.meters[i] = view.getInt16(offset + i * 2, true) * inv;
+        }
+      }
       for (let i = 0; i < samplePairs; i++) {
         const l = view.getInt16(i * 4, true) * inv;
         const r = view.getInt16(i * 4 + 2, true) * inv;

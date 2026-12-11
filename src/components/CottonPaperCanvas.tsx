@@ -311,7 +311,8 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
 
   // Apply dynamic circadian CSS custom properties, stacked root gradients & theme-color immediately
   useEffect(() => {
-    const rootStyle = document.documentElement.style;
+    const root = document.documentElement;
+    const rootStyle = root.style;
     rootStyle.setProperty('--paper', celestial.paperBase);
     rootStyle.setProperty('--paper-deep', celestial.paperDeep);
     rootStyle.setProperty('--paper-elevated', celestial.paperElevated);
@@ -321,8 +322,10 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
     rootStyle.setProperty('--rule', celestial.rule);
     rootStyle.setProperty('--accent', celestial.accent);
     rootStyle.setProperty('--accent-wash', celestial.accentWash);
+    rootStyle.setProperty('--vermilion', celestial.vermilion);
     rootStyle.setProperty('--rust', celestial.rust);
     rootStyle.setProperty('--rust-wash', celestial.rustWash);
+    root.dataset.skyDark = celestial.body === 'moon' ? 'true' : 'false';
 
     applyRootBackground(celestial, cottonDataUrlRef.current);
     document.body.style.color = celestial.ink;
@@ -335,7 +338,7 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
     }
   }, [celestial]);
 
-  // Fast (~40ms) offscreen-mask compositing so fiber shadows visibly swing as you scrub time!
+  // Throttled (~80ms) offscreen-mask compositing so fiber shadows swing cleanly while scrubbing time
   useEffect(() => {
     if (!tileCanvasRef.current) {
       const c = document.createElement('canvas');
@@ -356,10 +359,11 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
       cottonDataUrlRef.current = dataUrl;
       applyRootBackground(latestCelestialRef.current, dataUrl);
       lastRenderMsRef.current = performance.now();
+      window.dispatchEvent(new Event('sone:cotton-tile-updated'));
     };
 
     const elapsed = performance.now() - lastRenderMsRef.current;
-    if (lastRenderMsRef.current === 0 || elapsed >= 40) {
+    if (lastRenderMsRef.current === 0 || elapsed >= 80) {
       if (pendingTimerRef.current !== null) {
         window.clearTimeout(pendingTimerRef.current);
         pendingTimerRef.current = null;
@@ -369,7 +373,7 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
       pendingTimerRef.current = window.setTimeout(() => {
         pendingTimerRef.current = null;
         applyTile(latestCelestialRef.current);
-      }, 40 - elapsed);
+      }, 80 - elapsed);
     }
   }, [
     celestial.paperBase,
@@ -387,7 +391,7 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
   }, []);
 
   return (
-    /* Hidden SVG ink physics filters for Lab / ChapterRule consumers */
+    /* Hidden SVG ink physics filter for stamped display headings & hanko seals */
     <svg
       width="0"
       height="0"
@@ -395,140 +399,27 @@ export function CottonPaperCanvas({ celestial }: CottonPaperCanvasProps) {
       aria-hidden="true"
     >
       <defs>
-          <filter id="ink-bleed" x="-5%" y="-5%" width="110%" height="110%">
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.04"
-              numOctaves="2"
-              seed="7"
-              result="noise"
-            />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="noise"
-              scale="0.55"
-              xChannelSelector="R"
-              yChannelSelector="G"
-            />
-          </filter>
-          <filter id="ink-rule" x="-2%" y="-50%" width="104%" height="200%">
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.025"
-              numOctaves="2"
-              seed="13"
-              result="noise"
-            />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="noise"
-              scale="0.9"
-              xChannelSelector="R"
-              yChannelSelector="G"
-            />
-          </filter>
-          <filter id="ink-smudge" x="-40%" y="-8%" width="180%" height="116%">
-            <feTurbulence
-              type="fractalNoise"
-              baseFrequency="0.065 0.032"
-              numOctaves="3"
-              seed="29"
-              result="smudgeNoise"
-            />
-            <feDisplacementMap
-              in="SourceGraphic"
-              in2="smudgeNoise"
-              scale="2.1"
-              xChannelSelector="R"
-              yChannelSelector="G"
-            />
-          </filter>
-        </defs>
-      </svg>
-  );
-}
-
-export function VerticalInkSmudgeDivider({
-  seedVariant = 0,
-}: {
-  seedVariant?: 0 | 1;
-}) {
-  const offset = seedVariant === 0 ? 0 : 0.4;
-  return (
-    <div
-      className="flex items-center justify-center h-full select-none pointer-events-none"
-      data-ink-smudge-divider="true"
-      aria-hidden="true"
-    >
-      <svg
-        viewBox="0 0 14 48"
-        className="ink-multiply h-12 w-3.5 overflow-visible"
-      >
-        <g>
-          <path
-            d={`M ${7.1 + offset} 2.2 C ${9.6 + offset} 11.4, ${8.8 - offset} 22.5, ${9.1 - offset} 34.8 C ${8.4 - offset} 40.2, ${7.4 - offset} 44.3, ${6.9 - offset} 45.8 C ${5.1 - offset} 37.6, ${5.4 + offset} 25.2, ${4.7 + offset} 13.4 C ${5.3 + offset} 7.6, ${6.3 + offset} 4.1, ${7.1 + offset} 2.2 Z`}
-            fill="currentColor"
-            fillOpacity="0.11"
+        <filter id="ink-bleed" x="-5%" y="-5%" width="110%" height="110%">
+          <feTurbulence
+            type="fractalNoise"
+            baseFrequency="0.04"
+            numOctaves="2"
+            seed="7"
+            result="noise"
           />
-          <path
-            d={`M ${6.95 - offset * 0.5} 5.1 C ${8.5 + offset} 14.8, ${7.7 - offset} 25.6, ${8.15 - offset} 33.4 C ${7.7 + offset * 0.4} 38.6, ${7.35 + offset * 0.5} 41.5, ${7.05 + offset * 0.5} 43.1 C ${5.85 - offset} 34.4, ${6.2 + offset} 23.8, ${5.7 + offset} 15.2 C ${6.1 + offset * 0.3} 10.4, ${6.6 - offset * 0.2} 7.2, ${6.95 - offset * 0.5} 5.1 Z`}
-            fill="currentColor"
-            fillOpacity="0.21"
+          <feDisplacementMap
+            in="SourceGraphic"
+            in2="noise"
+            scale="0.55"
+            xChannelSelector="R"
+            yChannelSelector="G"
           />
-          <path
-            d={`M ${7.02} 8.2 C ${7.62 + offset} 16.9, ${6.68 - offset} 24.4, ${6.58 - offset} 31.2 C ${6.72} 35.6, ${6.92} 38.4, ${7.04} 40.1 C ${6.56} 32.1, ${7.26} 23.2, ${7.38} 16.4 C ${7.28} 12.6, ${7.12} 10.1, ${7.02} 8.2 Z`}
-            fill="currentColor"
-            fillOpacity="0.34"
-          />
-          <circle
-            cx={5.25 + offset}
-            cy="14.7"
-            r="0.62"
-            fill="currentColor"
-            fillOpacity="0.24"
-          />
-          <circle
-            cx={8.7 - offset}
-            cy="24.4"
-            r="0.54"
-            fill="currentColor"
-            fillOpacity="0.22"
-          />
-          <circle
-            cx={5.8 + offset * 0.6}
-            cy="33.3"
-            r="0.48"
-            fill="currentColor"
-            fillOpacity="0.18"
-          />
-        </g>
-      </svg>
-    </div>
+        </filter>
+      </defs>
+    </svg>
   );
 }
 
 export function TaperedRule({ className = '' }: { className?: string }) {
   return <div className={`tapered-rule ${className}`} role="separator" />;
-}
-
-export function ChapterRule({ className = '' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 800 6"
-      preserveAspectRatio="none"
-      className={`svg-chapter-rule ${className}`}
-      aria-hidden="true"
-    >
-      <line
-        x1="0"
-        y1="3"
-        x2="800"
-        y2="3"
-        stroke="currentColor"
-        strokeOpacity="0.24"
-        strokeWidth="1"
-        filter="url(#ink-rule)"
-      />
-    </svg>
-  );
 }

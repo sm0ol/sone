@@ -1,13 +1,16 @@
 import Carbon
 import Foundation
 
-/// Registers a system-wide macOS hotkey (`⌥⌘Space`) via Carbon EventHotKey,
-/// working across all apps and fullscreen Spaces WITHOUT requiring Accessibility permission.
+/// Registers a system-wide macOS hotkey (`⌃⌥Space`) via Carbon EventHotKey,
+/// avoiding collisions with Apple's built-in Spotlight (`⌘Space`) and Finder Search (`⌥⌘Space`).
 @MainActor
 final class GlobalHotkeyManager {
+    static let shortcutDisplay = "⌃⌥Space"
+
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
     private var handler: (() -> Void)?
+    private(set) var isRegistered: Bool = false
 
     private static weak var sharedInstance: GlobalHotkeyManager?
 
@@ -39,10 +42,10 @@ final class GlobalHotkeyManager {
 
         // 'SONE' signature = 0x534F4E45
         let hotKeyID = EventHotKeyID(signature: OSType(0x534F4E45), id: UInt32(1))
-        let modifiers = UInt32(cmdKey | optionKey)
+        let modifiers = UInt32(controlKey | optionKey)
         let keyCode = UInt32(kVK_Space)
 
-        RegisterEventHotKey(
+        let regStatus = RegisterEventHotKey(
             keyCode,
             modifiers,
             hotKeyID,
@@ -50,6 +53,10 @@ final class GlobalHotkeyManager {
             0,
             &hotKeyRef
         )
+        isRegistered = (regStatus == noErr)
+        if !isRegistered {
+            NSLog("Sone: Failed to register global hotkey %@ (OSStatus %d)", Self.shortcutDisplay, regStatus)
+        }
     }
 
     func unregister() {
@@ -61,6 +68,7 @@ final class GlobalHotkeyManager {
             RemoveEventHandler(handlerRef)
             eventHandlerRef = nil
         }
+        isRegistered = false
         handler = nil
     }
 }

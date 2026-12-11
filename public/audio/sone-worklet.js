@@ -27,7 +27,7 @@
  *   { type: 'ready', abiVersion, sampleRate, stageMaxFrames }
  *   { type: 'error', message }
  *   { type: 'telemetry', scalars: Float32Array(16), strings: Uint8Array(112) }
- *   { type: 'scope', frames, left: Float32Array(512), right: Float32Array(512) }
+ *   { type: 'scope', frames, left: Float32Array(512), right: Float32Array(512), meters?: Float32Array(10) }
  *   { type: 'sampleResult', id, status }
  */
 
@@ -42,7 +42,8 @@ const TELEMETRY_POLL_BLOCKS = 40; // ~107 ms at 48 kHz / 128-frame quanta
 const TELEMETRY_HEARTBEAT_SEC = 0.25;
 const SCOPE_POLL_BLOCKS = 14; // ~37 ms (~27 Hz)
 const SCOPE_POOL_LIMIT = 3; // max scope buffers in flight
-const SCOPE_BUFFER_BYTES = SCOPE_FRAMES * 2 * 4;
+const MUSIC_METERS = 10; // SONE_MUSIC_METERS
+const SCOPE_BUFFER_BYTES = (SCOPE_FRAMES * 2 + MUSIC_METERS) * 4;
 
 // Packed telemetry scalars that change in steps (not every poll like RMS/peak).
 const DISCRETE_TELEMETRY_INDICES = [0, 1, 2, 8, 14];
@@ -129,6 +130,8 @@ class SoneDspProcessor extends AudioWorkletProcessor {
     this.outR = f32(exp.wasm_out_right_ptr(), MAX_BLOCK_FRAMES);
     this.scopeL = f32(exp.wasm_scope_left_ptr(), SCOPE_FRAMES);
     this.scopeR = f32(exp.wasm_scope_right_ptr(), SCOPE_FRAMES);
+    this.musicMeters = exp.wasm_music_meters_ptr
+      ? f32(exp.wasm_music_meters_ptr(), MUSIC_METERS) : null;
     this.telView = f32(exp.wasm_packed_telemetry_ptr(), TELEMETRY_SCALARS);
     this.strView = new Uint8Array(buf, exp.wasm_packed_strings_ptr() >>> 0, TELEMETRY_STRING_BYTES);
     this.stageL = f32(exp.wasm_sample_stage_left_ptr(), this.stageMaxFrames);
@@ -388,7 +391,10 @@ class SoneDspProcessor extends AudioWorkletProcessor {
       left.set(this.scopeL.subarray(0, frames));
       right.set(this.scopeR.subarray(0, frames));
     }
-    this.port.postMessage({ type: 'scope', frames, left, right }, [buffer]);
+    const meters = this.musicMeters
+      ? new Float32Array(buffer, SCOPE_FRAMES * 8, MUSIC_METERS) : undefined;
+    if (meters) meters.set(this.musicMeters);
+    this.port.postMessage({ type: 'scope', frames, left, right, meters }, [buffer]);
   }
 }
 

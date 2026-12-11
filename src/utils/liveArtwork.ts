@@ -244,7 +244,7 @@ function paintCelestialBeamWash(
   const rad = ctx.createRadialGradient(gx, gy, size * 0.04, gx, gy, size * 1.18);
   rad.addColorStop(0, beam.glowRgba);
   rad.addColorStop(0.46, beam.glowSecondaryRgba);
-  rad.addColorStop(0.84, 'rgba(38, 36, 32, 0)');
+  rad.addColorStop(0.84, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = rad;
   ctx.fillRect(0, 0, size, size);
 
@@ -260,7 +260,7 @@ function paintCelestialBeamWash(
     half + dy,
   );
   lin.addColorStop(0, beam.diagonalLitRgba);
-  lin.addColorStop(0.5, 'rgba(38, 36, 32, 0)');
+  lin.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
   lin.addColorStop(1, beam.penumbraRgba);
   ctx.fillStyle = lin;
   ctx.fillRect(0, 0, size, size);
@@ -448,16 +448,18 @@ export function generateMediaArtworkDataUrl({
   }
 }
 
+let lastTouchIconPhaseKey: string | null = null;
+
 /**
- * Renders a 64x64 cotton-paper canvas favicon and a 180x180 full-bleed
- * live circadian cotton-paper apple-touch-icon, updating <link rel="icon">
- * and <link rel="apple-touch-icon"> cleanly.
+ * Renders a 64x64 cotton-paper canvas favicon and (only on sky phase change)
+ * a 180x180 full-bleed circadian cotton-paper apple-touch-icon.
  */
 export function updateDynamicFavicon({
   isPlaying,
   celestial,
 }: DynamicFaviconOptions): void {
   if (typeof document === 'undefined') return;
+  const isDarkSky = celestial.body === 'moon';
 
   // 1. 64x64 Browser Favicon
   const size = 64;
@@ -485,6 +487,8 @@ export function updateDynamicFavicon({
     ctx.lineWidth = 1;
     ctx.stroke();
 
+    ctx.save();
+    ctx.globalCompositeOperation = isDarkSky ? 'source-over' : 'multiply';
     drawSoneEmblemMark(
       ctx,
       size * 0.5,
@@ -492,9 +496,10 @@ export function updateDynamicFavicon({
       23,
       celestial.ink,
       isPlaying ? celestial.accent : celestial.ink,
-      celestial.rust,
+      celestial.vermilion,
       isPlaying,
     );
+    ctx.restore();
 
     try {
       const dataUrl = canvas.toDataURL('image/png');
@@ -513,7 +518,12 @@ export function updateDynamicFavicon({
     }
   }
 
-  // 2. 180x180 Full-Bleed Live Circadian Cotton apple-touch-icon (square; iOS masks corners)
+  // 2. 180x180 Full-Bleed apple-touch-icon: only re-render when the sky phase changes
+  // (iOS reads apple-touch-icon once at Add-to-Home-Screen; regenerating on Play/Pause wastes CPU)
+  const touchKey = `${celestial.phaseLabel}:${celestial.body}`;
+  if (touchKey === lastTouchIconPhaseKey) return;
+  lastTouchIconPhaseKey = touchKey;
+
   const touchSize = 180;
   const touchCanvas = document.createElement('canvas');
   touchCanvas.width = touchSize;
@@ -573,16 +583,16 @@ export function updateDynamicFavicon({
 
   // Centered unified circular timepiece-sine Sone emblem
   tCtx.save();
-  tCtx.globalCompositeOperation = 'multiply';
+  tCtx.globalCompositeOperation = isDarkSky ? 'source-over' : 'multiply';
   drawSoneEmblemMark(
     tCtx,
     touchSize * 0.5,
     touchSize * 0.5,
     60,
     celestial.ink,
-    isPlaying ? celestial.accent : celestial.ink,
-    celestial.rust,
-    isPlaying,
+    celestial.accent,
+    celestial.vermilion,
+    true,
   );
   tCtx.restore();
 

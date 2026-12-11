@@ -317,11 +317,11 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         let v = GlassMiniPlayerView()
         v.onTogglePlay = { [weak self] in
             self?.webEngine.triggerHaptic("seal")
-            self?.webEngine.togglePlay()
+            self?.webEngine.togglePlay(silent: true)
         }
         v.onNextVariation = { [weak self] in
             self?.webEngine.triggerHaptic("tap")
-            self?.webEngine.nextVariation()
+            self?.webEngine.nextVariation(silent: true)
         }
         v.onTapOpenHome = { [weak self] in
             self?.webEngine.triggerHaptic("tab")
@@ -330,34 +330,39 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         return v
     }()
 
+    /// Fallback docked glass capsule for iOS 17–18 (where UITabAccessory is unavailable).
+    private var legacyMiniPlayerContainer: UIVisualEffectView?
     private let liveActivity = SoneLiveActivityManager()
     private var needsForegroundUpdate = false
     private var lastSyncedWidgetSnapshot: SoneWidgetSnapshot?
+    private var lastControlCenterKey: String = ""
     private var toastBanner: GlassToastBanner?
-    private var currentPaperHex: String = "#F1EDE4"
+    private var currentPaperHex: String = SoneState.initialLaunchPalette().paper
 
-    /// Even Moonlit uses dark carbon ink (#16181D) on medium moonlit slate paper (#8C96A6),
-    /// so dark status bar + light glass style keeps icons crisp carbon/rust instead of stark white or mint.
+    /// Even Moonlit uses dark carbon ink (#111318) on medium moonlit slate paper (#7E8898),
+    /// so dark status bar + light glass style keeps icons crisp carbon/pine instead of stark white or mint.
     override var preferredStatusBarStyle: UIStatusBarStyle {
         .darkContent
     }
 
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
-        [.bottom]
+        selectedIndex == 0 ? [.bottom] : []
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         delegate = self
 
-        // Lock Liquid Glass to light-ink surface mode across all skies so Moonlit (#8C96A6)
-        // renders warm carbon & vermilion-rust over frosted slate glass instead of inverted white/mint.
+        // Lock Liquid Glass to light-ink surface mode across all skies so Moonlit (#7E8898)
+        // renders warm carbon & pine over frosted slate glass instead of inverted white/mint.
         overrideUserInterfaceStyle = .light
 
+        let initialPalette = SoneState.initialLaunchPalette()
+        currentPaperHex = initialPalette.paper
         let initialPaper = UIColor(soneHex: currentPaperHex)
         view.backgroundColor = initialPaper
-        tabBar.tintColor = UIColor(soneHex: "#2A4B3A")
-        tabBar.unselectedItemTintColor = UIColor(soneHex: "#262420").withAlphaComponent(0.68)
+        tabBar.tintColor = UIColor(soneHex: initialPalette.accent)
+        tabBar.unselectedItemTintColor = UIColor(soneHex: initialPalette.ink).withAlphaComponent(0.68)
 
         if #available(iOS 26.0, *) {
             tabBarMinimizeBehavior = .onScrollDown
@@ -368,6 +373,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         viewControllers = [homeVC, labVC, sealsVC, settingsVC]
         selectedIndex = 0
         homeVC.loadViewIfNeeded()
+        homeVC.view.backgroundColor = initialPaper
         homeVC.attachWebView(webEngine.webView)
 
         toastBanner = GlassToastBanner(hostView: view)
@@ -380,8 +386,8 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         webEngine.onStateUpdated = { [weak self] state in
             self?.applyLiveState(state)
         }
-        webEngine.onToastRequested = { [weak self] message, inkHex, rustHex in
-            self?.toastBanner?.show(message: message, inkHex: inkHex, rustHex: rustHex)
+        webEngine.onToastRequested = { [weak self] message, inkHex, accentHex, rustHex in
+            self?.toastBanner?.show(message: message, inkHex: inkHex, accentHex: accentHex, rustHex: rustHex)
         }
         webEngine.onBridgeReady = { [weak self] in
             guard let self else { return }
@@ -401,20 +407,20 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         switch action {
         case .togglePlay:
             webEngine.triggerHaptic("seal")
-            webEngine.togglePlay()
+            webEngine.togglePlay(silent: true)
         case .play:
             webEngine.triggerHaptic("seal")
-            webEngine.play()
+            webEngine.play(silent: true)
         case .pause:
             webEngine.triggerHaptic("tap")
-            webEngine.pause()
+            webEngine.pause(silent: true)
         case .nextVariation:
             webEngine.triggerHaptic("tap")
-            webEngine.nextVariation()
+            webEngine.nextVariation(silent: true)
         case let .startMode(mode, enablePomodoro, timerMode, timerMinutes):
             selectTabIndex(0)
             webEngine.triggerHaptic("seal")
-            webEngine.startMode(mode, enablePomodoro: enablePomodoro, timerMode: timerMode, timerMinutes: timerMinutes)
+            webEngine.startMode(mode, enablePomodoro: enablePomodoro, timerMode: timerMode, timerMinutes: timerMinutes, silent: true)
         case let .openTab(slug):
             switch slug {
             case "lab": selectTabIndex(1)
@@ -437,6 +443,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     private func selectTabIndex(_ index: Int) {
         guard let vcs = viewControllers, index >= 0, index < vcs.count else { return }
         selectedIndex = index
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         let targetVC = vcs[index]
         if let hostVC = targetVC as? SoneTabHostViewController {
             attachWebViewWithoutFlash(to: hostVC)
@@ -458,6 +465,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
         guard let hostVC = viewController as? SoneTabHostViewController else { return }
+        setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         attachWebViewWithoutFlash(to: hostVC)
         webEngine.triggerHaptic("tab")
         webEngine.selectTab(hostVC.tabSlug)
@@ -471,15 +479,75 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     }
 
     private func updateBottomAccessory(for tabSlug: String, animated: Bool) {
-        guard #available(iOS 26.0, *) else { return }
-        if tabSlug == "home" {
-            if bottomAccessory != nil {
-                setBottomAccessory(nil, animated: animated)
+        if #available(iOS 26.0, *) {
+            if tabSlug == "home" {
+                if bottomAccessory != nil {
+                    setBottomAccessory(nil, animated: animated)
+                }
+            } else {
+                if bottomAccessory == nil {
+                    let accessory = UITabAccessory(contentView: miniPlayerView)
+                    setBottomAccessory(accessory, animated: animated)
+                }
             }
         } else {
-            if bottomAccessory == nil {
-                let accessory = UITabAccessory(contentView: miniPlayerView)
-                setBottomAccessory(accessory, animated: animated)
+            updateLegacyDockedMiniPlayer(visible: tabSlug != "home", animated: animated)
+        }
+    }
+
+    private func updateLegacyDockedMiniPlayer(visible: Bool, animated: Bool) {
+        if visible {
+            if legacyMiniPlayerContainer == nil {
+                let container = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialLight))
+                container.translatesAutoresizingMaskIntoConstraints = false
+                container.layer.cornerRadius = 18
+                container.layer.cornerCurve = .continuous
+                container.clipsToBounds = true
+                container.layer.borderWidth = 0.5
+                container.layer.borderColor = UIColor(soneHex: "#262420").withAlphaComponent(0.14).cgColor
+                container.alpha = 0
+
+                miniPlayerView.translatesAutoresizingMaskIntoConstraints = false
+                container.contentView.addSubview(miniPlayerView)
+                view.addSubview(container)
+
+                NSLayoutConstraint.activate([
+                    miniPlayerView.leadingAnchor.constraint(equalTo: container.contentView.leadingAnchor),
+                    miniPlayerView.trailingAnchor.constraint(equalTo: container.contentView.trailingAnchor),
+                    miniPlayerView.topAnchor.constraint(equalTo: container.contentView.topAnchor),
+                    miniPlayerView.bottomAnchor.constraint(equalTo: container.contentView.bottomAnchor),
+
+                    container.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 14),
+                    container.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+                    container.bottomAnchor.constraint(equalTo: tabBar.topAnchor, constant: -10),
+                    container.heightAnchor.constraint(equalToConstant: 54),
+                ])
+                legacyMiniPlayerContainer = container
+            }
+            guard let container = legacyMiniPlayerContainer else { return }
+            container.isHidden = false
+            let show = {
+                container.alpha = 1
+                container.transform = .identity
+            }
+            if animated {
+                container.transform = CGAffineTransform(translationX: 0, y: 12)
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: show)
+            } else {
+                show()
+            }
+        } else if let container = legacyMiniPlayerContainer, !container.isHidden {
+            let hide = {
+                container.alpha = 0
+                container.transform = CGAffineTransform(translationX: 0, y: 10)
+            }
+            if animated {
+                UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseIn, .beginFromCurrentState], animations: hide) { _ in
+                    container.isHidden = true
+                }
+            } else {
+                hide()
+                container.isHidden = true
             }
         }
     }
@@ -520,7 +588,13 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
             timerMinutes: mins,
             timerRunning: state.timerRunning,
             timerEndDate: endDate,
-            updatedAt: now
+            updatedAt: now,
+            paperBase: state.paperBase,
+            inkHex: state.inkHex,
+            accentHex: state.accentHex,
+            rustHex: state.rustHex,
+            skyPhase: state.skyPhase,
+            isDarkSky: state.isDarkSky
         )
 
         if let prev = lastSyncedWidgetSnapshot, !next.isMeaningfullyDifferent(from: prev) {
@@ -529,6 +603,14 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         lastSyncedWidgetSnapshot = next
         SoneWidgetStore.save(next)
         WidgetCenter.shared.reloadTimelines(ofKind: SoneWidgetStore.widgetKind)
+
+        let controlKey = "\(state.isPlaying)|\(state.mode)"
+        if refreshing || controlKey != lastControlCenterKey {
+            lastControlCenterKey = controlKey
+            if #available(iOS 18.0, *) {
+                ControlCenter.shared.reloadAllControls()
+            }
+        }
     }
 
     private func markWidgetPausedOnTerminate() {
@@ -541,6 +623,9 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         lastSyncedWidgetSnapshot = snap
         SoneWidgetStore.save(snap)
         WidgetCenter.shared.reloadTimelines(ofKind: SoneWidgetStore.widgetKind)
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
     }
 
     private func applyLiveState(_ state: SoneState) {
@@ -567,10 +652,8 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     private func applyForegroundState(_ state: SoneState) {
         miniPlayerView.update(state: state)
 
-        // Daylight/Dawn/Golden: crisp forest pine; Moonlit slate: warm vermilion-rust ember!
-        let activeTabTint = state.isDarkSky
-            ? UIColor(soneHex: state.rustHex)
-            : UIColor(soneHex: state.accentHex)
+        // Unified Acoustic Print semantic accent: pine across all skies (vermilion reserved for Pomodoro)
+        let activeTabTint = UIColor(soneHex: state.accentHex)
         let unselectedTabTint = UIColor(soneHex: state.inkHex).withAlphaComponent(0.72)
 
         tabBar.tintColor = activeTabTint

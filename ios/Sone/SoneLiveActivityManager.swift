@@ -51,6 +51,7 @@ final class SoneLiveActivityManager {
             state.isPlaying ? "1" : "0",
             state.mode,
             state.modeName,
+            state.modeCue,
             state.skyPhase,
             state.isLiveStream ? "L" : "T",
             state.timerMode,
@@ -59,6 +60,9 @@ final class SoneLiveActivityManager {
             "\(total)",
             isTimedActive ? "\(Int((endDate?.timeIntervalSince1970 ?? 0) / 4))" : "\(remaining)",
             state.paperBase,
+            state.inkHex,
+            state.accentHex,
+            state.rustHex,
             state.isDarkSky ? "D" : "L",
         ].joined(separator: "|")
 
@@ -87,7 +91,9 @@ final class SoneLiveActivityManager {
             isDarkSky: state.isDarkSky
         )
 
-        let staleDate: Date? = endDate?.addingTimeInterval(60)
+        // Only a running timer has a known deadline. A quiet UI can accompany
+        // uninterrupted native playback for the entire night.
+        let staleDate = endDate?.addingTimeInterval(60)
         let content = ActivityContent(state: contentState, staleDate: staleDate)
 
         if let activity = currentActivity {
@@ -95,7 +101,6 @@ final class SoneLiveActivityManager {
                 await activity.update(content)
             }
         } else if state.isPlaying {
-            // Reattach to any surviving activity from this app or request a fresh one
             if let existing = Activity<SoneActivityAttributes>.activities.first {
                 currentActivity = existing
                 Task {

@@ -1,5 +1,15 @@
 import SwiftUI
 
+private enum SonePopoverFont {
+    static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        Font.custom("EB Garamond", size: size).weight(weight)
+    }
+
+    static func mono(_ size: CGFloat, bold: Bool = false) -> Font {
+        Font.custom(bold ? "CourierPrime-Bold" : "CourierPrime-Regular", size: size)
+    }
+}
+
 /// Companion macOS Menu Bar Remote — designed as the exact visual twin of Sone's iOS Lock Screen Live Activity.
 /// Glanceable Companion Surface: Live Activity == macOS Menu Bar == Widgets.
 struct SonePopoverView: View {
@@ -12,7 +22,6 @@ struct SonePopoverView: View {
     let onTogglePomodoro: () -> Void
     let onOpenWindow: () -> Void
     let onOpenLab: () -> Void
-    let onQuit: () -> Void
 
     @State private var hoveredMode: SoneMode?
 
@@ -24,9 +33,9 @@ struct SonePopoverView: View {
         state.mode != .pure && state.timerMode == "pomodoro"
     }
 
-    /// Forest pine in daylight, warm vermilion-rust in Pomodoro or Moonlit slate — matching iOS Live Activity & glass.
+    /// Pine accent for active state across all skies; vermilion reserved strictly for Pomodoro.
     private var activeTint: Color {
-        (isPomodoro || state.isDarkSky) ? state.rustColor : state.accentColor
+        isPomodoro ? state.rustColor : state.accentColor
     }
 
     var body: some View {
@@ -48,13 +57,13 @@ struct SonePopoverView: View {
 
                     HStack(spacing: 5) {
                         Text("Sone")
-                            .font(.custom("Georgia-Bold", size: 15.5))
+                            .font(SonePopoverFont.serif(16.5, weight: .semibold))
                             .foregroundColor(state.inkColor)
                         Text("—")
-                            .font(.custom("Georgia", size: 13.5))
+                            .font(SonePopoverFont.serif(14.5))
                             .foregroundColor(state.inkColor.opacity(0.40))
                         Text(captionMode.displayName)
-                            .font(.custom("Georgia", size: 15))
+                            .font(SonePopoverFont.serif(16, weight: .medium))
                             .foregroundColor(
                                 hoveredMode != nil && hoveredMode != state.mode
                                     ? state.inkColor
@@ -74,11 +83,11 @@ struct SonePopoverView: View {
                         if state.isTimedActive {
                             VStack(alignment: .trailing, spacing: 1) {
                                 Text(state.formattedTime)
-                                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                                    .font(SonePopoverFont.mono(16.5))
                                     .foregroundColor(state.isPlaying ? state.inkColor : state.inkColor.opacity(0.62))
                                 if isPomodoro {
                                     Text(state.timerPhase == "break" ? "BREAK" : "WORK")
-                                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                        .font(SonePopoverFont.mono(9, bold: true))
                                         .tracking(0.9)
                                         .foregroundColor(activeTint)
                                 }
@@ -88,11 +97,12 @@ struct SonePopoverView: View {
                             HStack(spacing: 5) {
                                 SoneCircadianGlyph(
                                     isDarkSky: state.isDarkSky,
+                                    skyPhase: state.skyPhase,
                                     color: state.inkColor.opacity(0.68)
                                 )
                                 .frame(width: 13.5, height: 13.5)
                                 Text(state.skyPhase)
-                                    .font(.system(size: 11.5, weight: .regular, design: .monospaced))
+                                    .font(SonePopoverFont.mono(11.5))
                                     .foregroundColor(state.inkColor.opacity(0.68))
                                     .lineLimit(1)
                             }
@@ -110,7 +120,7 @@ struct SonePopoverView: View {
                             .fill(state.rustColor)
                             .frame(width: 5, height: 5)
                         Text("Paused for active call")
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(SonePopoverFont.mono(10))
                             .foregroundColor(state.rustColor)
                         Spacer()
                     }
@@ -137,17 +147,20 @@ struct SonePopoverView: View {
                             }
                             .frame(maxHeight: .infinity, alignment: .center)
                         }
-                        .frame(height: 16)
+                        .frame(height: 25)
                     } else {
-                        LivingCapillaryWaveView(
-                            mode: state.mode,
-                            playing: state.isPlaying,
-                            visible: state.isPopoverVisible,
-                            primaryColor: activeTint,
-                            secondaryColor: state.inkColor
-                        )
-                        .frame(height: 64)
-                        .padding(.vertical, -20)
+                        ZStack {
+                            LivingCapillaryWaveView(
+                                mode: state.mode,
+                                playing: state.isPlaying,
+                                visible: state.isPopoverVisible,
+                                primaryColor: activeTint,
+                                secondaryColor: state.inkColor
+                            )
+                            .frame(height: 44)
+                        }
+                        .frame(height: 25)
+                        .clipped()
                         .allowsHitTesting(false)
                     }
 
@@ -163,7 +176,7 @@ struct SonePopoverView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("Play / Pause (⌥⌘Space)")
+                    .help("Play / Pause (\(GlobalHotkeyManager.shortcutDisplay))")
                 }
 
                 taperedRule
@@ -218,20 +231,21 @@ struct SonePopoverView: View {
                             onVolumeChange(next)
                         }
                     ),
+                    isDragging: $state.isDraggingVolume,
                     paper: state.paperColor,
                     ink: state.inkColor
                 )
 
                 taperedRule
 
-                // 5. Quiet Companion Footer: Lab + Pomodoro on left, Open escape hatch + Quit on right
+                // 5. Quiet Companion Footer: Lab + Pomodoro on left, Next Variation + Open on right
                 HStack(spacing: 12) {
                     Button(action: onOpenLab) {
                         HStack(spacing: 4.5) {
                             Image(systemName: "flask")
                                 .font(.system(size: 10, weight: .regular))
                             Text("Lab")
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(SonePopoverFont.mono(10.5))
                         }
                         .foregroundColor(state.inkColor.opacity(0.64))
                     }
@@ -250,7 +264,7 @@ struct SonePopoverView: View {
                                     )
                                     .frame(width: 5.5, height: 5.5)
                                 Text("25m")
-                                    .font(.system(size: 10.5, weight: isPomodoro ? .semibold : .regular, design: .monospaced))
+                                    .font(SonePopoverFont.mono(10.5, bold: isPomodoro))
                                     .foregroundColor(isPomodoro ? state.rustColor : state.inkColor.opacity(0.58))
                             }
                         }
@@ -260,10 +274,25 @@ struct SonePopoverView: View {
 
                     Spacer()
 
+                    if state.mode != .pure {
+                        Button(action: onNextVariation) {
+                            HStack(spacing: 3.5) {
+                                Text("Next")
+                                    .font(SonePopoverFont.mono(10.5))
+                                Image(systemName: "forward.end")
+                                    .font(.system(size: 9, weight: .medium))
+                            }
+                            .foregroundColor(state.inkColor.opacity(state.isPlaying ? 0.68 : 0.34))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!state.isPlaying)
+                        .help("Next music variation (⌘])")
+                    }
+
                     Button(action: onOpenWindow) {
                         HStack(spacing: 3.5) {
                             Text("Open")
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(SonePopoverFont.mono(10.5))
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 9, weight: .medium))
                         }
@@ -277,13 +306,6 @@ struct SonePopoverView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Open Sone window")
-
-                    Button(action: onQuit) {
-                        Text("Quit")
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundColor(state.inkColor.opacity(0.46))
-                    }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16)
@@ -827,7 +849,13 @@ private struct SoneEmblemMark: View {
 /// Subtle procedural cotton rag grain painted behind the popover so it feels like real Sone paper.
 private struct SoneCircadianGlyph: View {
     let isDarkSky: Bool
+    let skyPhase: String
     let color: Color
+
+    private var isHorizonPhase: Bool {
+        let lower = skyPhase.lowercased()
+        return lower.contains("dawn") || lower.contains("golden") || lower.contains("dusk")
+    }
 
     var body: some View {
         Canvas { ctx, size in
@@ -856,6 +884,31 @@ private struct SoneCircadianGlyph: View {
                         .translatedBy(x: -cx, y: -cy)
                 )
                 ctx.stroke(rotated, with: .color(color), style: strokeStyle)
+            } else if isHorizonPhase {
+                let sunCy = cy - s * 0.04
+                let coreR = s * 0.17
+                let coreRect = CGRect(x: cx - coreR, y: sunCy - coreR, width: coreR * 2, height: coreR * 2)
+                ctx.stroke(Path(ellipseIn: coreRect), with: .color(color), style: strokeStyle)
+
+                let rIn = s * 0.29
+                let rOut = s * 0.40
+                for idx in 0..<8 {
+                    if idx == 1 || idx == 2 || idx == 3 { continue }
+                    let ang = Double(idx) * (.pi / 4.0)
+                    var ray = Path()
+                    ray.move(to: CGPoint(x: cx + CGFloat(cos(ang)) * rIn, y: sunCy + CGFloat(sin(ang)) * rIn))
+                    ray.addLine(to: CGPoint(x: cx + CGFloat(cos(ang)) * rOut, y: sunCy + CGFloat(sin(ang)) * rOut))
+                    ctx.stroke(ray, with: .color(color), style: strokeStyle)
+                }
+
+                var horizon = Path()
+                let hY = cy + s * 0.28
+                horizon.move(to: CGPoint(x: cx - s * 0.42, y: hY))
+                horizon.addQuadCurve(
+                    to: CGPoint(x: cx + s * 0.42, y: hY),
+                    control: CGPoint(x: cx, y: hY - s * 0.14)
+                )
+                ctx.stroke(horizon, with: .color(color), style: strokeStyle)
             } else {
                 let coreR = s * 0.18
                 let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)
@@ -924,15 +977,31 @@ private struct CottonPaperBackdrop: View {
 /// Custom Acoustic Print horizontal letterpress volume fader (zero white macOS thumb, zero %).
 private struct AcousticVolumeFader: View {
     @Binding var value: Double
+    @Binding var isDragging: Bool
     let paper: Color
     let ink: Color
 
+    @State private var lastNonZeroVolume: Double = 0.85
+
     var body: some View {
         HStack(spacing: 10) {
-            Text("VOL")
-                .font(.system(size: 9.5, design: .monospaced))
-                .tracking(1.4)
-                .foregroundColor(ink.opacity(0.5))
+            Button(action: {
+                if value > 0.01 {
+                    lastNonZeroVolume = value
+                    value = 0.0
+                } else {
+                    value = max(0.15, lastNonZeroVolume)
+                }
+            }) {
+                Text("VOL")
+                    .font(SonePopoverFont.mono(9.5))
+                    .tracking(1.4)
+                    .foregroundColor(ink.opacity(value <= 0.01 ? 0.30 : 0.54))
+                    .strikethrough(value <= 0.01, color: ink.opacity(0.45))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(value <= 0.01 ? "Unmute volume" : "Mute volume")
 
             GeometryReader { geo in
                 let width = max(1, geo.size.width)
@@ -978,9 +1047,14 @@ private struct AcousticVolumeFader: View {
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { drag in
+                            if !isDragging { isDragging = true }
                             let raw = drag.location.x / width
                             let next = raw < 0.02 ? 0.0 : max(0.0, min(1.0, raw))
+                            if next > 0.01 { lastNonZeroVolume = next }
                             value = next
+                        }
+                        .onEnded { _ in
+                            isDragging = false
                         }
                 )
             }

@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { EmbedSlipView } from '../../src/components/EmbedSlipView';
+import { RotaryInkDial } from '../../src/components/RotaryInkDial';
+import { VerticalInkFader } from '../../src/components/VerticalInkFader';
+import { MiniSlipPiP } from '../../src/components/MiniSlipPiP';
 import { OpenBrainAudioEngine } from '../../src/audio/engine';
 import { restoreTimerEngine } from '../../src/hooks/useTimer';
-import { MODE_PRESETS } from '../../src/types/audio';
+import { registerMacBridgeActions } from '../../src/native/macBridge';
+import { consumeSharedMomentParams, sendSessionNotification } from '../../src/utils/pwa';
+import { DspScopeBank } from '../../src/audio/scopeAdapter';
+import { followMusic } from '../../src/lighting/musicResponse';
+import { advanceMusicInk, createMusicInk, musicContour, musicEcho } from '../../src/lighting/musicInk';
+import { inkContour, updateInkWeights } from '../../src/lighting/atmosphereInk';
+import { computeCelestialState } from '../../src/lighting/celestial';
+import { ATMOSPHERE_KEYS, MODE_PRESETS } from '../../src/types/audio';
 import { cloneMixConfig } from '../../src/storage/db';
 import { sanitizeAudioMixConfig, encodeMixToHash, decodeMixFromHash } from '../../src/storage/durability';
 import { completionAction, creditedSeconds, followsPlayback } from '../../src/audio/sessionPolicy';
@@ -119,6 +132,95 @@ test('recovering a live timer keeps its remaining time and an explicit hold', ()
   assert.equal(paused.isRunning, false);
   assert.equal(paused.accumulatedMs, live.accumulatedMs);
   assert.equal(restoreTimerEngine({ ...timer, mode: 'infinite' }, 12345).isRunning, false);
+});
+
+test('Pomodoro recovery preserves long breaks, short breaks and custom durations', () => {
+  for (const [completedCycles, breakMinutes, target] of [
+    [0, 5, 5], [3, 5, 5], [4, 5, 15], [5, 5, 5], [8, 20, 20],
+  ]) {
+    const timer = { mode: 'pomodoro', phase: 'break', durationMinutes: 25,
+      completedCycles, breakMinutes, remainingSec: target * 60 - 90, running: true, held: false };
+    const restored = restoreTimerEngine(timer, 100);
+    assert.equal(restored.completedCycles, completedCycles);
+    assert.equal(restored.accumulatedMs, 90_000);
+    assert.equal(restored.breakMinutes, breakMinutes);
+    const work = restoreTimerEngine({ ...timer, phase: 'work', remainingSec: 1200 }, 200);
+    assert.equal(work.accumulatedMs, 300_000);
+  }
+});
+
+test('the native bridge can restore a session before accepting silent transports', () => {
+  const previous = globalThis.window;
+  const calls = [];
+  globalThis.window = {
+    __SONE_PLATFORM__: 'ios',
+    webkit: { messageHandlers: { sone: { postMessage: ({ type }) => {
+      if (type === 'ready') window.__soneBridge.restoreSession({ mode: 'pure' }, { held: true });
+    } } } },
+  };
+  try {
+    const cleanup = registerMacBridgeActions({
+      restoreSession: (mix, timer) => calls.push([mix.mode, timer.held]),
+      pause: silent => calls.push(['pause', silent]),
+    });
+    window.__soneBridge.pause(true);
+    assert.deepEqual(calls, [['pure', true], ['pause', true]]);
+    cleanup();
+    assert.equal(window.__soneBridge, undefined);
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
+
+test('macOS and iOS receive the same top-level notification with its silent flag', async () => {
+  const previous = globalThis.window;
+  try {
+    for (const platform of ['macos', 'ios']) {
+      const messages = [];
+      globalThis.window = { __SONE_PLATFORM__: platform,
+        webkit: { messageHandlers: { sone: { postMessage: m => messages.push(m) } } } };
+      for (const silent of [true, false]) {
+        const notification = { title: 'Work session complete', body: '15m break started', silent };
+        await sendSessionNotification(notification);
+        assert.deepEqual(messages.shift(), { type: 'notify', ...notification });
+      }
+      assert.equal(messages.length, 0);
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
+
+test('Pure countdowns remain visible in embeds and picture-in-picture', () => {
+  for (const Player of [EmbedSlipView, MiniSlipPiP]) {
+    const props = { config: MODE_PRESETS.pure, isPlaying: true };
+    const timerState = { mode: 'countdown', isRunning: true, formattedTime: '12:34' };
+    const timed = renderToStaticMarkup(createElement(Player, { ...props, timerState }));
+    assert.match(timed, />12:34</);
+    assert.doesNotMatch(timed, /aria-label="Next variation"/);
+    const continuous = renderToStaticMarkup(createElement(Player, {
+      ...props, timerState: { ...timerState, mode: 'infinite' },
+    }));
+    assert.match(continuous, />∞</);
+    assert.doesNotMatch(continuous, /12:34/);
+  }
+});
+
+test('embed links retain mode and timer on reload and ignore unknown mode names', () => {
+  const previous = globalThis.window;
+  const location = { pathname: '/embed/', search: '?mode=Lucid&timer=50' };
+  try {
+    globalThis.window = { location };
+    assert.deepEqual(consumeSharedMomentParams(), { mode: 'adhd-gamma' });
+    assert.equal(location.search, '?mode=Lucid&timer=50');
+    location.search = '?mode=constructor';
+    assert.equal(consumeSharedMomentParams(), null);
+  } finally {
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
 });
 
 test('holding a sleep countdown freezes gain, completion stays silent, replay resets it', () => {
@@ -264,4 +366,225 @@ test('all six sample-backed layers survive same-rate and changed-rate graph rebu
       assert.ok(Math.sqrt(diff / rate) > 1e-5, key + ' lost sample at ' + rate);
     }
   }
+});
+
+test('each Pure layer leaves a distinct, finite ink contour', () => {
+  const silent = Object.fromEntries(ATMOSPHERE_KEYS.map(k => [k, 0]));
+  const signatures = new Set();
+  for (const key of ATMOSPHERE_KEYS) {
+    const weights = { ...silent };
+    updateInkWeights(weights, { ...silent, [key]: 0.3 }, Infinity);
+    const points = Array.from({ length: 129 }, (_, i) => inkContour(weights, i / 128, 0.8));
+    assert.ok(points.every(Number.isFinite), key);
+    assert.ok(Math.max(...points.map(Math.abs)) > 0.1, key);
+    signatures.add(points.map(y => y.toFixed(3)).join(','));
+  }
+  assert.equal(signatures.size, ATMOSPHERE_KEYS.length);
+  assert.equal(inkContour(silent, 0.25, 1), 0);
+});
+
+test('changing a Pure mix blends the ink by level, independently of frame rate', () => {
+  const silent = Object.fromEntries(ATMOSPHERE_KEYS.map(k => [k, 0]));
+  const mix = Object.freeze({ ...silent, brown: 0.75, rain: 0.25 });
+  const weights = { ...silent };
+  updateInkWeights(weights, mix, 32);
+  assert.ok(weights.brown > 0 && weights.brown < 0.75);
+  const faster = { ...silent };
+  updateInkWeights(faster, mix, 16);
+  updateInkWeights(faster, mix, 16);
+  assert.ok(Math.abs(faster.brown - weights.brown) < 1e-12);
+  updateInkWeights(weights, mix, Infinity);
+  const brown = inkContour({ ...silent, brown: 1 }, 0.31, 2);
+  const rain = inkContour({ ...silent, rain: 1 }, 0.31, 2);
+  assert.ok(Math.abs(inkContour(weights, 0.31, 2) - (0.75 * brown + 0.25 * rain)) < 1e-12);
+  updateInkWeights(weights, silent, Infinity);
+  assert.deepEqual(weights, silent);
+});
+
+test('label pigments stay legible against base paper through the solar cycle', () => {
+  function luminance(hex) {
+    const [r, g, b] = hex.slice(1).match(/../g).map(pair => {
+      const c = parseInt(pair, 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  const date = new Date(2026, 5, 21);
+  for (let minute = 0; minute < 1440; minute++) {
+    const sky = computeCelestialState(minute, date);
+    for (const key of ['ink', 'inkMuted', 'inkFaint', 'accent', 'rust']) {
+      const contrast = (luminance(sky.paperBase) + 0.05) / (luminance(sky[key]) + 0.05);
+      assert.ok(contrast >= 4.5, `${key} at minute ${minute}: ${contrast} on ${sky.paperBase}`);
+    }
+  }
+});
+
+test('music waves stay smooth through abrupt volume changes at 30 fps', () => {
+  for (const mode of ['relax', 'focus', 'adhd-beta', 'adhd-gamma']) {
+    const ink = createMusicInk(MODE_PRESETS[mode]);
+    const previous = Array.from({ length: 160 }, (_, i) => musicContour(ink, i / 159));
+    for (let frame = 0; frame < 300; frame++) {
+      const energy = frame % 2 ? 0 : 1;
+      advanceMusicInk(ink, MODE_PRESETS[mode], energy, 1000 / 30);
+      for (let i = 0; i < previous.length; i++) {
+        const u = i / 159;
+        const next = musicContour(ink, u);
+        // 190px Sanctuary canvas at the default 27% amplitude.
+        assert.ok(Math.abs(next - previous[i]) * 190 * 0.27 < 2.5, mode);
+        assert.ok(Math.abs(next) < 1 && Math.abs(musicEcho(ink, u)) < 0.4);
+        previous[i] = next;
+      }
+    }
+  }
+});
+
+test('music ink responds to level without shifting phase or depending on frame rate', () => {
+  const quiet = createMusicInk(MODE_PRESETS.relax);
+  const loud = createMusicInk(MODE_PRESETS.relax);
+  const fast = createMusicInk(MODE_PRESETS.relax);
+  for (let i = 0; i < 60; i++) {
+    advanceMusicInk(quiet, MODE_PRESETS.relax, 0, 1000 / 30);
+    advanceMusicInk(loud, MODE_PRESETS.relax, 1, 1000 / 30);
+    for (let j = 0; j < 4; j++) advanceMusicInk(fast, MODE_PRESETS.relax, 1, 1000 / 120);
+  }
+  assert.equal(quiet.phase, loud.phase);
+  assert.ok(Math.abs(musicContour(loud, 0.5)) > Math.abs(musicContour(quiet, 0.5)));
+  assert.ok(Math.abs(musicContour(loud, 0.5) - musicContour(fast, 0.5)) < 1e-12);
+  const phase = loud.phase;
+  advanceMusicInk(loud, MODE_PRESETS['adhd-gamma'], 0, 1000 / 30);
+  assert.ok(loud.phase > phase && loud.phase - phase < 0.04);
+  assert.ok(loud.weights.relax > 0 && loud.weights['adhd-gamma'] > 0);
+});
+
+test('music modes have different motion even with no added atmospheres', () => {
+  const isolate = mode => ({
+    ...MODE_PRESETS[mode], noise: Object.fromEntries(ATMOSPHERE_KEYS.map(key => [key, 0])),
+  });
+  const drift = isolate('relax');
+  const steady = isolate('focus');
+  const lucid = isolate('adhd-gamma');
+  const tide = createMusicInk(drift);
+  const standing = createMusicInk(steady);
+  const ripples = createMusicInk(lucid);
+  const heights = [];
+  for (let i = 0; i < 300; i++) {
+    advanceMusicInk(tide, drift, 0.5, 1000 / 30);
+    advanceMusicInk(standing, steady, 0.5, 1000 / 30);
+    advanceMusicInk(ripples, lucid, 0.5, 1000 / 30);
+    heights.push(musicContour(tide, 0.5));
+    assert.equal(musicContour(standing, 0.5), 0, 'Steady keeps its central crossing');
+    const center = 0.5 + 0.22 * Math.sin(ripples.swell) / (2 * Math.PI);
+    const left = musicContour(ripples, center - 0.16);
+    const right = musicContour(ripples, center + 0.16);
+    assert.ok(Math.abs(left - right) < 1e-10, 'Lucid moves outward on both sides');
+  }
+  assert.ok(Math.max(...heights) - Math.min(...heights) > 0.7, 'Drift rolls through the center');
+
+  const pulse = isolate('adhd-beta');
+  const pair = createMusicInk(pulse);
+  assert.ok(musicContour(pair, 0.43) > musicContour(pair, 0.5));
+  assert.ok(musicContour(pair, 0.58) > musicContour(pair, 0.5));
+  const faster = createMusicInk(pulse);
+  const doubleTime = { ...pulse, music: { ...pulse.music, bpm: pulse.music.bpm * 2 } };
+  for (let i = 0; i < 45; i++) {
+    advanceMusicInk(pair, pulse, 0.5, 1000 / 30);
+    advanceMusicInk(faster, doubleTime, 0.5, 1000 / 30);
+  }
+  assert.ok(Math.abs(musicContour(pair, 0.47) - musicContour(faster, 0.47)) > 0.04);
+});
+
+test('music ink follows the mix without snapping to a new level', () => {
+  const base = MODE_PRESETS.focus;
+  const ink = createMusicInk(base);
+  const changed = { ...base, music: { ...base.music, source: 'lofi' },
+    neural: { ...base.neural, depth: 0.78 }, noise: { ...base.noise, rain: 0.6 } };
+  advanceMusicInk(ink, changed, 0.2, 33);
+  const target = createMusicInk(changed);
+  assert.ok(ink.layers.rain > base.noise.rain && ink.layers.rain < target.layers.rain);
+  assert.ok(ink.balance > base.music.hybridBalance && ink.balance < 1);
+  assert.ok(ink.depth > createMusicInk(base).depth && ink.depth < target.depth);
+});
+
+test('dials use descriptive positions and only faders render percentage readouts', () => {
+  const props = { label: 'Warmth', value: 0.8, onChange() {} };
+  const dial = renderToStaticMarkup(createElement(RotaryInkDial, {
+    ...props, leftLabel: 'Deep', rightLabel: 'Bright',
+  }));
+  assert.match(dial, /aria-valuetext="Toward Bright"/);
+  assert.doesNotMatch(dial, /sone-readout|\d%/);
+  const fader = renderToStaticMarkup(createElement(VerticalInkFader, { ...props, label: 'Rain' }));
+  assert.match(fader, /sone-readout[^>]*>80%/);
+});
+
+test('native and web scope frames carry the same music detail without altering PCM', () => {
+  const bank = new DspScopeBank();
+  const samples = new Float32Array(512).fill(0.25);
+  const meters = Float32Array.from({ length: 10 }, (_, i) => (i + 1) / 16);
+  const pcm = Buffer.alloc(512 * 4 + 20);
+  pcm.fill(Buffer.from([0, 32]), 0, 2048);
+  meters.forEach((m, i) => pcm.writeInt16LE(m * 32768, 2048 + i * 2));
+  const master = bank.masterAnalyser;
+  bank.pushBase64Int16Stereo(pcm.toString('base64'));
+  const output = new Float32Array(512);
+  master.getFloatTimeDomainData(output);
+  assert.deepEqual(output, samples);
+  assert.deepEqual(master.musicMeters, meters);
+  bank.pushBase64Int16Stereo(pcm.subarray(0, 2048).toString('base64'));
+  assert.equal(master.musicMeters, undefined);
+  const transferred = meters.slice();
+  bank.pushFloatStereo(samples, samples, transferred);
+  transferred.fill(0);
+  assert.deepEqual(master.musicMeters, meters);
+});
+
+test('the DSP reports played chords through a loud noise bed and sleeps without scope polls', () => {
+  const mix = cloneMixConfig(MODE_PRESETS.relax);
+  mix.music.ambientChapter = 'felt-piano';
+  mix.noise.brown = 1;
+  const meters = view(x.wasm_music_meters_ptr(), 10);
+  init(mix);
+  let chord = false;
+  let bands = false;
+  for (let i = 0; i < 250; i++) {
+    x.wasm_refresh_scope(512);
+    bands ||= meters.slice(0, 4).every(v => v > 0);
+    chord ||= meters.slice(4, 9).filter(v => v > 0.08).length >= 2;
+    if (bands && chord) break;
+    render(1920);
+  }
+  assert.ok(bands && chord);
+  render(48000);
+  x.wasm_refresh_scope(512);
+  assert.ok(meters.every(v => v === 0));
+  mix.music.volume = 0;
+  init(mix);
+  x.wasm_refresh_scope(512);
+  assert.ok(render(9600) > 0.01);
+  x.wasm_refresh_scope(512);
+  assert.ok(meters.every(v => v === 0), 'brown noise must not trigger music events');
+});
+
+test('Lucid reacts to voicing, timbre and crescendos at identical master volume', () => {
+  const mix = MODE_PRESETS['adhd-gamma'];
+  const samples = new Float32Array(512);
+  function trace(meters, frames = 4) {
+    const ink = createMusicInk(mix);
+    for (let frame = 0; frame < frames; frame++) {
+      followMusic(ink.live, samples, meters, 0.08, 1000 / 30);
+      advanceMusicInk(ink, mix, 0.42, 1000 / 30);
+    }
+    return Array.from({ length: 160 }, (_, i) =>
+      musicContour(ink, i / 159) * 51.3 * Math.sin(i / 159 * Math.PI) ** 0.62);
+  }
+  const difference = (a, b) => Math.max(...a.map((y, i) => Math.abs(y - b[i])));
+  const height = a => Math.sqrt(a.reduce((sum, y) => sum + y * y, 0) / a.length);
+  const bed = [0.03, 0.02, 0.01, 0.005, 0, 0, 0, 0, 0, 0];
+  const chord = [...bed];
+  chord[5] = 0.24;
+  chord[6] = 0.38;
+  assert.ok(difference(trace(bed), trace(chord)) > 12, 'visible within 133 ms');
+  assert.ok(difference(trace(chord), trace([...bed.slice(0, 7), 0.38, 0.24, 0])) > 12);
+  assert.ok(difference(trace(bed), trace([...bed.slice(0, 9), 0.35])) > 7);
+  assert.ok(difference(trace([0.04, 0, 0, 0]), trace([0, 0, 0, 0.04])) > 12);
+  assert.ok(height(trace(bed, 30)) > 1.4 * height(trace(bed.map(v => v * 0.1), 30)));
 });

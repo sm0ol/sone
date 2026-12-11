@@ -101,7 +101,7 @@ export function InkStamp({
   className = '',
 }: InkStampProps) {
   const isPomodoro = timerMode === 'pomodoro';
-  const pigment = isPomodoro ? 'var(--rust)' : 'var(--accent)';
+  const pigment = isPomodoro ? 'var(--vermilion)' : 'var(--accent)';
   // Standard seals progressively build up across duration / continuous chain tiers:
   // Tier 1 (< 40m): 1 ring; Tier 2 (40m..74m): 2 rings; Tier 3 (75m+): 3 rings + compass ticks
   const tier: 1 | 2 | 3 =
@@ -263,7 +263,9 @@ export function InkStamp({
       role="img"
       aria-label={label}
       className={`ink-multiply shrink-0 overflow-visible ${
-        fresh ? 'animate-[sone-stamp-press_500ms_cubic-bezier(0.22,1,0.36,1)]' : ''
+        fresh
+          ? 'sone-stamp-fresh animate-[sone-stamp-press_500ms_cubic-bezier(0.22,1,0.36,1)]'
+          : ''
       } ${className}`}
       style={{ color: pigment }}
     >

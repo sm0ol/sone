@@ -396,7 +396,7 @@ const SunGlyph = memo(function SunGlyph({
         y1="8"
         x2="-1.2"
         y2="8"
-        stroke="var(--accent-warm, var(--rust, #9E4428))"
+        stroke="var(--vermilion, #9E4428)"
         strokeWidth="0.6"
         strokeLinecap="round"
         opacity="0"
@@ -407,7 +407,7 @@ const SunGlyph = memo(function SunGlyph({
         y1="8"
         x2="17.2"
         y2="8"
-        stroke="var(--accent-warm, var(--rust, #9E4428))"
+        stroke="var(--vermilion, #9E4428)"
         strokeWidth="0.6"
         strokeLinecap="round"
         opacity="0"
@@ -417,7 +417,7 @@ const SunGlyph = memo(function SunGlyph({
         cx="1.8"
         cy="8"
         r="0.1"
-        fill="var(--accent-warm, var(--rust, #9E4428))"
+        fill="var(--vermilion, #9E4428)"
         stroke="none"
         opacity="0"
       />
@@ -426,7 +426,7 @@ const SunGlyph = memo(function SunGlyph({
         cx="14.2"
         cy="8"
         r="0.1"
-        fill="var(--accent-warm, var(--rust, #9E4428))"
+        fill="var(--vermilion, #9E4428)"
         stroke="none"
         opacity="0"
       />
@@ -526,10 +526,12 @@ export function CelestialControl({
     }
   }, [disabled, open]);
 
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
 
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       if (
         containerRef.current &&
         !containerRef.current.contains(event.target as Node)
@@ -540,14 +542,16 @@ export function CelestialControl({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         setOpenState(false);
+        triggerRef.current?.focus();
       }
     };
 
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [open]);
@@ -603,7 +607,7 @@ export function CelestialControl({
         {celestial.body === 'sun' ? (
           <SunGlyph sunAltitude={sunAltitude} />
         ) : (
-          <MoonGlyph phase={0} />
+          <MoonGlyph phase={moonPhase} />
         )}
       </span>
     </span>
@@ -616,6 +620,7 @@ export function CelestialControl({
     >
       {compact ? (
         <button
+          ref={triggerRef}
           type="button"
           onClick={handleToggleTrigger}
           disabled={disabled}
@@ -644,6 +649,7 @@ export function CelestialControl({
         </button>
       ) : (
         <button
+          ref={triggerRef}
           type="button"
           onClick={handleToggleTrigger}
           disabled={disabled}
@@ -675,7 +681,7 @@ export function CelestialControl({
         <div
           role="dialog"
           aria-label="Circadian Lighting Preview"
-          className={`absolute right-0 top-full z-40 w-72 rounded-[2px] border border-[var(--ink)] bg-[var(--paper-elevated)] p-4 flex flex-col gap-3.5 ${
+          className={`absolute right-0 top-full z-40 w-72 rounded-[2px] border border-[var(--ink)] bg-[var(--paper-elevated)] p-4 flex flex-col gap-3.5 animate-[sone-cue-fade_160ms_cubic-bezier(0.22,1,0.36,1)] ${
             compact ? 'mt-3' : 'mt-2'
           }`}
         >
@@ -734,13 +740,13 @@ export function CelestialControl({
               </SliderControl>
             </Slider>
 
-            <div className="flex justify-between font-mono-tech text-[0.625rem] text-[var(--ink-faint)] select-none">
+            <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)] select-none">
               <span>{use24HourClock ? '00:00' : '12 AM'}</span>
               <span>{use24HourClock ? '12:00' : '12 PM'}</span>
               <span>{use24HourClock ? '24:00' : '12 AM'}</span>
             </div>
 
-            <div className="flex items-center justify-between font-mono-tech text-[0.625rem] text-[var(--ink-faint)] select-none">
+            <div className="flex items-center justify-between font-mono-tech text-xs text-[var(--ink-faint)] select-none">
               <span>Sunrise {sunriseStr}</span>
               <span>Sunset {sunsetStr}</span>
             </div>
@@ -760,7 +766,7 @@ export function CelestialControl({
                     onLiveClockChange(false);
                     onMinutesChange(preset.minutes);
                   }}
-                  className={`appearance-none h-7 font-mono-tech text-[0.6875rem] cursor-pointer transition-colors border-0 ${
+                  className={`appearance-none h-7 font-mono-tech text-xs cursor-pointer transition-colors border-0 ${
                     idx > 0 ? 'border-l border-[var(--rule)]' : ''
                   } ${
                     isSelected
@@ -779,7 +785,7 @@ export function CelestialControl({
               <button
                 type="button"
                 onClick={onShareMoment}
-                className="appearance-none w-full flex items-center justify-between gap-2 font-mono-tech text-[0.6875rem] bg-transparent border-0 p-0 cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink)] transition-colors"
+                className="appearance-none w-full flex items-center justify-between gap-2 font-mono-tech text-xs bg-transparent border-0 p-0 cursor-pointer text-[var(--ink-muted)] hover:text-[var(--ink)] transition-colors"
               >
                 <span className="inline-flex items-center gap-1.5">
                   {shareCopied ? (

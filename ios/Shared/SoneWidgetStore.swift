@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shared App Group snapshot persisted by the Sone iOS app and read by SoneWidgets
-/// so Home Screen & Lock Screen widgets always mirror the user's active mode, timer, and playback state.
+/// so Home Screen, Lock Screen, and Control Center widgets always mirror the user's active mode, timer, and sky.
 struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
     var mode: String
     var modeName: String
@@ -11,6 +11,12 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
     var timerRunning: Bool
     var timerEndDate: Date?
     var updatedAt: Date
+    var paperBase: String?
+    var inkHex: String?
+    var accentHex: String?
+    var rustHex: String?
+    var skyPhase: String?
+    var isDarkSky: Bool?
 
     static let defaultSnapshot = SoneWidgetSnapshot(
         mode: "focus",
@@ -20,7 +26,13 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
         timerMinutes: 25,
         timerRunning: false,
         timerEndDate: nil,
-        updatedAt: .distantPast
+        updatedAt: .distantPast,
+        paperBase: nil,
+        inkHex: nil,
+        accentHex: nil,
+        rustHex: nil,
+        skyPhase: nil,
+        isDarkSky: nil
     )
 
     /// Returns whether two snapshots differ meaningfully for WidgetKit timeline reload purposes
@@ -31,7 +43,10 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
             isPlaying != other.isPlaying ||
             timerMode != other.timerMode ||
             timerMinutes != other.timerMinutes ||
-            timerRunning != other.timerRunning {
+            timerRunning != other.timerRunning ||
+            paperBase != other.paperBase ||
+            skyPhase != other.skyPhase ||
+            isDarkSky != other.isDarkSky {
             return true
         }
         switch (timerEndDate, other.timerEndDate) {
@@ -73,6 +88,10 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
 
     // A stale Pause button must never start music that already stopped.
     var playbackActionURL: URL {
+        Self.playbackActionURL(isPlaying: isPlaying)
+    }
+
+    static func playbackActionURL(isPlaying: Bool) -> URL {
         URL(string: isPlaying ? "sone-action://pause" : "sone-action://play")!
     }
 

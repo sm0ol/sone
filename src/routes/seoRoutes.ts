@@ -34,7 +34,7 @@ export interface SeoRouteDef {
   paragraphs: readonly string[];
   faq: readonly FaqEntry[];
   ogSky: 'dawn' | 'day' | 'golden' | 'moonlit';
-  ogMode: 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
+  ogMode: 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
   preset: SeoRoutePreset;
 }
 
@@ -91,7 +91,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'day',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ brown: 0.72 }),
@@ -174,7 +174,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
     heading: 'Continuous rain without loop seams',
     paragraphs: [
       'Sone plays rain from an open-licensed field recording and jumps to a new random point every 8 to 16 seconds, crossfading with equal power. The rainfall keeps shifting for hours and never reaches a loop boundary where one drop or gust repeats. This preset adds a touch of brown noise to fill out the low end.',
-      'The page starts in Pure mode with music and binaural tones muted, so only rain and warmth play. Lower the Warmth slider to soften crisp drops for late-night reading, turn Motion down for a calmer texture, or add distant thunder and fire from the atmosphere shelf.',
+      'The page starts in Pure mode with music and binaural tones muted, so only rain and warmth play. Lower the Warmth dial to soften crisp drops for late-night reading, turn Motion down for a calmer texture, or add distant thunder and fire from The Lab.',
     ],
     faq: [
       {
@@ -194,7 +194,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'moonlit',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ rain: 0.74, brown: 0.18 }),
@@ -242,19 +242,19 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       'Free 25/5 Pomodoro timer with built-in focus music. Session arcs shape the audio, a singing-bowl chime marks breaks, and the timer stays accurate in background tabs.',
     heading: 'Pomodoro timer paired with generative audio',
     paragraphs: [
-      'This preset starts a 25 minute focus block followed by a 5 minute break, with Steady mode playing a 14 Hz focus soundscape throughout. A background worker keeps the clock accurate even when your browser throttles inactive tabs. A three-stage session arc moves the audio from a calm entry into sustained focus and then a gentle landing, and a singing-bowl chime marks the break.',
+      'Start with 25 minutes of focus in Steady mode. A singing-bowl chime marks a 5-minute break. After every fourth focus block, take a longer 15-minute break.',
       'The clock and the sound engine live in one tab, so you do not need a separate timer app beside a music stream. When a work block ends, Sone eases into the break without a jarring alarm. Completed sessions are saved in a ledger in your browser, so you can review your streak without creating an account.',
     ],
     faq: [
       {
         question: 'How long is a Pomodoro with this timer?',
         answer:
-          'The preset runs a 25 minute focus block and a 5 minute break. The timer repeats the cycle, and the audio follows a three-stage arc inside each block.',
+          'Each focus block lasts 25 minutes. Breaks last 5 minutes, or 15 minutes after every fourth completed block.',
       },
       {
         question: 'Does the timer stay accurate in a background tab?',
         answer:
-          'Yes. The clock runs in a background worker, so it does not drift when the browser throttles inactive tabs. The audio engine keeps playing alongside it.',
+          'Sone measures elapsed time even when the browser slows screen updates. If the browser suspends the tab, the chime and phase change may wait until it wakes up.',
       },
       {
         question: 'Do I need an account to keep my sessions?',
@@ -336,7 +336,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'day',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ white: 0.58 }),
@@ -371,7 +371,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'dawn',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ pink: 0.68 }),
@@ -406,7 +406,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'golden',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ waves: 0.72, wind: 0.12 }),
@@ -441,7 +441,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'golden',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ fire: 0.72, vinyl: 0.08 }),
@@ -456,7 +456,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
     heading: 'Rain with distant rolling thunder',
     paragraphs: [
       'The thunder layer is a low-passed rumble in the 32 to 240 Hz range, so it reads as a storm far away and has no sharp cracks. Sone times each swell at random and lays it over continuous rain, so you cannot predict the next roll. The rain recording jumps to a new random point every 8 to 16 seconds, which removes any loop seam.',
-      'The preset starts in Pure mode with no music and no mid-roll ads, and it keeps playing offline. Lower the thunder level for a lighter storm, or raise Warmth to soften the rain. For sleep, use the sleep page to add a countdown and automatic fade.',
+      'The preset starts in Pure mode with no music and no mid-roll ads, and it keeps playing offline. Lower the thunder level for a lighter storm, or lower Warmth to soften the rain. For sleep, use the sleep page to add a countdown and automatic fade.',
     ],
     faq: [
       {
@@ -476,7 +476,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'moonlit',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ rain: 0.66, thunder: 0.58 }),
@@ -511,7 +511,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'dawn',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ wind: 0.7 }),
@@ -546,7 +546,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'golden',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ vinyl: 0.68, brown: 0.14 }),
@@ -581,7 +581,7 @@ export const SEO_ROUTES: readonly SeoRouteDef[] = [
       },
     ],
     ogSky: 'moonlit',
-    ogMode: 'relax',
+    ogMode: 'pure',
     preset: {
       mode: 'pure',
       atmospheres: pureMix({ bowl: 0.64 }),
@@ -613,8 +613,8 @@ export const ABOUT_FAQ: readonly FaqEntry[] = [
   {
     question: 'Can I embed Sone in Notion?',
     answer:
-      'Yes. Paste the embed URL below into a Notion embed block. Add ?sky=moonlit for dark dashboards or ?mode=focus to choose a starting mode.',
-    codeSnippet: 'https://sone.audio/embed?mode=focus&sky=day',
+      'Yes. Paste the embed URL below into a Notion embed block. Add ?sky=moonlit for dark dashboards or ?mode=steady to choose a starting mode.',
+    codeSnippet: 'https://sone.audio/embed?mode=steady&sky=day',
   },
 ];
 

@@ -153,26 +153,24 @@ export function AboutView({
 
       <article className="max-w-[580px] mx-auto pt-6">
         <h1 className="font-display text-[2rem] sm:text-[2.25rem] leading-[1.15] text-[var(--ink)] font-normal ink-multiply m-0">
-          Focus and white noise audio, free and open source.
+          An acoustic instrument for quiet work.
         </h1>
 
         <p className="font-display text-[1.1rem] leading-[1.62] text-[var(--ink)] mt-5 mb-0">
-          Sone is a free, open-source focus and white noise app for the web,
-          macOS, and iOS. You do not need an account, and there are no
-          subscriptions, ads, or tracking.
+          Sone synthesizes stereo binaural beats, multiband amplitude modulation,
+          ten seamless atmospheres, and generative ambient and lo-fi music directly
+          on your device. No accounts, no subscriptions, no ads, and no AI audio.
         </p>
 
         <p className="font-display text-[1.1rem] leading-[1.62] text-[var(--ink)] mt-4 mb-0">
-          Your device generates all the sound locally, including stereo binaural
-          beats, multiband amplitude modulation, ten ambient sound layers, and
-          generative ambient and lo-fi tracks. The paper background shifts
-          through the day to match your local sky.
+          Available free and open-source on the web, macOS, and iOS, on living
+          cotton paper that shifts through the day to match your local sky.
         </p>
 
         <section aria-labelledby="about-modes-heading" className="mt-10">
           <h2
             id="about-modes-heading"
-            className="font-mono-tech text-[0.7rem] tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-3"
+            className="font-mono-tech text-xs tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-3"
           >
             The five modes
           </h2>
@@ -183,10 +181,11 @@ export function AboutView({
                 key={entry.mode}
                 type="button"
                 onClick={() => onSelectModeAndPlay(entry.mode)}
+                title={`Open player in ${entry.name} mode`}
                 className={`mode-sig-btn group appearance-none bg-transparent border-t-0 border-l-0 border-[var(--rule)] px-2 py-3.5 flex flex-col items-center gap-1.5 cursor-pointer text-center ${
                   index < 4
                     ? 'border-b sm:border-b-0 sm:border-r'
-                    : 'border-b-0 border-r-0'
+                    : 'col-span-2 sm:col-span-1 border-b-0 border-r-0'
                 } ${index % 2 === 0 && index < 4 ? 'border-r' : 'border-r-0'}`}
               >
                 <svg
@@ -242,7 +241,7 @@ export function AboutView({
         <section aria-labelledby="about-sound-heading" className="mt-10">
           <h2
             id="about-sound-heading"
-            className="font-mono-tech text-[0.7rem] tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-2"
+            className="font-mono-tech text-xs tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-2"
           >
             How the sound works
           </h2>
@@ -251,7 +250,7 @@ export function AboutView({
             {SOUND_LEDGER.map((row) => (
               <div
                 key={row.label}
-                className="grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-y-1 gap-x-4 py-3 border-b border-[var(--rule)]/50 last:border-b-0"
+                className="grid grid-cols-1 sm:grid-cols-[148px_1fr] gap-y-1 gap-x-4 py-3 border-b border-[var(--rule)] last:border-b-0"
               >
                 <dt className="font-mono-tech text-xs text-[var(--ink)] pt-0.5">
                   {row.label}
@@ -267,13 +266,13 @@ export function AboutView({
         <section aria-labelledby="about-platforms-heading" className="mt-10">
           <h2
             id="about-platforms-heading"
-            className="font-mono-tech text-[0.7rem] tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-2"
+            className="font-mono-tech text-xs tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-2"
           >
             Where to get Sone
           </h2>
 
           <div>
-            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)]/50 items-baseline">
+            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)] items-baseline">
               <span className="font-mono-tech text-xs text-[var(--ink)]">
                 Web
               </span>
@@ -289,7 +288,7 @@ export function AboutView({
               </a>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)]/50 items-baseline">
+            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)] items-baseline">
               <span className="font-mono-tech text-xs text-[var(--ink)]">
                 macOS
               </span>
@@ -307,7 +306,7 @@ export function AboutView({
               </a>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)]/50 items-baseline">
+            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)] items-baseline">
               <span className="font-mono-tech text-xs text-[var(--ink)]">
                 iOS
               </span>
@@ -315,11 +314,11 @@ export function AboutView({
                 Native app with Lock Screen Live Activities and widgets
               </span>
               <span className="font-mono-tech text-xs text-[var(--ink-muted)]">
-                App Store (soon)
+                Native iOS
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)]/50 items-baseline">
+            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)] items-baseline">
               <span className="font-mono-tech text-xs text-[var(--ink)]">
                 YouTube
               </span>
@@ -336,9 +335,9 @@ export function AboutView({
               </a>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)]/50 items-baseline">
+            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)] items-baseline">
               <span className="font-mono-tech text-xs text-[var(--ink)]">
-                Notion embed
+                Embed
               </span>
               <span className="font-display text-[1.02rem] leading-[1.5] text-[var(--ink-muted)]">
                 Compact cotton-paper player for study dashboards
@@ -352,7 +351,7 @@ export function AboutView({
               </a>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)]/50 items-baseline">
+            <div className="grid grid-cols-1 sm:grid-cols-[100px_1fr_auto] gap-y-1 gap-x-3 py-2.5 border-b border-[var(--rule)] items-baseline">
               <span className="font-mono-tech text-xs text-[var(--ink)]">
                 Source
               </span>
@@ -389,7 +388,7 @@ export function AboutView({
         <section aria-labelledby="about-presets-heading" className="mt-10">
           <h2
             id="about-presets-heading"
-            className="font-mono-tech text-[0.7rem] tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-3"
+            className="font-mono-tech text-xs tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-3"
           >
             Instant presets
           </h2>
@@ -414,17 +413,16 @@ export function AboutView({
         <section aria-labelledby="about-faq-heading" className="mt-10">
           <h2
             id="about-faq-heading"
-            className="font-mono-tech text-[0.7rem] tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-2"
+            className="font-mono-tech text-xs tracking-[0.08em] text-[var(--ink-faint)] font-normal mb-2"
           >
             Questions
           </h2>
 
           <div>
-            {ABOUT_FAQ.map((entry, index) => (
+            {ABOUT_FAQ.map((entry) => (
               <details
                 key={entry.question}
-                open={index === 0}
-                className="group border-b border-[var(--rule)]/50 last:border-b-0 py-3"
+                className="group border-b border-[var(--rule)] last:border-b-0 py-3"
               >
                 <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer flex items-baseline justify-between gap-4 select-none">
                   <span className="font-display text-[1.1rem] leading-snug text-[var(--ink)] group-hover:text-[var(--accent)] transition-colors">

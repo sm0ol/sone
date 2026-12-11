@@ -52,6 +52,7 @@ final class CallActivityMonitor {
     private var streamConfigListeners: [AudioDeviceID: Listener] = [:]
     private var inputListeners: [AudioDeviceID: [Listener]] = [:]
     private var lastMicActive = false
+    private var onsetWorkItem: DispatchWorkItem?
     private var resumeWorkItem: DispatchWorkItem?
 
     func start() {
@@ -73,6 +74,8 @@ final class CallActivityMonitor {
             for listener in listeners { listener.remove() }
         }
         inputListeners.removeAll()
+        onsetWorkItem?.cancel()
+        onsetWorkItem = nil
         resumeWorkItem?.cancel()
         resumeWorkItem = nil
         lastMicActive = false
@@ -151,17 +154,30 @@ final class CallActivityMonitor {
     }
 
     private var isMicActive: Bool {
-        inputListeners.values.contains { $0.first?.running == true }
+        inputListeners.values.contains { listeners in
+            listeners.contains { $0.running == true }
+        }
     }
 
     private func checkMicActivity() {
         if isMicActive {
             resumeWorkItem?.cancel()
             resumeWorkItem = nil
-            guard !lastMicActive else { return }
-            lastMicActive = true
-            onMicActiveChanged?(true)
-        } else if lastMicActive && resumeWorkItem == nil {
+            guard !lastMicActive, onsetWorkItem == nil else { return }
+            // Require ~1.2s sustained mic use so brief Dictation/Siri/voice-command bursts do not interrupt focus.
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.onsetWorkItem = nil
+                guard self.isMicActive, !self.lastMicActive else { return }
+                self.lastMicActive = true
+                self.onMicActiveChanged?(true)
+            }
+            onsetWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
+        } else {
+            onsetWorkItem?.cancel()
+            onsetWorkItem = nil
+            guard lastMicActive && resumeWorkItem == nil else { return }
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.resumeWorkItem = nil

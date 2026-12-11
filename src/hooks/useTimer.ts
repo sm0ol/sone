@@ -11,7 +11,7 @@ export interface TimerCompletionInfo {
 
 export interface UseTimerOptions {
   onComplete?: (info: TimerCompletionInfo) => void;
-  onPomodoroPhaseChange?: (nextPhase: TimerPhase) => void;
+  onPomodoroPhaseChange?: (nextPhase: TimerPhase, minutes: number) => void;
 }
 
 export interface TimerState {
@@ -34,6 +34,7 @@ export interface TimerResumeSnapshot {
   durationMinutes: number;
   breakMinutes: number;
   remainingSec: number;
+  completedCycles?: number;
   running: boolean;
   held: boolean;
 }
@@ -64,8 +65,9 @@ interface InternalTimerEngine {
 
 const DEFAULT_DURATION_MINUTES = 25;
 const DEFAULT_BREAK_MINUTES = 5;
+const LONG_BREAK_MINUTES = 15;
 const TICK_INTERVAL_MS = 250;
-const DEFAULT_TITLE = 'Sone — Free Generative Focus Audio & Binaural Calm';
+const TIMER_TITLE_SUFFIX = '  Sone';
 
 export function formatTimerSeconds(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -74,30 +76,21 @@ export function formatTimerSeconds(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function getPhaseTargetSec(
-  mode: TimerMode,
-  phase: TimerPhase,
-  durationMinutes: number,
-  breakMinutes: number,
-): number {
-  if (mode === 'infinite') {
-    return 0;
-  }
-  const mins =
-    mode === 'pomodoro' && phase === 'break' ? breakMinutes : durationMinutes;
-  return Math.max(1, Math.round(mins)) * 60;
+function getPhaseTargetSec({
+  mode, phase, durationMinutes, breakMinutes, completedCycles,
+}: Pick<InternalTimerEngine, 'mode' | 'phase' | 'durationMinutes' | 'breakMinutes' | 'completedCycles'>): number {
+  if (mode === 'infinite') return 0;
+  const isBreak = mode === 'pomodoro' && phase === 'break';
+  const longBreak = isBreak && completedCycles > 0 && completedCycles % 4 === 0;
+  const minutes = isBreak ? breakMinutes : durationMinutes;
+  return Math.max(longBreak ? LONG_BREAK_MINUTES : 1, Math.round(minutes)) * 60;
 }
 
 function buildTimerState(
   engine: InternalTimerEngine,
   nowMs: number,
 ): TimerState {
-  const totalSec = getPhaseTargetSec(
-    engine.mode,
-    engine.phase,
-    engine.durationMinutes,
-    engine.breakMinutes,
-  );
+  const totalSec = getPhaseTargetSec(engine);
   const liveElapsedMs =
     engine.isRunning && engine.anchorWallMs !== null
       ? engine.accumulatedMs + Math.max(0, nowMs - engine.anchorWallMs)
@@ -161,13 +154,14 @@ function isSameTimerState(a: TimerState, b: TimerState): boolean {
 // Only used when a new web process attaches to a still-playing native session.
 export function restoreTimerEngine(snapshot: TimerResumeSnapshot, now: number): InternalTimerEngine {
   const { mode, phase, durationMinutes, breakMinutes, remainingSec, held } = snapshot;
-  const total = getPhaseTargetSec(mode, phase, durationMinutes, breakMinutes);
+  const completedCycles = snapshot.completedCycles ?? 0;
+  const total = getPhaseTargetSec({ ...snapshot, completedCycles });
   const isRunning = snapshot.running && mode !== 'infinite' && !held;
   return {
     mode, phase, durationMinutes, breakMinutes, isRunning,
     anchorWallMs: isRunning ? now : null,
     accumulatedMs: Math.max(0, total - Math.max(0, remainingSec)) * 1000,
-    completedCycles: 0,
+    completedCycles,
   };
 }
 
@@ -220,12 +214,7 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
       return;
     }
 
-    const targetSec = getPhaseTargetSec(
-      engine.mode,
-      engine.phase,
-      engine.durationMinutes,
-      engine.breakMinutes,
-    );
+    const targetSec = getPhaseTargetSec(engine);
     const targetMs = targetSec * 1000;
 
     if (elapsedMs >= targetMs) {
@@ -249,7 +238,7 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
           phase: finishedPhase,
           durationSec: targetSec,
         });
-        onPomodoroPhaseChangeRef.current?.(nextPhase);
+        onPomodoroPhaseChangeRef.current?.(nextPhase, getPhaseTargetSec(engine) / 60);
       } else {
         engine.accumulatedMs = targetMs;
         engine.anchorWallMs = null;
@@ -287,21 +276,34 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
     };
   }, [state.isRunning, tick]);
 
+  const savedBaseTitleRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (typeof document === 'undefined') {
       return;
     }
-    if (state.isRunning) {
-      document.title = `${state.formattedTime}  Sone`;
-    } else {
-      document.title = DEFAULT_TITLE;
+    const isTimedRunning = state.isRunning && state.mode !== 'infinite';
+    if (isTimedRunning) {
+      if (!document.title.endsWith(TIMER_TITLE_SUFFIX)) {
+        savedBaseTitleRef.current = document.title;
+      }
+      document.title = `${state.formattedTime}${TIMER_TITLE_SUFFIX}`;
+    } else if (
+      savedBaseTitleRef.current &&
+      document.title.endsWith(TIMER_TITLE_SUFFIX)
+    ) {
+      document.title = savedBaseTitleRef.current;
     }
-  }, [state.isRunning, state.formattedTime]);
+  }, [state.isRunning, state.mode, state.formattedTime]);
 
   useEffect(() => {
     return () => {
-      if (typeof document !== 'undefined') {
-        document.title = DEFAULT_TITLE;
+      if (
+        typeof document !== 'undefined' &&
+        savedBaseTitleRef.current &&
+        document.title.endsWith(TIMER_TITLE_SUFFIX)
+      ) {
+        document.title = savedBaseTitleRef.current;
       }
     };
   }, []);
@@ -314,13 +316,7 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
     const now = Date.now();
     // If a countdown already completed, restart cleanly from full duration
     if (engine.mode === 'countdown') {
-      const targetMs =
-        getPhaseTargetSec(
-          engine.mode,
-          engine.phase,
-          engine.durationMinutes,
-          engine.breakMinutes,
-        ) * 1000;
+      const targetMs = getPhaseTargetSec(engine) * 1000;
       if (engine.accumulatedMs >= targetMs) {
         engine.accumulatedMs = 0;
       }
@@ -372,6 +368,7 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
     (mode: TimerMode) => {
       const engine = engineRef.current;
       engine.mode = mode;
+      engine.completedCycles = 0;
       engine.phase = 'work';
       engine.isRunning = false;
       engine.anchorWallMs = null;
@@ -426,7 +423,7 @@ export function useTimer(opts: UseTimerOptions = {}): UseTimerResult {
       engine.accumulatedMs = 0;
       engine.anchorWallMs = engine.isRunning ? now : null;
       commitState(now);
-      onPomodoroPhaseChangeRef.current?.(nextPhase);
+      onPomodoroPhaseChangeRef.current?.(nextPhase, getPhaseTargetSec(engine) / 60);
       return;
     }
 

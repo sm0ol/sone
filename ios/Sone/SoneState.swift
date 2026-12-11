@@ -15,6 +15,7 @@ struct SoneStatePayload: Codable, Sendable {
     var timerHeld: Bool?
     var durationMinutes: Int?
     var breakMinutes: Int?
+    var completedCycles: Int?
     var formattedTime: String
     var skyPhase: String
     var paperBase: String
@@ -32,7 +33,7 @@ final class SoneState {
     var isPlaying: Bool = false
     var mode: String = "focus"
     var modeName: String = "Steady"
-    var modeCue: String = "Deep sustained work"
+    var modeCue: String = "Settle into focus"
     var masterVolume: Double = 0.78
     var timerMode: String = "infinite"
     var timerPhase: String = "work"
@@ -40,6 +41,7 @@ final class SoneState {
     var timerHeld = false
     var durationMinutes = 25
     var breakMinutes = 5
+    var completedCycles = 0
     private var timerUpdatedAt = Date()
     var formattedTime: String = ""
     var skyPhase: String = "Daylight"
@@ -50,6 +52,66 @@ final class SoneState {
     var timerTotalSec: Double = 0
     var isDarkSky: Bool = false
     var liveActivitiesEnabled: Bool = false
+
+    static func initialLaunchPalette() -> (paper: String, ink: String, accent: String, rust: String, sky: String, dark: Bool) {
+        let defaults = UserDefaults.standard
+        let hour = Calendar.current.component(.hour, from: Date())
+        let isNightHour = hour < 6 || hour >= 20
+
+        var paper = "#F1EDE4"
+        var ink = "#262420"
+        var accent = "#2A4B3A"
+        var rust = "#9E4428"
+        var sky = "Daylight"
+        var dark = false
+
+        if isNightHour {
+            paper = "#7E8898"
+            ink = "#111318"
+            accent = "#032016"
+            rust = "#390E08"
+            sky = "Moonlit"
+            dark = true
+        } else if hour < 8 {
+            paper = "#E9D8BE"
+            sky = "Dawn"
+        } else if hour >= 17 {
+            paper = "#EBDAC1"
+            sky = "Golden Hour"
+        }
+
+        if let cachedPaper = defaults.string(forKey: "sone.lastPaperBase"), cachedPaper.hasPrefix("#") {
+            let cachedDark = defaults.bool(forKey: "sone.lastIsDarkSky")
+            if cachedDark == isNightHour {
+                paper = cachedPaper
+                if let cachedInk = defaults.string(forKey: "sone.lastInkHex"), cachedInk.hasPrefix("#") {
+                    ink = cachedInk
+                }
+                if let cachedAccent = defaults.string(forKey: "sone.lastAccentHex"), cachedAccent.hasPrefix("#") {
+                    accent = cachedAccent
+                }
+                if let cachedRust = defaults.string(forKey: "sone.lastRustHex"), cachedRust.hasPrefix("#") {
+                    rust = cachedRust
+                }
+                if let cachedSky = defaults.string(forKey: "sone.lastSkyPhase"), !cachedSky.isEmpty {
+                    sky = cachedSky
+                }
+                dark = cachedDark
+            }
+        }
+        return (paper, ink, accent, rust, sky, dark)
+    }
+
+    init() {
+        let initial = Self.initialLaunchPalette()
+        self.paperBase = initial.paper
+        self.inkHex = initial.ink
+        self.accentHex = initial.accent
+        self.rustHex = initial.rust
+        self.skyPhase = initial.sky
+        self.isDarkSky = initial.dark
+    }
+
     private var remainingAtUpdate: Double = 0
     var timerRemainingSec: Double {
         get {
@@ -74,8 +136,22 @@ final class SoneState {
         timerMode == "infinite" || timerTotalSec <= 0
     }
 
+    var timerResumeSnapshot: [String: Any] {
+        [
+            "mode": timerMode, "phase": timerPhase,
+            "durationMinutes": durationMinutes, "breakMinutes": breakMinutes,
+            "completedCycles": completedCycles,
+            "remainingSec": timerRemainingSec, "held": timerHeld,
+            "running": isPlaying && timerRunning && !timerHeld
+        ]
+    }
+
+    var isPomodoroActive: Bool {
+        mode != "pure" && timerMode == "pomodoro"
+    }
+
     var paletteCacheKey: String {
-        "\(paperBase)|\(inkHex)|\(accentHex)|\(rustHex)"
+        "\(mode)|\(paperBase)|\(inkHex)|\(accentHex)|\(rustHex)|\(isDarkSky ? 1 : 0)"
     }
 
     // Web snapshots own the controls, but only the native transport can confirm
@@ -84,6 +160,10 @@ final class SoneState {
     func apply(_ payload: SoneStatePayload, nativePlaying: Bool? = nil, starting: Bool = false) -> Bool {
         if let nativePlaying, !starting && payload.isPlaying != nativePlaying { return false }
         isPlaying = nativePlaying ?? payload.isPlaying
+        let prevPaper = paperBase
+        let prevSky = skyPhase
+        let prevDark = isDarkSky
+
         mode = payload.mode
         modeName = payload.modeName
         modeCue = payload.modeCue
@@ -94,6 +174,7 @@ final class SoneState {
         timerHeld = payload.timerHeld ?? false
         durationMinutes = payload.durationMinutes ?? 25
         breakMinutes = payload.breakMinutes ?? 5
+        completedCycles = payload.completedCycles ?? 0
         formattedTime = payload.formattedTime
         skyPhase = payload.skyPhase
         paperBase = payload.paperBase
@@ -104,6 +185,16 @@ final class SoneState {
         timerRemainingSec = max(0, payload.timerRemainingSec ?? 0)
         isDarkSky = payload.isDarkSky ?? false
         liveActivitiesEnabled = payload.liveActivitiesEnabled ?? false
+
+        if paperBase != prevPaper || skyPhase != prevSky || isDarkSky != prevDark {
+            let defaults = UserDefaults.standard
+            defaults.set(paperBase, forKey: "sone.lastPaperBase")
+            defaults.set(inkHex, forKey: "sone.lastInkHex")
+            defaults.set(accentHex, forKey: "sone.lastAccentHex")
+            defaults.set(rustHex, forKey: "sone.lastRustHex")
+            defaults.set(skyPhase, forKey: "sone.lastSkyPhase")
+            defaults.set(isDarkSky, forKey: "sone.lastIsDarkSky")
+        }
         return true
     }
 }

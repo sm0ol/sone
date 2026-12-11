@@ -30,6 +30,24 @@ function getDefaultIconUrl(): string {
   return `${normalizedBase}pwa-192.png`;
 }
 
+const MODE_ALIASES: Record<string, MentalMode> = {
+  pure: 'pure',
+  drift: 'relax',
+  relax: 'relax',
+  steady: 'focus',
+  focus: 'focus',
+  pulse: 'adhd-beta',
+  'adhd-beta': 'adhd-beta',
+  lucid: 'adhd-gamma',
+  'adhd-gamma': 'adhd-gamma',
+};
+
+function parseLaunchMentalMode(value: string | null): MentalMode | undefined {
+  if (!value) return undefined;
+  const key = value.trim().toLowerCase();
+  return Object.hasOwn(MODE_ALIASES, key) ? MODE_ALIASES[key] : undefined;
+}
+
 function isLaunchMentalMode(value: string | null): value is MentalMode {
   return (
     value !== null &&
@@ -438,8 +456,7 @@ export function consumeSharedMomentParams(): SharedMomentParams | null {
 
   try {
     const params = new URLSearchParams(window.location.search);
-    const rawMode = params.get('mode');
-    const mode = isLaunchMentalMode(rawMode) ? rawMode : undefined;
+    const mode = parseLaunchMentalMode(params.get('mode'));
     const minutesOfDay = parseMinutesParam(params.get('m'));
     const waveSignature = decodeWaveParam(params.get('w'));
 
@@ -451,12 +468,16 @@ export function consumeSharedMomentParams(): SharedMomentParams | null {
       return null;
     }
 
-    params.delete('mode');
-    params.delete('m');
-    params.delete('w');
-    const nextSearch = params.toString();
-    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-    window.history.replaceState(window.history.state, '', nextUrl);
+    // Preserve ?mode= and ?sky= on /embed so reloading a Notion iframe keeps its configuration.
+    const normalizedPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+    if (normalizedPath !== '/embed') {
+      params.delete('mode');
+      params.delete('m');
+      params.delete('w');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(window.history.state, '', nextUrl);
+    }
 
     return {
       ...(mode !== undefined ? { mode } : {}),

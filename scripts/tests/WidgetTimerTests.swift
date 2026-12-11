@@ -20,6 +20,8 @@ struct WidgetTimerTests {
         var old = snapshot
         old.updatedAt = Date().addingTimeInterval(-8 * 3600)
         precondition(snapshot.needsRefresh(comparedTo: old))
+        precondition(old.playbackActionURL.host == "pause")
+        precondition(old.isPlaying && old.activeCountdownTarget == nil)
         precondition(!snapshot.needsRefresh(comparedTo: snapshot))
         old.updatedAt = snapshot.updatedAt
         old.isPlaying = false
@@ -38,6 +40,7 @@ struct WidgetTimerTests {
         precondition(state.apply(page, nativePlaying: false, starting: true))
         precondition(!state.isPlaying)
         state.setPlayback(true)
+        precondition(!state.isLiveStream)
         page.isPlaying = false
         page.mode = "focus"
         page.timerMode = "infinite"
@@ -48,6 +51,23 @@ struct WidgetTimerTests {
         page.isPlaying = true
         precondition(!state.apply(page, nativePlaying: false))
         precondition(!state.isPlaying && state.mode == "pure")
+
+        page.mode = "focus"
+        page.timerMode = "pomodoro"
+        page.timerPhase = "break"
+        page.breakMinutes = 5
+        page.completedCycles = 4
+        page.timerTotalSec = 900
+        page.timerRemainingSec = 720
+        precondition(state.apply(page, nativePlaying: true))
+        let resume = state.timerResumeSnapshot
+        precondition(JSONSerialization.isValidJSONObject(resume))
+        precondition(resume["completedCycles"] as? Int == 4)
+        precondition(resume["phase"] as? String == "break")
+        precondition(resume["running"] as? Bool == true)
+        precondition((resume["remainingSec"] as? Double ?? 0) > 719)
+        state.setPlayback(false)
+        precondition(state.timerResumeSnapshot["running"] as? Bool == false)
         print("Widget and native playback recovery checks passed")
     }
 }

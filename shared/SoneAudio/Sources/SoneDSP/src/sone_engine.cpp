@@ -12,6 +12,7 @@
 #include "sone_master.hpp"
 #include "sone_instruments.hpp"
 #include "sone_composer.hpp"
+#include "sone_music_meters.hpp"
 
 #ifndef SONE_DSP_WASM
 #include <stdlib.h>
@@ -91,6 +92,7 @@ struct SoneEngine {
     float scope_l[SONE_DSP_SCOPE_FRAMES]{};
     float scope_r[SONE_DSP_SCOPE_FRAMES]{};
     uint32_t scope_write_pos = 0;
+    MusicMeters music_meters{};
 
     /* Smooth transport & bus envelopes */
     SmoothedParam play_env{};
@@ -165,6 +167,7 @@ struct SoneEngine {
         samples.init();
         composer.init(sample_rate, master_seed ^ 0x1111ull);
         instruments.init(sample_rate, master_seed ^ 0x2222ull);
+        music_meters.reset(sample_rate);
         reverb.init(sample_rate, master_seed ^ 0x3333ull);
         tape.init(sample_rate, master_seed ^ 0x4444ull);
         music_body_shelf.reset_state();
@@ -204,6 +207,7 @@ struct SoneEngine {
         sample_rate = audio_rate(sr);
         composer.init(sample_rate, master_seed ^ 0x1111ull);
         instruments.init(sample_rate, master_seed ^ 0x2222ull);
+        music_meters.reset(sample_rate);
         reverb.init(sample_rate, master_seed ^ 0x3333ull);
         tape.init(sample_rate, master_seed ^ 0x4444ull);
         music_body_shelf.reset_state();
@@ -429,6 +433,9 @@ struct SoneEngine {
         const bool want_music = !is_pure && active_cfg.is_playing &&
                                 !active_cfg.pressing_active && active_cfg.music_volume > 0.001f;
 
+        const bool meter = music_meters.begin_block(!is_pure && active_cfg.is_playing, num_frames, sample_rate);
+        instruments.begin_meter_block(meter && want_music, static_cast<float>(dt_block));
+
         /* Advance generative composer for this block */
         if (want_music) {
             composer.advance_block(num_frames, active_cfg, instruments);
@@ -543,6 +550,7 @@ struct SoneEngine {
 
             /* 5. Sum buses with exact Sone calibration */
             const float mix_scale = m_gain * 1.18f * s_gain * p_env;
+            if (meter) music_meters.sample(0.5f * (mus_l + mus_r) * mix_scale);
             const float ml = (mus_l + bin_l + atm_l * atm_bus) * mix_scale + cue_l * m_gain;
             const float mr = (mus_r + bin_r + atm_r * atm_bus) * mix_scale + cue_r * m_gain;
 
@@ -574,6 +582,11 @@ struct SoneEngine {
             if (pk > peak_hold) peak_hold = pk;
         }
 
+        if (meter) {
+            const float gain = static_cast<float>(music_bus_gain.current * master_gain.current *
+                sleep_gain.current * play_env.current * skip_dip_gain.current);
+            music_meters.publish(instruments.attacks, gain);
+        }
         __atomic_store_n(&scope_write_pos, sw, __ATOMIC_RELEASE);
         total_frames += num_frames;
         publish_telemetry_rt(active_voices);
@@ -822,6 +835,10 @@ SONE_API uint32_t sone_dsp_read_scope(
         out_right[i] = engine->scope_r[slot];
     }
     return n;
+}
+
+SONE_API void sone_dsp_read_music_meters(SoneEngine* engine, float* out_meters) {
+    if (engine && out_meters) engine->music_meters.read(out_meters);
 }
 
 SONE_API uint32_t sone_dsp_latency_frames(const SoneEngine* engine) {

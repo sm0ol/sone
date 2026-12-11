@@ -56,16 +56,19 @@ struct SoneDualCapillaryWaveView: View {
     var isPlaying: Bool = true
     var primaryColor: Color
     var secondaryColor: Color
+    var showBlurHalo: Bool = true
 
     var body: some View {
         ZStack {
-            // Soft capillary ink bleed halo (wider when paused, refined when playing)
-            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.26)
-                .stroke(
-                    primaryColor.opacity(isPlaying ? 0.24 : 0.30),
-                    style: StrokeStyle(lineWidth: isPlaying ? 3.2 : 4.2, lineCap: .round, lineJoin: .round)
-                )
-                .blur(radius: isPlaying ? 1.5 : 2.6)
+            if showBlurHalo {
+                // Soft capillary ink bleed halo (wider when paused, refined when playing)
+                SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.26)
+                    .stroke(
+                        primaryColor.opacity(isPlaying ? 0.24 : 0.30),
+                        style: StrokeStyle(lineWidth: isPlaying ? 3.2 : 4.2, lineCap: .round, lineJoin: .round)
+                    )
+                    .blur(radius: isPlaying ? 1.5 : 2.6)
+            }
 
             // Secondary intertwined binaural ghost strand
             SoneCapillaryWave(
@@ -150,10 +153,16 @@ struct SoneEmblemMark: View {
     }
 }
 
-/// Crisp Acoustic Print circadian glyph (line-art Sun or Crescent Moon) matching Sone's header.
+/// Crisp Acoustic Print circadian glyph (line-art Sun, Horizon Dawn/Dusk Sun, or Crescent Moon).
 struct SoneCircadianGlyph: View {
     var isDarkSky: Bool
+    var skyPhase: String = ""
     var color: Color
+
+    private var isHorizonPhase: Bool {
+        let lower = skyPhase.lowercased()
+        return lower.contains("dawn") || lower.contains("golden") || lower.contains("dusk")
+    }
 
     var body: some View {
         Canvas { ctx, size in
@@ -183,6 +192,31 @@ struct SoneCircadianGlyph: View {
                         .translatedBy(x: -cx, y: -cy)
                 )
                 ctx.stroke(rotated, with: .color(color), style: strokeStyle)
+            } else if isHorizonPhase {
+                let sunCy = cy - s * 0.04
+                let coreR = s * 0.17
+                let coreRect = CGRect(x: cx - coreR, y: sunCy - coreR, width: coreR * 2, height: coreR * 2)
+                ctx.stroke(Path(ellipseIn: coreRect), with: .color(color), style: strokeStyle)
+
+                let rIn = s * 0.29
+                let rOut = s * 0.40
+                for idx in 0..<8 {
+                    if idx == 1 || idx == 2 || idx == 3 { continue }
+                    let ang = Double(idx) * (.pi / 4.0)
+                    var ray = Path()
+                    ray.move(to: CGPoint(x: cx + CGFloat(cos(ang)) * rIn, y: sunCy + CGFloat(sin(ang)) * rIn))
+                    ray.addLine(to: CGPoint(x: cx + CGFloat(cos(ang)) * rOut, y: sunCy + CGFloat(sin(ang)) * rOut))
+                    ctx.stroke(ray, with: .color(color), style: strokeStyle)
+                }
+
+                var horizon = Path()
+                let hY = cy + s * 0.28
+                horizon.move(to: CGPoint(x: cx - s * 0.42, y: hY))
+                horizon.addQuadCurve(
+                    to: CGPoint(x: cx + s * 0.42, y: hY),
+                    control: CGPoint(x: cx, y: hY - s * 0.14)
+                )
+                ctx.stroke(horizon, with: .color(color), style: strokeStyle)
             } else {
                 // Crisp 8-ray circadian Sun matching Sone's SunGlyph
                 let coreR = s * 0.18

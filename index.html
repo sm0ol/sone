@@ -5,9 +5,59 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light only" />
     <meta name="theme-color" content="#F1EDE4" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Sone" />
+    <script>
+      (function () {
+        try {
+          var p = new URLSearchParams(location.search);
+          var sky = (p.get('sky') || '').toLowerCase();
+          var path = location.pathname.replace(/\/+$/, '').toLowerCase();
+          var mParam = p.get('m');
+          var mins = null;
+          if (mParam && /^\d{1,4}$/.test(mParam)) {
+            var n = parseInt(mParam, 10);
+            if (mParam.length === 4 && (mParam[0] === '0' || n >= 1440)) {
+              var hh = parseInt(mParam.slice(0, 2), 10);
+              var mm = parseInt(mParam.slice(2, 4), 10);
+              if (hh < 24 && mm < 60) mins = hh * 60 + mm;
+            } else if (n >= 0 && n < 1440) {
+              mins = n;
+            }
+          }
+          if (mins === null) {
+            var d = new Date();
+            mins = d.getHours() * 60 + d.getMinutes();
+          }
+          var isNightPath =
+            path === '/sleep' ||
+            path === '/rain' ||
+            path === '/thunderstorm' ||
+            path === '/singing-bowl';
+          var bg = '#F1EDE4';
+          var ink = '#262420';
+          var dark = false;
+          if (sky === 'moonlit' || (!sky && (isNightPath || mins < 345 || mins >= 1200))) {
+            bg = '#7E8898';
+            ink = '#111318';
+            dark = true;
+          } else if (sky === 'dawn' || (!sky && mins < 480)) {
+            bg = '#E9D8BE';
+          } else if (sky === 'golden' || (!sky && mins >= 1020)) {
+            bg = '#EBDAC1';
+          }
+          var root = document.documentElement;
+          root.style.backgroundColor = bg;
+          root.style.setProperty('--paper', bg);
+          root.style.setProperty('--ink', ink);
+          if (dark) root.dataset.skyDark = 'true';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', bg);
+        } catch (e) {}
+      })();
+    </script>
     <title>Sone: Free Generative Focus Audio &amp; Binaural Calm</title>
     <meta name="description" content="Binaural beats, neural modulation, and generative Ambient &amp; Lo-Fi on living circadian cotton paper. Free, offline." />
     <link rel="canonical" href="https://sone.audio/" />
@@ -45,14 +95,8 @@
     </script>
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap"
-      rel="stylesheet"
-    />
   </head>
-  <body class="bg-[#F1EDE4] text-[#262420] antialiased selection:bg-[#2A4B3A]/15 selection:text-[#262420]">
+  <body class="bg-[var(--paper)] text-[var(--ink)] antialiased selection:bg-[#2A4B3A]/15 selection:text-[var(--ink)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

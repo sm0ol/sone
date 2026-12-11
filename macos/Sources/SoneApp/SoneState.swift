@@ -24,11 +24,11 @@ enum SoneMode: String, CaseIterable, Identifiable {
 
     var shortCue: String {
         switch self {
-        case .pure: return "Atmosphere only"
-        case .relax: return "Unhurried calm"
-        case .focus: return "Deep sustained work"
-        case .adhdBeta: return "Kinetic drive"
-        case .adhdGamma: return "Crisp clarity"
+        case .pure: return "Sound without music"
+        case .relax: return "Slow down"
+        case .focus: return "Settle into focus"
+        case .adhdBeta: return "Find your rhythm"
+        case .adhdGamma: return "Stay sharp"
         }
     }
 }
@@ -39,7 +39,7 @@ final class SoneState: ObservableObject {
     @Published var isPlaying: Bool = false
     @Published var mode: SoneMode = .focus
     @Published var modeName: String = "Steady"
-    @Published var modeCue: String = "Deep sustained work"
+    @Published var modeCue: String = "Settle into focus"
     @Published var masterVolume: Double = 0.78
     @Published var timerMode: String = "infinite"
     @Published var timerPhase: String = "work"
@@ -50,7 +50,7 @@ final class SoneState: ObservableObject {
     @Published var skyPhase: String = "Daylight"
     @Published var isDarkSky: Bool = false
 
-    // Live Circadian Acoustic Print Palette (synced from web circadian engine)
+    // Live Circadian Acoustic Print Palette (cached across launches to prevent Daylight boot flash)
     @Published var paperBase: String = "#F1EDE4"
     @Published var inkHex: String = "#262420"
     @Published var accentHex: String = "#2A4B3A"
@@ -59,6 +59,7 @@ final class SoneState: ObservableObject {
     // Native Mac features
     @Published var isPopoverVisible: Bool = false
     @Published var pausedForCall: Bool = false
+    @Published var isDraggingVolume: Bool = false
     @Published var autoPauseOnCalls: Bool {
         didSet {
             UserDefaults.standard.set(autoPauseOnCalls, forKey: "sone.autoPauseOnCalls")
@@ -67,11 +68,51 @@ final class SoneState: ObservableObject {
     @Published var launchAtLogin: Bool = false
 
     init() {
-        if UserDefaults.standard.object(forKey: "sone.autoPauseOnCalls") == nil {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "sone.autoPauseOnCalls") == nil {
             self.autoPauseOnCalls = true
         } else {
-            self.autoPauseOnCalls = UserDefaults.standard.bool(forKey: "sone.autoPauseOnCalls")
+            self.autoPauseOnCalls = defaults.bool(forKey: "sone.autoPauseOnCalls")
         }
+
+        // Seed initial circadian paper from local hour (or last cached palette) to prevent bright launch flash at night
+        let hour = Calendar.current.component(.hour, from: Date())
+        let isNightHour = hour < 6 || hour >= 20
+        if isNightHour {
+            self.paperBase = "#7E8898"
+            self.inkHex = "#111318"
+            self.accentHex = "#032016"
+            self.rustHex = "#390E08"
+            self.skyPhase = "Moonlit"
+            self.isDarkSky = true
+        } else if hour < 8 {
+            self.paperBase = "#E9D8BE"
+            self.skyPhase = "Dawn"
+        } else if hour >= 17 {
+            self.paperBase = "#EBDAC1"
+            self.skyPhase = "Golden Hour"
+        }
+
+        if let cachedPaper = defaults.string(forKey: "sone.lastPaperBase"), cachedPaper.hasPrefix("#") {
+            let cachedDark = defaults.bool(forKey: "sone.lastIsDarkSky")
+            if cachedDark == isNightHour {
+                self.paperBase = cachedPaper
+                if let cachedInk = defaults.string(forKey: "sone.lastInkHex"), cachedInk.hasPrefix("#") {
+                    self.inkHex = cachedInk
+                }
+                if let cachedAccent = defaults.string(forKey: "sone.lastAccentHex"), cachedAccent.hasPrefix("#") {
+                    self.accentHex = cachedAccent
+                }
+                if let cachedRust = defaults.string(forKey: "sone.lastRustHex"), cachedRust.hasPrefix("#") {
+                    self.rustHex = cachedRust
+                }
+                if let cachedSky = defaults.string(forKey: "sone.lastSkyPhase"), !cachedSky.isEmpty {
+                    self.skyPhase = cachedSky
+                }
+                self.isDarkSky = cachedDark
+            }
+        }
+
         self.refreshLaunchAtLoginStatus()
     }
 
@@ -102,9 +143,9 @@ final class SoneState: ObservableObject {
         if let cue = payload["modeCue"] as? String, cue != modeCue {
             modeCue = cue
         }
-        if let vol = payload["masterVolume"] as? Double {
+        if !isDraggingVolume, let vol = payload["masterVolume"] as? Double {
             let clamped = max(0, min(1, vol))
-            if clamped != masterVolume { masterVolume = clamped }
+            if abs(clamped - masterVolume) > 0.002 { masterVolume = clamped }
         }
         if let tMode = payload["timerMode"] as? String, tMode != timerMode {
             timerMode = tMode
@@ -126,23 +167,39 @@ final class SoneState: ObservableObject {
         if let formatted = payload["formattedTime"] as? String, formatted != formattedTime {
             formattedTime = formatted
         }
+        var paletteChanged = false
         if let sky = payload["skyPhase"] as? String, sky != skyPhase {
             skyPhase = sky
+            paletteChanged = true
         }
         if let dark = payload["isDarkSky"] as? Bool, dark != isDarkSky {
             isDarkSky = dark
+            paletteChanged = true
         }
         if let paper = payload["paperBase"] as? String, paper.hasPrefix("#"), paper != paperBase {
             paperBase = paper
+            paletteChanged = true
         }
         if let ink = payload["inkHex"] as? String, ink.hasPrefix("#"), ink != inkHex {
             inkHex = ink
+            paletteChanged = true
         }
         if let accent = payload["accentHex"] as? String, accent.hasPrefix("#"), accent != accentHex {
             accentHex = accent
+            paletteChanged = true
         }
         if let rust = payload["rustHex"] as? String, rust.hasPrefix("#"), rust != rustHex {
             rustHex = rust
+            paletteChanged = true
+        }
+        if paletteChanged {
+            let defaults = UserDefaults.standard
+            defaults.set(paperBase, forKey: "sone.lastPaperBase")
+            defaults.set(inkHex, forKey: "sone.lastInkHex")
+            defaults.set(accentHex, forKey: "sone.lastAccentHex")
+            defaults.set(rustHex, forKey: "sone.lastRustHex")
+            defaults.set(skyPhase, forKey: "sone.lastSkyPhase")
+            defaults.set(isDarkSky, forKey: "sone.lastIsDarkSky")
         }
     }
 

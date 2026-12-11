@@ -4,9 +4,8 @@ import Foundation
 @MainActor
 final class AudioRouteMonitor {
     private(set) var currentRoute = "auto"
-    var onRouteChanged: ((String) -> Void)?
+    var onRouteChanged: ((_ previousRoute: String, _ newRoute: String) -> Void)?
 
-    // CoreAudio needs the same Objective-C block for registration and removal.
     private typealias Block = @convention(block) (UInt32, UnsafePointer<AudioObjectPropertyAddress>) -> Void
     private typealias Registration = @convention(c) (
         AudioObjectID, UnsafePointer<AudioObjectPropertyAddress>, DispatchQueue?, @escaping Block
@@ -27,6 +26,11 @@ final class AudioRouteMonitor {
     )
     private let transport = AudioObjectPropertyAddress(
         mSelector: kAudioDevicePropertyTransportType,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    private let deviceNameAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioObjectPropertyName,
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain
     )
@@ -52,12 +56,13 @@ final class AudioRouteMonitor {
     }
 
     private func refresh() {
-        let device = read(system, defaultOutput)
+        let device = readUInt32(system, defaultOutput)
         observeDataSource(on: device)
         let route = routeKind(for: device)
         guard route != currentRoute else { return }
+        let prev = currentRoute
         currentRoute = route
-        onRouteChanged?(route)
+        onRouteChanged?(prev, route)
     }
 
     private func observeDataSource(on device: AudioDeviceID?) {
@@ -73,12 +78,23 @@ final class AudioRouteMonitor {
     }
 
     private func routeKind(for device: AudioDeviceID?) -> String {
-        guard let device, device != kAudioObjectUnknown, let type = read(device, transport) else { return "auto" }
+        guard let device, device != kAudioObjectUnknown, let type = readUInt32(device, transport) else { return "auto" }
         switch type {
         case kAudioDeviceTransportTypeBuiltIn:
             // The analog jack can switch to headphones ('hdpn') without changing device ID.
-            return read(device, dataSource) == 0x6864706E ? "headphones" : "laptop"
-        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeUSB:
+            return readUInt32(device, dataSource) == 0x6864706E ? "headphones" : "laptop"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            let name = (readString(device, deviceNameAddress) ?? "").lowercased()
+            if name.contains("speaker") || name.contains("soundbar") || name.contains("homepod") || name.contains("sonos") {
+                return "external"
+            }
+            return "headphones"
+        case kAudioDeviceTransportTypeUSB:
+            // Distinguish USB display/desktop speakers from USB headsets & headphone DACs.
+            let name = (readString(device, deviceNameAddress) ?? "").lowercased()
+            if name.contains("display") || name.contains("monitor") || name.contains("speaker") || name.contains("studio display") || name.contains("soundbar") {
+                return "external"
+            }
             return "headphones"
         case kAudioDeviceTransportTypeAirPlay, kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort,
              kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypeAVB, kAudioDeviceTransportTypeVirtual:
@@ -88,11 +104,20 @@ final class AudioRouteMonitor {
         }
     }
 
-    private func read(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> UInt32? {
+    private func readUInt32(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> UInt32? {
         var address = address
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout.size(ofValue: value))
         guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }
         return value
+    }
+
+    private func readString(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> String? {
+        var address = address
+        var cfStr: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &cfStr) == noErr,
+              let value = cfStr?.takeRetainedValue() else { return nil }
+        return value as String
     }
 }

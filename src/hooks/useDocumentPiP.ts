@@ -46,6 +46,11 @@ function copyThemeVariablesAndBodyStyles(targetDoc: Document): void {
   targetRoot.style.height = '100%';
   targetRoot.style.backgroundColor = 'transparent';
   targetRoot.className = sourceRoot.className;
+  if (sourceRoot.dataset.skyDark) {
+    targetRoot.dataset.skyDark = sourceRoot.dataset.skyDark;
+  } else {
+    delete targetRoot.dataset.skyDark;
+  }
 
   for (let i = 0; i < sourceRoot.style.length; i += 1) {
     const prop = sourceRoot.style[i];
@@ -286,6 +291,16 @@ export function useDocumentPiP(): UseDocumentPiPResult {
     },
     [closePiP, openPiP],
   );
+
+  useEffect(() => {
+    const onTileUpdated = () => {
+      syncTheme();
+    };
+    window.addEventListener('sone:cotton-tile-updated', onTileUpdated);
+    return () => {
+      window.removeEventListener('sone:cotton-tile-updated', onTileUpdated);
+    };
+  }, [syncTheme]);
 
   useEffect(() => {
     return () => {

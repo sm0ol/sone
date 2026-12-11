@@ -10,65 +10,80 @@ struct SoneLiveActivityWidget: Widget {
 
     private var baseConfiguration: some WidgetConfiguration {
         ActivityConfiguration(for: SoneActivityAttributes.self) { context in
-            SoneActivityLockAndWatchView(state: context.state)
+            SoneActivityLockAndWatchView(state: context.state, isStale: context.isStale)
                 .widgetURL(URL(string: "sone-action://tab?name=home"))
         } dynamicIsland: { context in
             let state = context.state
+            let isStale = context.isStale
             let cycles = soneWaveCycles(for: state.mode)
-            let isPomodoro = state.timerMode == "pomodoro"
-            let highlightColor = isPomodoro
-                ? Color(red: 0.87, green: 0.46, blue: 0.31)
-                : Color(red: 0.48, green: 0.78, blue: 0.62)
+            let isPomodoro = state.mode != "pure" && state.timerMode == "pomodoro"
+            let now = Date()
+            let activeEndDate: Date? = (!state.isLiveStream && state.isPlaying && !isStale)
+                ? state.timerEndDate.flatMap { $0 > now ? $0 : nil }
+                : nil
+            let paperCream = Color(red: 0.945, green: 0.929, blue: 0.894)
+            let pineLight = Color(red: 0.56, green: 0.74, blue: 0.64)
+            let vermilionLight = Color(red: 0.85, green: 0.44, blue: 0.29)
+            let highlightColor = isPomodoro ? vermilionLight : pineLight
 
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 8) {
                         SoneEmblemMark(
-                            ink: Color(red: 0.95, green: 0.93, blue: 0.89),
+                            ink: paperCream,
                             accent: highlightColor,
-                            rust: Color(red: 0.87, green: 0.46, blue: 0.31),
+                            rust: vermilionLight,
                             cycles: cycles
                         )
                         .frame(width: 26, height: 26)
 
-                        HStack(spacing: 4) {
-                            Text("Sone")
-                                .font(.custom("Georgia-Bold", size: 14.5))
-                                .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
-                            Text("—")
-                                .font(.custom("Georgia", size: 13))
-                                .foregroundStyle(.secondary)
-                            Text(state.modeName)
-                                .font(.custom("Georgia", size: 14.5))
-                                .foregroundStyle(highlightColor)
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 4) {
+                                Text("Sone")
+                                    .font(SoneWidgetFont.serif(15, weight: .semibold))
+                                    .foregroundStyle(paperCream)
+                                Text("—")
+                                    .font(SoneWidgetFont.serif(13.5))
+                                    .foregroundStyle(.secondary)
+                                Text(state.modeName)
+                                    .font(SoneWidgetFont.serif(15, weight: .medium))
+                                    .foregroundStyle(highlightColor)
+                            }
+                            .lineLimit(1)
+
+                            if !state.modeCue.isEmpty {
+                                Text(state.isPlaying ? state.modeCue : "Session paused")
+                                    .font(SoneWidgetFont.mono(9.5))
+                                    .foregroundStyle(paperCream.opacity(0.60))
+                                    .lineLimit(1)
+                            }
                         }
-                        .lineLimit(1)
                     }
                     .padding(.leading, 2)
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
                     VStack(alignment: .trailing, spacing: 2) {
-                        if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
-                            Text(timerInterval: Date()...endDate, countsDown: true)
-                                .font(.system(size: 16.5, weight: .medium, design: .monospaced))
+                        if let endDate = activeEndDate {
+                            Text(timerInterval: now...endDate, countsDown: true)
+                                .font(SoneWidgetFont.mono(16, bold: true))
                                 .monospacedDigit()
-                                .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
+                                .foregroundStyle(paperCream)
                                 .multilineTextAlignment(.trailing)
                             if isPomodoro {
                                 Text(state.timerPhase == "break" ? "BREAK" : "WORK")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .font(SoneWidgetFont.mono(9.5, bold: true))
                                     .tracking(1.0)
                                     .foregroundStyle(highlightColor)
                             }
-                        } else if !state.isLiveStream && state.timerRemainingSec > 0 {
+                        } else if !state.isLiveStream && state.timerEndDate == nil && state.timerRemainingSec > 0 {
                             Text(formatCompactSeconds(state.timerRemainingSec))
-                                .font(.system(size: 16.5, weight: .medium, design: .monospaced))
+                                .font(SoneWidgetFont.mono(16))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
                             if isPomodoro {
                                 Text(state.timerPhase == "break" ? "BREAK" : "WORK")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .font(SoneWidgetFont.mono(9.5, bold: true))
                                     .tracking(1.0)
                                     .foregroundStyle(highlightColor.opacity(0.7))
                             }
@@ -76,12 +91,13 @@ struct SoneLiveActivityWidget: Widget {
                             HStack(spacing: 5) {
                                 SoneCircadianGlyph(
                                     isDarkSky: state.isDarkSky,
-                                    color: Color(red: 0.95, green: 0.93, blue: 0.89).opacity(0.78)
+                                    skyPhase: state.skyPhase,
+                                    color: paperCream.opacity(0.78)
                                 )
                                 .frame(width: 13, height: 13)
                                 Text(state.skyPhase)
-                                    .font(.system(size: 11, weight: .regular, design: .monospaced))
-                                    .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89).opacity(0.78))
+                                    .font(SoneWidgetFont.mono(11))
+                                    .foregroundStyle(paperCream.opacity(0.78))
                                     .lineLimit(1)
                             }
                         }
@@ -91,10 +107,8 @@ struct SoneLiveActivityWidget: Widget {
 
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack(spacing: 10) {
-                        if !state.isLiveStream,
+                        if let endDate = activeEndDate,
                            let startDate = state.timerStartDate,
-                           let endDate = state.timerEndDate,
-                           state.isPlaying,
                            endDate > startDate {
                             ProgressView(timerInterval: startDate...endDate, countsDown: false) {
                                 EmptyView()
@@ -108,7 +122,7 @@ struct SoneLiveActivityWidget: Widget {
                                 cycles: cycles,
                                 isPlaying: state.isPlaying,
                                 primaryColor: highlightColor,
-                                secondaryColor: Color(red: 0.95, green: 0.93, blue: 0.89)
+                                secondaryColor: paperCream
                             )
                             .frame(height: 18)
                         }
@@ -118,54 +132,80 @@ struct SoneLiveActivityWidget: Widget {
                                 Link(destination: URL(string: "sone-action://next")!) {
                                     Image(systemName: "forward.end.fill")
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
-                                        .frame(width: 28, height: 24)
-                                        .background(Color.white.opacity(0.12), in: Capsule())
+                                        .foregroundStyle(paperCream)
+                                        .frame(width: 30, height: 26)
+                                        .background(Color.white.opacity(0.14), in: Capsule())
                                 }
                             }
 
-                            Link(destination: URL(string: "sone-action://toggle")!) {
+                            Link(destination: SoneWidgetSnapshot.playbackActionURL(isPlaying: state.isPlaying)) {
                                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(Color(red: 0.12, green: 0.13, blue: 0.11))
-                                    .frame(width: 32, height: 24)
-                                    .background(Color(red: 0.945, green: 0.929, blue: 0.894), in: Capsule())
+                                    .frame(width: 34, height: 26)
+                                    .background(paperCream, in: Capsule())
                             }
                         }
                     }
                     .padding(.top, 4)
                 }
             } compactLeading: {
-                SoneCapillaryWave(cycles: cycles)
-                    .stroke(
-                        state.isPlaying ? highlightColor : Color.secondary,
-                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
-                    )
-                    .frame(width: 20, height: 12)
-                    .padding(.leading, 3)
+                SoneIslandMark(
+                    mode: state.mode,
+                    cycles: cycles,
+                    tint: state.isPlaying ? highlightColor : Color.secondary,
+                    size: CGSize(width: 20, height: 12)
+                )
+                .padding(.leading, 3)
             } compactTrailing: {
-                if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
-                    Text(timerInterval: Date()...endDate, countsDown: true)
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                if let endDate = activeEndDate {
+                    Text(timerInterval: now...endDate, countsDown: true)
+                        .font(SoneWidgetFont.mono(12, bold: true))
                         .monospacedDigit()
-                        .foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.89))
-                        .frame(maxWidth: 46)
+                        .foregroundStyle(paperCream)
+                        .frame(maxWidth: 58, alignment: .trailing)
                 } else {
                     Text(state.modeName)
-                        .font(.custom("Georgia", size: 12))
-                        .foregroundStyle(state.isPlaying ? Color(red: 0.95, green: 0.93, blue: 0.89) : .secondary)
+                        .font(SoneWidgetFont.serif(12.5, weight: .medium))
+                        .foregroundStyle(state.isPlaying ? paperCream : .secondary)
                         .lineLimit(1)
                 }
             } minimal: {
-                SoneCapillaryWave(cycles: cycles)
-                    .stroke(
-                        state.isPlaying ? highlightColor : Color.secondary,
-                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
-                    )
-                    .frame(width: 16, height: 10)
+                SoneIslandMark(
+                    mode: state.mode,
+                    cycles: cycles,
+                    tint: state.isPlaying ? highlightColor : Color.secondary,
+                    size: CGSize(width: 16, height: 10)
+                )
             }
             .keylineTint(highlightColor)
         }
+    }
+}
+
+/// Renders a crisp mode wave in the Dynamic Island — giving Pure mode a delicate horizon bead
+/// so it remains immediately recognizable at 16x10pt.
+private struct SoneIslandMark: View {
+    let mode: String
+    let cycles: Double
+    let tint: Color
+    let size: CGSize
+
+    var body: some View {
+        ZStack {
+            SoneCapillaryWave(cycles: cycles)
+                .stroke(
+                    tint,
+                    style: StrokeStyle(lineWidth: 1.55, lineCap: .round)
+                )
+            if mode == "pure" {
+                Circle()
+                    .fill(tint)
+                    .frame(width: 3.2, height: 3.2)
+                    .offset(y: -2.2)
+            }
+        }
+        .frame(width: size.width, height: size.height)
     }
 }
 
@@ -181,12 +221,13 @@ private extension WidgetConfiguration {
 
 private struct SoneActivityLockAndWatchView: View {
     let state: SoneActivityAttributes.ContentState
+    let isStale: Bool
 
     var body: some View {
         if #available(iOS 18.0, *) {
-            SoneAdaptiveActivityView(state: state)
+            SoneAdaptiveActivityView(state: state, isStale: isStale)
         } else {
-            SoneLockScreenLiveBanner(state: state)
+            SoneLockScreenLiveBanner(state: state, isStale: isStale)
         }
     }
 }
@@ -195,29 +236,34 @@ private struct SoneActivityLockAndWatchView: View {
 private struct SoneAdaptiveActivityView: View {
     @Environment(\.activityFamily) private var activityFamily
     let state: SoneActivityAttributes.ContentState
+    let isStale: Bool
 
     var body: some View {
         if activityFamily == .small {
-            SoneWatchSmartStackBanner(state: state)
+            SoneWatchSmartStackBanner(state: state, isStale: isStale)
         } else {
-            SoneLockScreenLiveBanner(state: state)
+            SoneLockScreenLiveBanner(state: state, isStale: isStale)
         }
     }
 }
 
 /// Bespoke Apple Watch Smart Stack & CarPlay Live Activity card (`activityFamily == .small`).
-/// Replaces watchOS's plain black fallback box with Sone's circadian cotton-paper timepiece aesthetic.
 private struct SoneWatchSmartStackBanner: View {
     let state: SoneActivityAttributes.ContentState
+    let isStale: Bool
 
     var body: some View {
         let paper = Color(soneHex: state.paperBase)
         let ink = Color(soneHex: state.inkHex)
         let accent = Color(soneHex: state.accentHex)
         let rust = Color(soneHex: state.rustHex)
-        let isPomodoro = state.timerMode == "pomodoro"
-        let activeTint = (isPomodoro || state.isDarkSky) ? rust : accent
+        let isPomodoro = state.mode != "pure" && state.timerMode == "pomodoro"
+        let activeTint = isPomodoro ? rust : accent
         let cycles = soneWaveCycles(for: state.mode)
+        let now = Date()
+        let activeEndDate: Date? = (!state.isLiveStream && state.isPlaying && !isStale)
+            ? state.timerEndDate.flatMap { $0 > now ? $0 : nil }
+            : nil
 
         VStack(spacing: 8) {
             HStack(spacing: 7) {
@@ -226,13 +272,13 @@ private struct SoneWatchSmartStackBanner: View {
 
                 HStack(spacing: 3.5) {
                     Text("Sone")
-                        .font(.custom("Georgia-Bold", size: 13.5))
+                        .font(SoneWidgetFont.serif(14, weight: .semibold))
                         .foregroundStyle(ink)
                     Text("—")
-                        .font(.custom("Georgia", size: 12))
+                        .font(SoneWidgetFont.serif(12.5))
                         .foregroundStyle(ink.opacity(0.42))
                     Text(state.modeName)
-                        .font(.custom("Georgia", size: 13.5))
+                        .font(SoneWidgetFont.serif(14, weight: .medium))
                         .foregroundStyle(activeTint)
                 }
                 .lineLimit(1)
@@ -240,30 +286,29 @@ private struct SoneWatchSmartStackBanner: View {
 
                 Spacer(minLength: 4)
 
-                if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
-                    Text(timerInterval: Date()...endDate, countsDown: true)
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                if let endDate = activeEndDate {
+                    Text(timerInterval: now...endDate, countsDown: true)
+                        .font(SoneWidgetFont.mono(13, bold: true))
                         .monospacedDigit()
                         .foregroundStyle(ink)
                         .multilineTextAlignment(.trailing)
-                } else if !state.isLiveStream && state.timerRemainingSec > 0 {
+                } else if !state.isLiveStream && state.timerEndDate == nil && state.timerRemainingSec > 0 {
                     Text(formatCompactSeconds(state.timerRemainingSec))
-                        .font(.system(size: 13, weight: .medium, design: .monospaced))
+                        .font(SoneWidgetFont.mono(13))
                         .monospacedDigit()
                         .foregroundStyle(ink.opacity(0.62))
                 } else {
                     SoneCircadianGlyph(
                         isDarkSky: state.isDarkSky,
+                        skyPhase: state.skyPhase,
                         color: ink.opacity(0.70)
                     )
                     .frame(width: 12.5, height: 12.5)
                 }
             }
 
-            if !state.isLiveStream,
+            if let endDate = activeEndDate,
                let startDate = state.timerStartDate,
-               let endDate = state.timerEndDate,
-               state.isPlaying,
                endDate > startDate {
                 HStack(spacing: 6) {
                     ProgressView(timerInterval: startDate...endDate, countsDown: false) {
@@ -276,7 +321,7 @@ private struct SoneWatchSmartStackBanner: View {
 
                     if isPomodoro {
                         Text(state.timerPhase == "break" ? "BREAK" : "WORK")
-                            .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                            .font(SoneWidgetFont.mono(8.5, bold: true))
                             .tracking(0.6)
                             .foregroundStyle(activeTint)
                     }
@@ -300,15 +345,20 @@ private struct SoneWatchSmartStackBanner: View {
 
 private struct SoneLockScreenLiveBanner: View {
     let state: SoneActivityAttributes.ContentState
+    let isStale: Bool
 
     var body: some View {
         let paper = Color(soneHex: state.paperBase)
         let ink = Color(soneHex: state.inkHex)
         let accent = Color(soneHex: state.accentHex)
         let rust = Color(soneHex: state.rustHex)
-        let isPomodoro = state.timerMode == "pomodoro"
+        let isPomodoro = state.mode != "pure" && state.timerMode == "pomodoro"
         let activeTint = isPomodoro ? rust : accent
         let cycles = soneWaveCycles(for: state.mode)
+        let now = Date()
+        let activeEndDate: Date? = (!state.isLiveStream && state.isPlaying && !isStale)
+            ? state.timerEndDate.flatMap { $0 > now ? $0 : nil }
+            : nil
 
         VStack(spacing: 10) {
             HStack(spacing: 10) {
@@ -317,42 +367,42 @@ private struct SoneLockScreenLiveBanner: View {
 
                 HStack(spacing: 5) {
                     Text("Sone")
-                        .font(.custom("Georgia-Bold", size: 15.5))
+                        .font(SoneWidgetFont.serif(16.5, weight: .semibold))
                         .foregroundStyle(ink)
                     Text("—")
-                        .font(.custom("Georgia", size: 13.5))
+                        .font(SoneWidgetFont.serif(14.5))
                         .foregroundStyle(ink.opacity(0.42))
                     Text(state.modeName)
-                        .font(.custom("Georgia", size: 15))
+                        .font(SoneWidgetFont.serif(16, weight: .medium))
                         .foregroundStyle(activeTint)
                 }
                 .lineLimit(1)
 
                 Spacer(minLength: 6)
 
-                if !state.isLiveStream, let endDate = state.timerEndDate, state.isPlaying {
+                if let endDate = activeEndDate {
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(timerInterval: Date()...endDate, countsDown: true)
-                            .font(.system(size: 17, weight: .medium, design: .monospaced))
+                        Text(timerInterval: now...endDate, countsDown: true)
+                            .font(SoneWidgetFont.mono(16.5, bold: true))
                             .monospacedDigit()
                             .foregroundStyle(ink)
                             .multilineTextAlignment(.trailing)
                         if isPomodoro {
                             Text(state.timerPhase == "break" ? "BREAK" : "WORK")
-                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .font(SoneWidgetFont.mono(9, bold: true))
                                 .tracking(0.9)
                                 .foregroundStyle(activeTint)
                         }
                     }
-                } else if !state.isLiveStream && state.timerRemainingSec > 0 {
+                } else if !state.isLiveStream && state.timerEndDate == nil && state.timerRemainingSec > 0 {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(formatCompactSeconds(state.timerRemainingSec))
-                            .font(.system(size: 17, weight: .medium, design: .monospaced))
+                            .font(SoneWidgetFont.mono(16.5))
                             .monospacedDigit()
                             .foregroundStyle(ink.opacity(0.62))
                         if isPomodoro {
                             Text(state.timerPhase == "break" ? "BREAK" : "WORK")
-                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .font(SoneWidgetFont.mono(9, bold: true))
                                 .tracking(0.9)
                                 .foregroundStyle(activeTint.opacity(0.75))
                         }
@@ -361,11 +411,12 @@ private struct SoneLockScreenLiveBanner: View {
                     HStack(spacing: 5) {
                         SoneCircadianGlyph(
                             isDarkSky: state.isDarkSky,
+                            skyPhase: state.skyPhase,
                             color: ink.opacity(0.68)
                         )
                         .frame(width: 13.5, height: 13.5)
-                        Text(state.skyPhase)
-                            .font(.system(size: 11.5, weight: .regular, design: .monospaced))
+                        Text(state.isPlaying ? state.skyPhase : "Paused")
+                            .font(SoneWidgetFont.mono(11.5))
                             .foregroundStyle(ink.opacity(0.68))
                             .lineLimit(1)
                     }
@@ -373,10 +424,8 @@ private struct SoneLockScreenLiveBanner: View {
             }
 
             HStack(spacing: 10) {
-                if !state.isLiveStream,
+                if let endDate = activeEndDate,
                    let startDate = state.timerStartDate,
-                   let endDate = state.timerEndDate,
-                   state.isPlaying,
                    endDate > startDate {
                     ProgressView(timerInterval: startDate...endDate, countsDown: false) {
                         EmptyView()
@@ -395,11 +444,11 @@ private struct SoneLockScreenLiveBanner: View {
                     .frame(height: 18)
                 }
 
-                Link(destination: URL(string: "sone-action://toggle")!) {
+                Link(destination: SoneWidgetSnapshot.playbackActionURL(isPlaying: state.isPlaying)) {
                     Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(paper)
-                        .frame(width: 28, height: 24)
+                        .frame(width: 30, height: 25)
                         .background(ink.opacity(0.88), in: Capsule())
                 }
             }

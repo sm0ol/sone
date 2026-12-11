@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <rect x="0.75" y="0.75" width="34.5" height="34.5" rx="8.5" fill="#F1EDE4" stroke="#262420" stroke-opacity="0.14" stroke-width="0.75" />
   <circle cx="18" cy="18" r="14.5" stroke="#262420" stroke-width="0.85" opacity="0.28" />
   <circle cx="18" cy="18" r="12.2" stroke="#2A4B3A" stroke-width="0.7" stroke-dasharray="1.15 2.25" opacity="0.34" />
   <circle cx="18" cy="3.5" r="1.35" fill="#9E4428" opacity="0.92" />

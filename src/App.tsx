@@ -16,18 +16,15 @@ import { createPortal, flushSync } from 'react-dom';
 import { audioEngine } from './audio/engine';
 import { sleepEnvelope } from './audio/sleepEnvelope';
 import { completionAction, followsPlayback, STANDARD_SEAL_GOAL_SEC } from './audio/sessionPolicy';
-import { BinauralPanel } from './components/BinauralPanel';
-import { BinauralVisualizer } from './components/BinauralVisualizer';
-import { CottonPaperCanvas, TaperedRule } from './components/CottonPaperCanvas';
+import { CottonPaperCanvas } from './components/CottonPaperCanvas';
 import { FieldNoteFooter } from './components/FieldNoteFooter';
-import { NeuralDspPanel } from './components/NeuralDspPanel';
 import {
   SanctuaryView,
   type IntensityLevel,
 } from './components/SanctuaryView';
 import { SoneHeader } from './components/SoneHeader';
-import { TimerBar } from './components/TimerBar';
 import { useAudioEngine } from './hooks/useAudioEngine';
+import { useListeningView } from './hooks/useListeningView';
 import { useDocumentPiP } from './hooks/useDocumentPiP';
 import { usePersistence } from './hooks/usePersistence';
 import {
@@ -157,9 +154,6 @@ const INTENSITY_MAP: Record<
   balanced: { binauralVolume: 0.36, neuralDepth: 0.48 },
   strong: { binauralVolume: 0.48, neuralDepth: 0.78 },
 };
-
-/** Flip to `true` to re-enable the Audio Lab view, Library modal, and Share controls. */
-const SHOW_EXTENDED_UI: boolean = false;
 
 /**
  * `React.lazy` with an explicit preload. A preloaded chunk renders synchronously,
@@ -302,11 +296,6 @@ const MiniSlipChunk = lazyWithPreload(() =>
 const SettingsChunk = lazyWithPreload(() =>
   import('./components/SettingsDialog').then((m) => m.SettingsDialog),
 );
-const VaultChunk = SHOW_EXTENDED_UI
-  ? lazyWithPreload(() =>
-      import('./components/VaultDialog').then((m) => m.VaultDialog),
-    )
-  : null;
 
 const IOS_TAB_CHUNKS: Partial<
   Record<NativeIOSTab, { isLoaded: () => boolean; preload: () => Promise<unknown> }>
@@ -412,7 +401,6 @@ export function App() {
     typeof window === 'undefined' ? '/' : normalizePathname(window.location.pathname),
   );
 
-  const [vaultOpen, setVaultOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [labOpen, setLabOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -465,7 +453,7 @@ export function App() {
   }, [activeSeoRoute, persistence.pinnedAtmospheres]);
   const [notifPermission, setNotifPermission] = useState<
     NotificationPermission | 'unsupported'
-  >(() => (isIOSNative ? 'default' : getNotificationPermission()));
+  >(() => (isNative ? 'default' : getNotificationPermission()));
   const [notifPrefEnabled, setNotifPrefEnabled] = useState<boolean>(() =>
     readNotificationsEnabled(),
   );
@@ -570,12 +558,10 @@ export function App() {
   const latestArtworkUrlRef = useRef<string>('');
   const pendingNativeNotifEnableRef = useRef<boolean>(false);
 
-  const notificationsSupported = isIOSNative || isNotificationSupported();
+  const notificationsSupported = isNative || isNotificationSupported();
   const notificationsDenied = notifPermission === 'denied';
   const notificationsEnabled =
     notifPermission === 'granted' && notifPrefEnabled;
-
-  const activeView = SHOW_EXTENDED_UI ? persistence.viewMode : 'sanctuary';
 
   useEffect(() => {
     let active = true;
@@ -651,10 +637,6 @@ export function App() {
   const timerHeldRef = useRef<boolean>(timerHeld);
   const autoRelaxRef = useRef<boolean>(autoRelaxOnBreak);
   const notificationsEnabledRef = useRef<boolean>(notificationsEnabled);
-  const timerMetaRef = useRef<{ durationMinutes: number; breakMinutes: number }>({
-    durationMinutes: 25,
-    breakMinutes: 5,
-  });
   const savedWorkMixRef = useRef<AudioMixConfig | null>(null);
   const triggerChimeRef = useRef(audio.triggerChime);
   const setConfigRef = useRef(audio.setConfig);
@@ -726,8 +708,8 @@ export function App() {
         // Silent Bedside Sleep completion: zero chime, zero notification buzz, smooth pause into rest
         stopAudioRef.current();
       } else if (action === 'alert') {
-        postNativeHaptic('success');
         if (info.mode !== 'pomodoro') {
+          postNativeHaptic('success');
           triggerChimeRef.current(
             info.phase === 'work' ? 'focus-end' : 'break-end',
           );
@@ -772,7 +754,7 @@ export function App() {
     [showToast, triggerUiFoley],
   );
 
-  const handlePomodoroPhaseChange = useCallback((nextPhase: TimerPhase) => {
+  const handlePomodoroPhaseChange = useCallback((nextPhase: TimerPhase, minutes: number) => {
     postNativeHaptic('success');
     triggerChimeRef.current(nextPhase === 'break' ? 'focus-end' : 'break-end');
 
@@ -799,11 +781,10 @@ export function App() {
     }
 
     if (notificationsEnabledRef.current) {
-      const { durationMinutes, breakMinutes } = timerMetaRef.current;
       if (nextPhase === 'break') {
         void sendSessionNotification({
           title: 'Work session complete',
-          body: `${breakMinutes}m break started — ${MODE_META[nextMode].name}`,
+          body: `${minutes}m break started — ${MODE_META[nextMode].name}`,
           icon: latestArtworkUrlRef.current || undefined,
           silent: isPlayingRef.current,
           tag: 'sone-session',
@@ -811,7 +792,7 @@ export function App() {
       } else {
         void sendSessionNotification({
           title: 'Break complete',
-          body: `Back to ${MODE_META[nextMode].name} — ${durationMinutes}m work`,
+          body: `Back to ${MODE_META[nextMode].name} — ${minutes}m work`,
           icon: latestArtworkUrlRef.current || undefined,
           silent: isPlayingRef.current,
           tag: 'sone-session',
@@ -828,11 +809,6 @@ export function App() {
   const timerStateRef = useRef(timer.state);
   timerStateRef.current = timer.state;
 
-  timerMetaRef.current = {
-    durationMinutes: timer.state.durationMinutes,
-    breakMinutes: timer.state.breakMinutes,
-  };
-
   // Coupled Play Seal: starts/pauses timer with audio unless timer is explicitly held
   const audioTogglePlay = audio.togglePlay;
   const timerStart = timer.start;
@@ -842,20 +818,26 @@ export function App() {
   const timerSetMode = timer.setTimerMode;
   const timerSetDuration = timer.setDurationMinutes;
 
-  const handleTogglePlay = useCallback(() => {
-    postNativeHaptic('seal');
-    if (!isPlayingRef.current) {
-      void audioTogglePlay();
-      if (followsPlayback(timerStateRef.current.mode, timerHeldRef.current)) {
-        timerStart();
+  const handleTogglePlay = useCallback(
+    (silent = false) => {
+      if (silent !== true) {
+        postNativeHaptic('seal');
+        triggerUiFoley('toggle');
       }
-    } else {
-      void audioTogglePlay();
-      if (timerStateRef.current.isRunning) {
-        timerPause();
+      if (!isPlayingRef.current) {
+        void audioTogglePlay();
+        if (followsPlayback(timerStateRef.current.mode, timerHeldRef.current)) {
+          timerStart();
+        }
+      } else {
+        void audioTogglePlay();
+        if (timerStateRef.current.isRunning) {
+          timerPause();
+        }
       }
-    }
-  }, [audioTogglePlay, timerStart, timerPause]);
+    },
+    [audioTogglePlay, timerStart, timerPause, triggerUiFoley],
+  );
 
   // Passive Listening Archive tracker & Continuous Standard Seal Builder (ticks every 5s while playing)
   const recordListeningTick = persistence.recordListeningTick;
@@ -1001,6 +983,7 @@ export function App() {
     if (embedTimer === 'infinite') {
       timerSetMode('infinite');
     } else if (typeof embedTimer === 'number') {
+      if (shared?.mode === 'pure') setSleepFadeEnabled(true);
       timerSetMode('countdown');
       timerSetDuration(embedTimer);
     }
@@ -1095,8 +1078,11 @@ export function App() {
   }, []);
 
   const handleCycleEmbedTimer = useCallback(() => {
+    postNativeHaptic('tap');
+    triggerUiFoley('toggle');
     setTimerHeld(false);
     const current = timerStateRef.current;
+    if (configRef.current.mode === 'pure') setSleepFadeEnabled(true);
     if (current.mode === 'infinite') {
       timerSetMode('countdown');
       timerSetDuration(25);
@@ -1109,10 +1095,16 @@ export function App() {
       if (isPlayingRef.current) {
         timerStart();
       }
+    } else if (current.durationMinutes <= 50) {
+      timerSetMode('countdown');
+      timerSetDuration(90);
+      if (isPlayingRef.current) {
+        timerStart();
+      }
     } else {
       timerSetMode('infinite');
     }
-  }, [timerSetMode, timerSetDuration, timerStart]);
+  }, [timerSetMode, timerSetDuration, timerStart, triggerUiFoley]);
 
   // Sync PWA home-screen App Badge with today's completed session count
   useEffect(() => {
@@ -1120,7 +1112,7 @@ export function App() {
   }, [persistence.stats.completedSessions]);
 
   const handleToggleNotifications = useCallback(async () => {
-    if (isIOSNative) {
+    if (isNative) {
       postNativeHaptic('tap');
       if (notifPermission === 'default') {
         pendingNativeNotifEnableRef.current = true;
@@ -1128,7 +1120,11 @@ export function App() {
         return;
       }
       if (notifPermission === 'denied') {
-        showToast('Notifications blocked in iOS Settings');
+        showToast(
+          isIOSNative
+            ? 'Notifications blocked in iOS Settings'
+            : 'Notifications blocked in macOS System Settings',
+        );
         return;
       }
       const nextEnabled = !notifPrefEnabled;
@@ -1167,7 +1163,7 @@ export function App() {
           : 'Session notifications off',
       );
     }
-  }, [isIOSNative, notifPermission, notifPrefEnabled, showToast]);
+  }, [isNative, isIOSNative, notifPermission, notifPrefEnabled, showToast]);
 
   const handleToggleLiveActivities = useCallback(
     (enabled: boolean) => {
@@ -1990,26 +1986,40 @@ export function App() {
     timer.state.remainingSec,
   ]);
 
-  // Update dynamic cotton-paper favicon & MediaSession album artwork on meaningful state changes
+  // Update dynamic cotton-paper favicon & MediaSession album artwork (debounced during sky scrubs)
   const setMediaArtwork = audio.setMediaArtwork;
+  const lastArtworkImmediateKeyRef = useRef<string>('');
   useEffect(() => {
-    const sky = currentSkyState(celestial, liveClockRef.current);
-    // Native shells have no tab icon.
-    if (!isNative) {
-      updateDynamicFavicon({
+    const immediateKey = `${audio.config.mode}:${audio.isPlaying}:${fontsReady}`;
+    const isImmediate = immediateKey !== lastArtworkImmediateKeyRef.current;
+    lastArtworkImmediateKeyRef.current = immediateKey;
+
+    const run = () => {
+      const sky = currentSkyState(celestialRef.current, liveClockRef.current);
+      if (!isNative) {
+        updateDynamicFavicon({
+          isPlaying: audio.isPlaying,
+          celestial: sky,
+        });
+      }
+      const artworkDataUrl = generateMediaArtworkDataUrl({
+        mode: audio.config.mode,
         isPlaying: audio.isPlaying,
         celestial: sky,
       });
+      if (artworkDataUrl) {
+        latestArtworkUrlRef.current = artworkDataUrl;
+        setMediaArtwork(artworkDataUrl);
+      }
+    };
+
+    if (isImmediate) {
+      run();
+      return;
     }
-    const artworkDataUrl = generateMediaArtworkDataUrl({
-      mode: audio.config.mode,
-      isPlaying: audio.isPlaying,
-      celestial: sky,
-    });
-    if (artworkDataUrl) {
-      latestArtworkUrlRef.current = artworkDataUrl;
-      setMediaArtwork(artworkDataUrl);
-    }
+
+    const timerId = window.setTimeout(run, 360);
+    return () => window.clearTimeout(timerId);
   }, [
     audio.config.mode,
     audio.isPlaying,
@@ -2020,49 +2030,129 @@ export function App() {
     setMediaArtwork,
   ]);
 
-  // Global keyboard shortcuts: Space (play/pause) & L (toggle Sanctuary / Lab)
+  // Global keyboard shortcuts: Space (play/pause), L (Lab), , (Settings), 1-5 (modes), N (next variation), M (mute), ↑/↓ (volume)
+  const lastNonZeroVolumeRef = useRef<number>(0.78);
   useEffect(() => {
+    if (audio.config.masterVolume > 0.005) {
+      lastNonZeroVolumeRef.current = audio.config.masterVolume;
+    }
+  }, [audio.config.masterVolume]);
+
+  useEffect(() => {
+    const MODE_SHORTCUTS: Record<string, MentalMode> = {
+      '1': 'pure',
+      '2': 'relax',
+      '3': 'focus',
+      '4': 'adhd-beta',
+      '5': 'adhd-gamma',
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) {
         return;
       }
-      if (vaultOpen || ledgerOpen || settingsOpen) return;
+      if (isAboutRoute || isEmbedRoute) return;
 
       const target = event.target as HTMLElement | null;
-      const isEditable =
+      const isTextInput =
         target !== null &&
-        (target.tagName === 'INPUT' ||
+        ((target.tagName === 'INPUT' &&
+          (target as HTMLInputElement).type !== 'range') ||
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (isEditable) return;
+      if (isTextInput) return;
 
-      if (event.key === 'l' || event.key === 'L') {
+      if (event.key === ',' && !event.repeat && !ledgerOpen && !labOpen) {
         event.preventDefault();
-        setLabOpen((prev) => !prev);
+        if (isIOSNative) {
+          transitionToIosTab('settings');
+        } else {
+          setSettingsOpen((prev) => !prev);
+        }
         return;
       }
 
-      if (event.code !== 'Space') return;
+      if (ledgerOpen || settingsOpen) return;
+
+      if ((event.key === 'l' || event.key === 'L') && !event.repeat) {
+        event.preventDefault();
+        if (isIOSNative) {
+          transitionToIosTab(iosTabRef.current === 'lab' ? 'home' : 'lab');
+        } else {
+          setLabOpen((prev) => !prev);
+        }
+        return;
+      }
+
+      if (event.code === 'Space' && !event.repeat) {
+        if (
+          target &&
+          (target.tagName === 'BUTTON' ||
+            target.getAttribute('role') === 'switch' ||
+            target.getAttribute('role') === 'radio')
+        ) {
+          return;
+        }
+        event.preventDefault();
+        handleTogglePlay();
+        return;
+      }
+
+      if (labOpen) return;
+
+      const modeFromDigit = MODE_SHORTCUTS[event.key];
+      if (modeFromDigit && !event.repeat) {
+        event.preventDefault();
+        macActionsRef.current.setMode(modeFromDigit);
+        return;
+      }
+
+      if ((event.key === 'n' || event.key === 'N') && !event.repeat) {
+        if (isPlayingRef.current && configRef.current.mode !== 'pure') {
+          event.preventDefault();
+          macActionsRef.current.nextVariation();
+        }
+        return;
+      }
+
+      if ((event.key === 'm' || event.key === 'M') && !event.repeat) {
+        event.preventDefault();
+        const cur = configRef.current.masterVolume;
+        macActionsRef.current.setMasterVolume(
+          cur > 0.005 ? 0 : Math.max(0.15, lastNonZeroVolumeRef.current || 0.78),
+        );
+        return;
+      }
 
       if (
-        target &&
-        (target.tagName === 'BUTTON' ||
-          target.getAttribute('role') === 'slider' ||
-          target.getAttribute('role') === 'switch' ||
-          target.getAttribute('role') === 'radio')
+        (event.key === 'ArrowUp' || event.key === 'ArrowDown') &&
+        (!target ||
+          (target.getAttribute('role') !== 'slider' &&
+            target.tagName !== 'INPUT'))
       ) {
-        return;
+        event.preventDefault();
+        const delta = event.key === 'ArrowUp' ? 0.05 : -0.05;
+        const next = Math.max(
+          0,
+          Math.min(1, Math.round((configRef.current.masterVolume + delta) * 100) / 100),
+        );
+        macActionsRef.current.setMasterVolume(next);
       }
-
-      event.preventDefault();
-      handleTogglePlay();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePlay, vaultOpen, ledgerOpen, settingsOpen]);
+  }, [
+    handleTogglePlay,
+    isAboutRoute,
+    isEmbedRoute,
+    isIOSNative,
+    labOpen,
+    ledgerOpen,
+    settingsOpen,
+  ]);
 
   const handleBinauralChange = useCallback(
     (patch: Partial<BinauralConfig>) => {
@@ -2132,9 +2222,20 @@ export function App() {
   const pinnedAtmospheresRef = useRef(persistence.pinnedAtmospheres);
   pinnedAtmospheresRef.current = persistence.pinnedAtmospheres;
 
+  const lastPureWarmthAnchorRef = useRef<number | null>(null);
+  const lastPureMotionAnchorRef = useRef<number | null>(null);
+
   const handleNoiseWarmthChange = useCallback(
     (rawWarmth: number) => {
       const warmth = Math.max(0, Math.min(1, rawWarmth));
+      const hitAnchor =
+        warmth <= 0.005 ? 0 : Math.abs(warmth - 0.5) <= 0.005 ? 0.5 : warmth >= 0.995 ? 1 : null;
+      if (hitAnchor !== null && hitAnchor !== lastPureWarmthAnchorRef.current) {
+        lastPureWarmthAnchorRef.current = hitAnchor;
+        triggerUiFoley('toggle');
+      } else if (hitAnchor === null) {
+        lastPureWarmthAnchorRef.current = null;
+      }
       audio.setConfig((prev) => {
         const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
         return {
@@ -2148,12 +2249,20 @@ export function App() {
         };
       });
     },
-    [audio.setConfig],
+    [audio.setConfig, triggerUiFoley],
   );
 
   const handleNoiseMotionChange = useCallback(
     (rawMotion: number) => {
       const motion = Math.max(0, Math.min(1, rawMotion));
+      const hitAnchor =
+        motion <= 0.005 ? 0 : Math.abs(motion - 0.5) <= 0.005 ? 0.5 : motion >= 0.995 ? 1 : null;
+      if (hitAnchor !== null && hitAnchor !== lastPureMotionAnchorRef.current) {
+        lastPureMotionAnchorRef.current = hitAnchor;
+        triggerUiFoley('toggle');
+      } else if (hitAnchor === null) {
+        lastPureMotionAnchorRef.current = null;
+      }
       audio.setConfig((prev) => {
         const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
         return {
@@ -2167,7 +2276,7 @@ export function App() {
         };
       });
     },
-    [audio.setConfig],
+    [audio.setConfig, triggerUiFoley],
   );
 
   const handleNoiseMeanderChange = useCallback(
@@ -2242,10 +2351,12 @@ export function App() {
   );
 
   const handleSelectMode = useCallback(
-    (mode: MentalMode) => {
-      postNativeHaptic('tap');
-      if (mode !== configRef.current.mode) {
-        triggerUiFoley('mode');
+    (mode: MentalMode, silent = false) => {
+      if (silent !== true) {
+        postNativeHaptic('tap');
+        if (mode !== configRef.current.mode) {
+          triggerUiFoley('mode');
+        }
       }
       if (mode === 'pure') {
         audio.applyMode('pure');
@@ -2282,10 +2393,15 @@ export function App() {
     showToast(`Reset ${MODE_META[mode].name} to defaults`);
   }, [resetModeConfig, audioResetMode, triggerUiFoley, showToast]);
 
-  const handleNextVariation = useCallback(() => {
-    triggerUiFoley('skip');
-    audio.nextVariation();
-  }, [audio.nextVariation, triggerUiFoley]);
+  const handleNextVariation = useCallback(
+    (silent = false) => {
+      if (silent !== true) {
+        triggerUiFoley('skip');
+      }
+      audio.nextVariation();
+    },
+    [audio.nextVariation, triggerUiFoley],
+  );
 
   const handleTimerModeChange = useCallback(
     (mode: TimerMode) => {
@@ -2318,13 +2434,20 @@ export function App() {
 
   const handleMasterVolumeChange = useCallback(
     (masterVolume: number) => {
+      const wasMuted = configRef.current.masterVolume <= 0.005;
+      const nowMuted = masterVolume <= 0.005;
+      if (wasMuted !== nowMuted) {
+        triggerUiFoley('toggle');
+      }
       audio.setConfig((prev) => ({
         ...prev,
         masterVolume,
       }));
     },
-    [audio.setConfig],
+    [audio.setConfig, triggerUiFoley],
   );
+
+  const lastSoundscapeCenterRef = useRef<boolean>(false);
 
   const handleSoundscapeBalanceChange = useCallback(
     (rawBalance: number) => {
@@ -2334,9 +2457,13 @@ export function App() {
       const nextHybridBalance =
         nextSource === 'ambient' ? 0 : nextSource === 'lofi' ? 1 : clamped;
 
+      const atCenter = Math.abs(clamped - 0.5) <= 0.005;
       if (nextSource !== configRef.current.music.source) {
         triggerUiFoley('toggle');
+      } else if (atCenter && !lastSoundscapeCenterRef.current) {
+        triggerUiFoley('toggle');
       }
+      lastSoundscapeCenterRef.current = atCenter;
 
       audio.setConfig((prev) => ({
         ...prev,
@@ -2492,15 +2619,11 @@ export function App() {
 
   // Stable callbacks so the memoized header skips timer-tick renders.
   const pipToggle = pip.togglePiP;
-  const handleOpenVault = useCallback(() => setVaultOpen(true), []);
   const handleToggleLab = useCallback(() => setLabOpen((prev) => !prev), []);
   const handleToggleSettings = useCallback(() => {
     postNativeHaptic('tap');
     setSettingsOpen((prev) => !prev);
   }, []);
-  const handleHeaderShareUrl = useCallback(() => {
-    void handleShareUrl();
-  }, [handleShareUrl]);
   const handleHeaderShareMoment = useCallback(() => {
     void handleShareMoment();
   }, [handleShareMoment]);
@@ -2512,16 +2635,17 @@ export function App() {
 
   // Register native macOS & iOS WKWebView bridge actions (window.__soneBridge)
   const macActionsRef = useRef<{
-    togglePlay: () => void;
-    play: () => void;
-    pause: () => void;
-    setMode: (mode: MentalMode) => void;
-    nextVariation: () => void;
+    togglePlay: (silent?: boolean) => void;
+    play: (silent?: boolean) => void;
+    pause: (silent?: boolean) => void;
+    setMode: (mode: MentalMode, silent?: boolean) => void;
+    nextVariation: (silent?: boolean) => void;
     setMasterVolume: (volume: number) => void;
     togglePomodoro: () => void;
     startPomodoro: (minutes?: number) => void;
     startTimer: (timerMode: TimerMode, minutes?: number) => void;
     openLab: () => void;
+    openSettings: () => void;
     setTab: (tab: NativeIOSTab) => void;
     scrollToTop: () => void;
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
@@ -2539,6 +2663,7 @@ export function App() {
     startPomodoro: () => {},
     startTimer: () => {},
     openLab: () => {},
+    openSettings: () => {},
     setTab: () => {},
     scrollToTop: () => {},
     setNotificationPermission: () => {},
@@ -2567,7 +2692,6 @@ export function App() {
       setIosTab(nextTab);
       setLabOpen(false);
       setLedgerOpen(false);
-      setVaultOpen(false);
       setSettingsOpen(false);
     };
 
@@ -2630,19 +2754,19 @@ export function App() {
   );
 
   macActionsRef.current = {
-    togglePlay: handleTogglePlay,
-    play: () => {
+    togglePlay: (silent = false) => handleTogglePlay(silent),
+    play: (silent = false) => {
       if (!isPlayingRef.current) {
-        handleTogglePlay();
+        handleTogglePlay(silent);
       }
     },
-    pause: () => {
+    pause: (silent = false) => {
       if (isPlayingRef.current) {
-        handleTogglePlay();
+        handleTogglePlay(silent);
       }
     },
-    setMode: handleSelectMode,
-    nextVariation: handleNextVariation,
+    setMode: (mode, silent = false) => handleSelectMode(mode, silent),
+    nextVariation: (silent = false) => handleNextVariation(silent),
     setMasterVolume: handleMasterVolumeChange,
     togglePomodoro: () => {
       handleTimerModeChange(
@@ -2673,7 +2797,18 @@ export function App() {
       if (isIOSNative) {
         transitionToIosTab('lab');
       } else {
+        setSettingsOpen(false);
+        setLedgerOpen(false);
         setLabOpen(true);
+      }
+    },
+    openSettings: () => {
+      if (isIOSNative) {
+        transitionToIosTab('settings');
+      } else {
+        setLabOpen(false);
+        setLedgerOpen(false);
+        setSettingsOpen(true);
       }
     },
     setTab: (tab: NativeIOSTab) => {
@@ -2693,7 +2828,11 @@ export function App() {
         } else if (permission === 'denied') {
           writeNotificationsEnabled(false);
           setNotifPrefEnabled(false);
-          showToast('Notifications blocked in iOS Settings');
+          showToast(
+            isIOSNative
+              ? 'Notifications blocked in iOS Settings'
+              : 'Notifications blocked in macOS System Settings',
+          );
         }
       }
     },
@@ -2724,18 +2863,18 @@ export function App() {
           restoreTimer(snapshot);
         });
       },
-      togglePlay: () => macActionsRef.current.togglePlay(),
-      play: () => macActionsRef.current.play(),
-      pause: () => macActionsRef.current.pause(),
-      // Native launch links set the mode and start a timer in the same JS turn.
-      setMode: (mode) => flushSync(() => macActionsRef.current.setMode(mode)),
-      nextVariation: () => macActionsRef.current.nextVariation(),
+      togglePlay: (silent) => macActionsRef.current.togglePlay(silent),
+      play: (silent) => macActionsRef.current.play(silent),
+      pause: (silent) => macActionsRef.current.pause(silent),
+      setMode: (mode, silent) => flushSync(() => macActionsRef.current.setMode(mode, silent)),
+      nextVariation: (silent) => macActionsRef.current.nextVariation(silent),
       setMasterVolume: (volume) => macActionsRef.current.setMasterVolume(volume),
       togglePomodoro: () => macActionsRef.current.togglePomodoro(),
       startPomodoro: (minutes) => macActionsRef.current.startPomodoro(minutes),
       startTimer: (timerMode, minutes) =>
         macActionsRef.current.startTimer(timerMode, minutes),
       openLab: () => macActionsRef.current.openLab(),
+      openSettings: () => macActionsRef.current.openSettings(),
       setTab: (tab) => macActionsRef.current.setTab(tab),
       scrollToTop: () => macActionsRef.current.scrollToTop(),
       setNotificationPermission: (permission) =>
@@ -2766,6 +2905,7 @@ export function App() {
       timerHeld,
       durationMinutes: timer.state.durationMinutes,
       breakMinutes: timer.state.breakMinutes,
+      completedCycles: timer.state.completedCycles,
       formattedTime: timer.state.formattedTime,
       timerTotalSec: timer.state.totalSec,
       timerRemainingSec: timer.state.remainingSec,
@@ -2782,6 +2922,7 @@ export function App() {
     timerHeld,
     timer.state.durationMinutes,
     timer.state.breakMinutes,
+    timer.state.completedCycles,
     audio.isPlaying,
     audio.config.mode,
     audio.config.masterVolume,
@@ -2846,11 +2987,9 @@ export function App() {
   const hasOpenedLabRef = useRef(false);
   const hasOpenedLedgerRef = useRef(false);
   const hasOpenedSettingsRef = useRef(false);
-  const hasOpenedVaultRef = useRef(false);
   if (labOpen) hasOpenedLabRef.current = true;
   if (ledgerOpen) hasOpenedLedgerRef.current = true;
   if (settingsOpen) hasOpenedSettingsRef.current = true;
-  if (vaultOpen) hasOpenedVaultRef.current = true;
 
   // Fetch secondary chunks once idle: first open is instant, and a later deploy
   // or lost network cannot strand this session without them.
@@ -2863,7 +3002,6 @@ export function App() {
       preloadQuietly(SettingsChunk);
       if (!isNative) preloadQuietly(AboutChunk);
       if (pipSupported) preloadQuietly(MiniSlipChunk);
-      if (VaultChunk) preloadQuietly(VaultChunk);
     });
   }, [isEmbedRoute, isAboutRoute, isNative, pipSupported]);
 
@@ -2874,7 +3012,11 @@ export function App() {
     reportLoadFailure();
     transitionToIosTab('home');
   };
-  const mainViewOccluded = !isIOSNative && labOpen;
+  const mainViewOccluded = !isIOSNative && (labOpen || settingsOpen || ledgerOpen);
+  const listening = useListeningView(
+    audio.isPlaying && !mainViewOccluded && !isAboutRoute && !isEmbedRoute &&
+    (!isIOSNative || iosTab === 'home'),
+  );
 
   if (isEmbedRoute) {
     return (
@@ -2921,13 +3063,9 @@ export function App() {
     <div className="min-h-svh flex flex-col text-[var(--ink)] relative">
       <CottonPaperCanvas celestial={celestial} />
 
-      <div className="pwa-safe-frame relative z-10 min-h-svh flex flex-col">
+      <div data-listening={listening.settled} className="pwa-safe-frame relative z-10 min-h-svh flex flex-col">
         <SoneHeader
           isPlaying={audio.isPlaying}
-          viewMode={activeView}
-          onViewModeChange={persistence.setViewMode}
-          presetCount={persistence.presets.length}
-          onOpenVault={handleOpenVault}
           onOpenLab={handleToggleLab}
           hideLabTrigger={isIOSNative}
           labOpen={labOpen}
@@ -2935,9 +3073,6 @@ export function App() {
           onOpenSettings={handleToggleSettings}
           hideSettingsTrigger={isIOSNative}
           settingsOpen={settingsOpen}
-          onShareUrl={handleHeaderShareUrl}
-          shareCopied={shareCopied}
-          showExtendedControls={SHOW_EXTENDED_UI}
           celestial={celestial}
           liveClock={liveClock}
           onLiveClockChange={setLiveClock}
@@ -2972,8 +3107,6 @@ export function App() {
             onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
             onBinauralChange={handleBinauralChange}
             onNeuralChange={handleNeuralChange}
-            autoRelaxOnBreak={autoRelaxOnBreak}
-            onToggleAutoRelax={() => handleSetAutoRelaxOnBreak(!autoRelaxOnBreak)}
             pinnedAtmospheres={persistence.pinnedAtmospheres}
             onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
             presets={persistence.presets}
@@ -3029,6 +3162,8 @@ export function App() {
             autoRelaxOnBreak={autoRelaxOnBreak}
             onToggleAutoRelax={handleSetAutoRelaxOnBreak}
             use24HourClock={use24HourClock}
+            settleControls={listening.enabled}
+            onToggleSettleControls={listening.toggle}
             onToggleUse24HourClock={handleSetUse24HourClock}
             iCloudAvailable={iCloudAvailable}
             syncPhrase={syncPhrase}
@@ -3041,7 +3176,7 @@ export function App() {
             onManualSync={handleManualSync}
           />
         </LazySlot>
-      ) : activeView === 'sanctuary' ? (
+      ) : (
         <>
           <SanctuaryView
             config={audio.config}
@@ -3074,7 +3209,7 @@ export function App() {
                 setLabOpen(true);
               }
             }}
-            showLabLink={SHOW_EXTENDED_UI}
+            showLabLink={false}
             hideSealsLink={isIOSNative}
             completedSessions={persistence.stats.completedSessions}
             completedPomodoros={persistence.stats.completedPomodoros}
@@ -3090,78 +3225,6 @@ export function App() {
               onNavigate={navigateToPath}
             />
           ) : null}
-        </>
-      ) : (
-        <>
-          <TimerBar
-            isPlaying={audio.isPlaying}
-            onTogglePlay={handleTogglePlay}
-            masterVolume={audio.config.masterVolume}
-            onMasterVolumeChange={handleMasterVolumeChange}
-            timerState={timer.state}
-            onTimerModeChange={handleTimerModeChange}
-            onDurationChange={handleDurationChange}
-            onTimerToggle={handleTimerToggle}
-            onTimerReset={handleTimerReset}
-            onSkipPhase={handleSkipPhase}
-            autoRelaxOnBreak={autoRelaxOnBreak}
-            onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
-          />
-
-          <main className="mx-auto w-full max-w-[1320px] flex-1 px-5 sm:px-8 py-5">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-              {/* Left Column: Lab Ink Oscilloscope + Binaural Beat Lab */}
-              <div className="lg:col-span-5 flex flex-col gap-5">
-                <BinauralVisualizer
-                  config={audio.config}
-                  telemetry={audio.telemetry}
-                  isPlaying={audio.isPlaying}
-                  neuralBypass={audio.neuralBypass}
-                  variant="lab"
-                  occluded={mainViewOccluded}
-                />
-                <BinauralPanel
-                  binaural={audio.config.binaural}
-                  telemetry={audio.telemetry}
-                  onChange={handleBinauralChange}
-                />
-              </div>
-
-              {/* Right Column: Cognitive Mode + Neural Phase-Locking AM + Music Engine & Noise Floor */}
-              <div className="lg:col-span-7">
-                <NeuralDspPanel
-                  config={audio.config}
-                  neuralBypass={audio.neuralBypass}
-                  onNeuralBypassChange={audio.setNeuralBypass}
-                  onSelectMode={handleSelectMode}
-                  onMusicChange={handleMusicChange}
-                  onNeuralChange={handleNeuralChange}
-                  onNoiseChange={handleNoiseChange}
-                  onNextVariation={handleNextVariation}
-                />
-              </div>
-            </div>
-          </main>
-
-          <footer className="mx-auto w-full max-w-[1320px] px-5 sm:px-8 pb-6 pt-2 flex flex-col gap-3">
-            <TaperedRule />
-            <div className="flex flex-wrap items-center justify-between gap-3 font-mono-tech text-xs text-[var(--ink-faint)]">
-              <span>
-                Offline Web Audio and local IndexedDB storage (
-                {persistence.storageStatus.persisted ? 'Persisted' : 'Local'})
-              </span>
-              <div className="flex items-center gap-4">
-                <span>[Space] Play / Pause</span>
-                <button
-                  type="button"
-                  onClick={() => persistence.setViewMode('sanctuary')}
-                  className="text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border-0 p-0 cursor-pointer underline-offset-4 hover:underline"
-                >
-                  Return to Sanctuary [L]
-                </button>
-              </div>
-            </div>
-          </footer>
         </>
       )}
       </div>
@@ -3223,8 +3286,6 @@ export function App() {
                     onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
                     onBinauralChange={handleBinauralChange}
                     onNeuralChange={handleNeuralChange}
-                    autoRelaxOnBreak={autoRelaxOnBreak}
-                    onToggleAutoRelax={() => setAutoRelaxOnBreak((prev) => !prev)}
                     pinnedAtmospheres={persistence.pinnedAtmospheres}
                     onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
                     presets={persistence.presets}
@@ -3304,6 +3365,8 @@ export function App() {
                     autoRelaxOnBreak={autoRelaxOnBreak}
                     onToggleAutoRelax={handleSetAutoRelaxOnBreak}
                     use24HourClock={use24HourClock}
+                    settleControls={listening.enabled}
+                    onToggleSettleControls={listening.toggle}
                     onToggleUse24HourClock={handleSetUse24HourClock}
                     iCloudAvailable={iCloudAvailable}
                     syncPhrase={syncPhrase}
@@ -3314,6 +3377,7 @@ export function App() {
                     onConnectSyncPhrase={handleConnectSyncPhrase}
                     onDisconnectSyncPhrase={handleDisconnectSyncPhrase}
                     onManualSync={handleManualSync}
+                    onOpenAbout={!isNative ? () => navigateToPath('/about') : undefined}
                   />
                 )}
               </OpenAfterMount>
@@ -3339,41 +3403,6 @@ export function App() {
             pip.container,
           )
         : null}
-
-      {VaultChunk && hasOpenedVaultRef.current ? (
-        <LazySlot
-          chunk={VaultChunk}
-          onError={() => {
-            hasOpenedVaultRef.current = false;
-            setVaultOpen(false);
-            reportLoadFailure();
-          }}
-        >
-          <OpenAfterMount open={vaultOpen}>
-            {(open) => (
-              <VaultChunk.View
-                open={open}
-                onOpenChange={setVaultOpen}
-                currentConfig={audio.config}
-                presets={persistence.presets}
-                onLoadPreset={(cfg) => {
-                  audio.setConfig((prev) => ({ ...cfg, masterVolume: prev.masterVolume }));
-                  showToast('Loaded mix from Library');
-                }}
-                onSavePreset={persistence.savePreset}
-                onToggleFavorite={persistence.toggleFavorite}
-                onDeletePreset={persistence.deletePreset}
-                stats={persistence.stats}
-                storageStatus={persistence.storageStatus}
-                onRequestPersistence={persistence.requestPersistence}
-                onExportJson={persistence.exportJson}
-                onImportJson={persistence.importJson}
-                onNotify={showToast}
-              />
-            )}
-          </OpenAfterMount>
-        </LazySlot>
-      ) : null}
     </div>
   );
 }

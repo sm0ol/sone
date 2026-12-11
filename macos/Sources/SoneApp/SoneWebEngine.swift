@@ -1,8 +1,27 @@
 import AppKit
+import CoreText
 import Foundation
 import Security
 import SoneAudioHost
+import UserNotifications
 import WebKit
+
+/// WKWebView subclass that strips browser-wrapper context menu items like "Reload".
+private final class SoneWKWebView: WKWebView {
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        for item in menu.items {
+            let id = item.identifier?.rawValue ?? ""
+            if id == "WKMenuItemIdentifierReload"
+                || id == "WKMenuItemIdentifierGoBack"
+                || id == "WKMenuItemIdentifierGoForward"
+                || item.title == "Reload"
+            {
+                menu.removeItem(item)
+            }
+        }
+    }
+}
 
 /// Owns Sone's native audio host and persistent WKWebView UI.
 /// Because this webview lives independently of NSWindow visibility, closing the main window
@@ -12,16 +31,27 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     let webView: WKWebView
     let state: SoneState
     var onStateUpdated: (() -> Void)?
+    var onFirstPaint: (() -> Void)?
 
     private let nativeAudio: SoneNativeAudioEngine?
     private var scopeRequested = true
     private var playbackRevision = 0
     private var hostHidden = false
+    private var didReportFirstPaint = false
     private var lastOutputRoute = "auto"
     private var pendingCalls: [String] = []
     private var cloudObserver: NSObjectProtocol?
     private let cloudSyncKey = "sone.sync.v1"
     private let iCloudEntitled: Bool
+    private let hasBundleIdentifier: Bool
+
+    private static func registerBundledFonts(in webRoot: URL) {
+        let fonts = webRoot.appendingPathComponent("fonts", isDirectory: true)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: fonts, includingPropertiesForKeys: nil) else { return }
+        for file in files where file.pathExtension.lowercased() == "ttf" {
+            CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil)
+        }
+    }
 
     private static func checkICloudKVSEntitlement() -> Bool {
         guard let task = SecTaskCreateFromSelf(nil) else { return false }
@@ -34,8 +64,10 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     }
 
     init(state: SoneState, webRootURL: URL) {
+        Self.registerBundledFonts(in: webRootURL)
         self.state = state
         self.iCloudEntitled = Self.checkICloudKVSEntitlement()
+        self.hasBundleIdentifier = Bundle.main.bundleIdentifier != nil
         do {
             nativeAudio = try SoneNativeAudioEngine(webRootURL: webRootURL)
         } catch {
@@ -46,7 +78,6 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         let config = WKWebViewConfiguration()
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default()
-        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
 
         let schemeHandler = SoneSchemeHandler(webRootURL: webRootURL)
         config.setURLSchemeHandler(schemeHandler, forURLScheme: SoneSchemeHandler.scheme)
@@ -59,7 +90,7 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         ))
         config.userContentController = controller
 
-        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 780), configuration: config)
+        let view = SoneWKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 780), configuration: config)
         view.setValue(false, forKey: "drawsBackground")
         view.allowsMagnification = false
         view.allowsBackForwardNavigationGestures = false
@@ -156,24 +187,24 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         evalBridge("window.__soneBridge?.setAudioOutputRoute?.('\(lastOutputRoute)')")
     }
 
-    func togglePlay() {
-        evalBridge("window.__soneBridge?.togglePlay()")
+    func togglePlay(silent: Bool = false) {
+        evalBridge("window.__soneBridge?.togglePlay(\(silent ? "true" : "false"))")
     }
 
-    func play() {
-        evalBridge("window.__soneBridge?.play()")
+    func play(silent: Bool = false) {
+        evalBridge("window.__soneBridge?.play(\(silent ? "true" : "false"))")
     }
 
-    func pause() {
-        evalBridge("window.__soneBridge?.pause()")
+    func pause(silent: Bool = false) {
+        evalBridge("window.__soneBridge?.pause(\(silent ? "true" : "false"))")
     }
 
-    func setMode(_ mode: SoneMode) {
-        evalBridge("window.__soneBridge?.setMode('\(mode.rawValue)')")
+    func setMode(_ mode: SoneMode, silent: Bool = false) {
+        evalBridge("window.__soneBridge?.setMode('\(mode.rawValue)', \(silent ? "true" : "false"))")
     }
 
-    func nextVariation() {
-        evalBridge("window.__soneBridge?.nextVariation()")
+    func nextVariation(silent: Bool = false) {
+        evalBridge("window.__soneBridge?.nextVariation(\(silent ? "true" : "false"))")
     }
 
     func setMasterVolume(_ volume: Double) {
@@ -187,6 +218,52 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     func openLab() {
         evalBridge("window.__soneBridge?.openLab()")
+    }
+
+    func openSettings() {
+        evalBridge("window.__soneBridge?.openSettings?.()")
+    }
+
+    private func syncNotificationPermission() {
+        guard hasBundleIdentifier else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
+            let status: String
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral:
+                status = "granted"
+            case .denied:
+                status = "denied"
+            default:
+                status = "default"
+            }
+            Task { @MainActor [weak self] in
+                self?.evalBridge("window.__soneBridge?.setNotificationPermission?.('\(status)')")
+            }
+        }
+    }
+
+    private func requestNotificationPermission() {
+        guard hasBundleIdentifier else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
+            let status = granted ? "granted" : "denied"
+            Task { @MainActor [weak self] in
+                self?.evalBridge("window.__soneBridge?.setNotificationPermission?.('\(status)')")
+            }
+        }
+    }
+
+    private func postLocalNotification(title: String, body: String, silent: Bool) {
+        guard hasBundleIdentifier else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        if !silent { content.sound = .default }
+        let request = UNNotificationRequest(
+            identifier: "sone.timer.\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
 
     private func evalBridge(_ js: String) {
@@ -224,6 +301,7 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             syncOutputRoute()
             flushPendingCalls()
             syncICloudStatusAndPull()
+            syncNotificationPermission()
         } else if msgType == "state", let payload {
             if !state.isBridgeReady { state.isBridgeReady = true }
             state.applySnapshot(payload)
@@ -232,6 +310,10 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             saveCloudSnapshot(json)
         } else if msgType == "cloudPull" {
             syncICloudStatusAndPull()
+        } else if msgType == "requestNotificationPermission" {
+            requestNotificationPermission()
+        } else if msgType == "notify", let title = body["title"] as? String, let text = body["body"] as? String {
+            postLocalNotification(title: title, body: text, silent: body["silent"] as? Bool ?? false)
         }
     }
 
@@ -315,6 +397,12 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     }
 
     // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !didReportFirstPaint else { return }
+        didReportFirstPaint = true
+        onFirstPaint?()
+    }
 
     func webView(
         _ webView: WKWebView,

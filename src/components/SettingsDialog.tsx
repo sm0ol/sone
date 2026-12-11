@@ -1,4 +1,5 @@
-import { useState, type CSSProperties, type FormEvent } from 'react';
+import { LISTENING_DELAY_SECONDS } from '../hooks/useListeningView';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { Check, ChevronDown, ChevronUp, Copy, RefreshCw, X } from 'lucide-react';
 import {
   Dialog,
@@ -50,6 +51,8 @@ interface SettingsDialogProps {
   onWebOutputRoutePrefChange: (pref: WebOutputRoutePref) => void;
   autoRelaxOnBreak: boolean;
   onToggleAutoRelax: (enabled: boolean) => void;
+  settleControls: boolean;
+  onToggleSettleControls: (enabled: boolean) => void;
   use24HourClock: boolean;
   onToggleUse24HourClock: (enabled: boolean) => void;
   iCloudAvailable: boolean;
@@ -61,6 +64,7 @@ interface SettingsDialogProps {
   onConnectSyncPhrase: (rawPhrase: string) => Promise<void>;
   onDisconnectSyncPhrase: () => void;
   onManualSync: () => Promise<void>;
+  onOpenAbout?: () => void;
 }
 
 function formatSyncTime(timestamp: number | null): string | null {
@@ -98,6 +102,8 @@ export function SettingsDialog({
   onWebOutputRoutePrefChange,
   autoRelaxOnBreak,
   onToggleAutoRelax,
+  settleControls,
+  onToggleSettleControls,
   use24HourClock,
   onToggleUse24HourClock,
   iCloudAvailable,
@@ -109,11 +115,34 @@ export function SettingsDialog({
   onConnectSyncPhrase,
   onDisconnectSyncPhrase,
   onManualSync,
+  onOpenAbout,
 }: SettingsDialogProps) {
   const [enteringPhrase, setEnteringPhrase] = useState(false);
   const [phraseInput, setPhraseInput] = useState('');
   const [copiedPhrase, setCopiedPhrase] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [linerNotesOpen, setLinerNotesOpen] = useState(false);
+  const [, setTimeTick] = useState(0);
+  const phraseInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open || !lastSyncedAt) return;
+    const id = window.setInterval(() => setTimeTick((n) => n + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [open, lastSyncedAt]);
+
+  useEffect(() => {
+    if (enteringPhrase) {
+      phraseInputRef.current?.focus();
+    }
+  }, [enteringPhrase]);
+
+  useEffect(() => {
+    if (!confirmDisconnect) return;
+    const id = window.setTimeout(() => setConfirmDisconnect(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [confirmDisconnect]);
 
   const syncedLabel = formatSyncTime(lastSyncedAt);
   const warmthLabel =
@@ -126,16 +155,20 @@ export function SettingsDialog({
           : masterWarmth >= 0.15
             ? 'Airy'
             : 'Neutral';
-  const warmthFillPct = Math.max(0, Math.min(100, ((masterWarmth + 1) / 2) * 100));
+  const isWarmthAdjusted = Math.abs(masterWarmth) >= 0.02;
+  const warmthLeftPct = masterWarmth < 0 ? 50 + masterWarmth * 50 : 50;
+  const warmthWidthPct = Math.abs(masterWarmth) * 50;
 
   const handleCopyPhrase = async () => {
     if (!syncPhrase) return;
     try {
       await navigator.clipboard.writeText(syncPhrase);
+      setCopyError(false);
       setCopiedPhrase(true);
       window.setTimeout(() => setCopiedPhrase(false), 1800);
     } catch {
-      // Ignore clipboard permission errors
+      setCopyError(true);
+      window.setTimeout(() => setCopyError(false), 2400);
     }
   };
 
@@ -157,7 +190,7 @@ export function SettingsDialog({
             <span className="font-mono-tech text-xs text-[var(--ink)]">
               Notifications
             </span>
-            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+            <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
               {notificationsDenied
                 ? isIOSNative
                   ? 'Blocked in iOS Settings.'
@@ -169,6 +202,7 @@ export function SettingsDialog({
             checked={notificationsEnabled}
             disabled={notificationsDenied}
             onCheckedChange={() => {
+              postNativeHaptic('tap');
               onToggleNotifications();
             }}
             aria-label="Toggle session notifications"
@@ -184,15 +218,16 @@ export function SettingsDialog({
         <div className="py-4 flex items-center justify-between gap-4">
           <div className="flex flex-col gap-1 min-w-0">
             <span className="font-mono-tech text-xs text-[var(--ink)]">
-              Live Activities
+              Live activities
             </span>
-            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+            <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
               Show Sone on your Lock Screen while playing.
             </span>
           </div>
           <Switch
             checked={liveActivitiesEnabled}
             onCheckedChange={(checked) => {
+              postNativeHaptic('tap');
               onToggleLiveActivities(checked);
             }}
             aria-label="Toggle Live Activities"
@@ -210,13 +245,14 @@ export function SettingsDialog({
             <span className="font-mono-tech text-xs text-[var(--ink)]">
               Play under other audio
             </span>
-            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+            <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
               Layer Sone beneath Spotify, Podcasts, or YouTube without interrupting them.
             </span>
           </div>
           <Switch
             checked={mixWithOtherAudio}
             onCheckedChange={(checked) => {
+              postNativeHaptic('tap');
               onToggleMixWithOtherAudio(checked);
             }}
             aria-label="Toggle Play under other audio"
@@ -227,66 +263,100 @@ export function SettingsDialog({
         </div>
       ) : null}
 
-      {/* 2b. Master Ear-Warmth Tilt (Comfort EQ for bright headphones or dark speakers) */}
+      {/* 2b. Master Ear-Warmth Tilt (Bipolar center-zero comfort EQ) */}
       <div className="py-4 flex flex-col gap-2.5">
         <div className="flex items-baseline justify-between gap-3">
           <div className="flex flex-col gap-0.5 min-w-0">
             <span className="font-mono-tech text-xs text-[var(--ink)]">
               Ear warmth
             </span>
-            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+            <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
               Soften bright headphones or open up dark speakers.
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              postNativeHaptic('detent');
-              onMasterWarmthChange(0);
-            }}
-            disabled={Math.abs(masterWarmth) < 0.02}
-            title="Reset to Neutral"
-            className="appearance-none shrink-0 bg-transparent border-0 p-0 font-mono-tech text-[0.6875rem] text-[var(--accent)] disabled:text-[var(--ink-muted)] cursor-pointer disabled:cursor-default"
-          >
-            {warmthLabel}
-          </button>
+          <div className="flex items-baseline gap-2 shrink-0">
+            <span
+              className={`font-mono-tech text-xs ${
+                isWarmthAdjusted
+                  ? 'text-[var(--accent)] font-bold'
+                  : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              {warmthLabel}
+            </span>
+            {isWarmthAdjusted ? (
+              <button
+                type="button"
+                onClick={() => {
+                  postNativeHaptic('detent');
+                  onMasterWarmthChange(0);
+                }}
+                className="appearance-none bg-transparent border-0 p-0 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] underline underline-offset-4 cursor-pointer transition-colors"
+              >
+                Reset
+              </button>
+            ) : null}
+          </div>
         </div>
 
-        <input
-          type="range"
-          min={-1}
-          max={1}
-          step={0.05}
-          value={masterWarmth}
-          aria-label="Master ear warmth tilt from Warm to Crisp"
-          onChange={(e) => {
-            const raw = Number(e.target.value);
-            if (!Number.isFinite(raw)) return;
-            // Subtle snap detent at exact neutral (0)
-            const snapped = Math.abs(raw) < 0.07 ? 0 : raw;
-            if (snapped === 0 && masterWarmth !== 0) {
-              postNativeHaptic('detent');
+        <div className="relative flex items-center h-5">
+          {/* Hairline neutral track + center detent tick + bipolar accent fill */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1.5px] bg-[var(--rule)]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 h-[1.5px] bg-[var(--accent)]"
+            style={{
+              left: `${warmthLeftPct.toFixed(2)}%`,
+              width: `${warmthWidthPct.toFixed(2)}%`,
+            }}
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-px h-[7px] bg-[var(--ink-muted)]/60"
+          />
+          <input
+            type="range"
+            min={-1}
+            max={1}
+            step={0.05}
+            value={masterWarmth}
+            aria-label="Master ear warmth tilt from Warm to Crisp"
+            onChange={(e) => {
+              const raw = Number(e.target.value);
+              if (!Number.isFinite(raw)) return;
+              const snapped = Math.abs(raw) < 0.07 ? 0 : raw;
+              if (snapped === 0 && masterWarmth !== 0) {
+                postNativeHaptic('detent');
+              }
+              onMasterWarmthChange(snapped);
+            }}
+            className="lab-ink-range relative z-10"
+            style={
+              {
+                '--lab-fill': '0%',
+                '--lab-fill-color': 'transparent',
+              } as CSSProperties
             }
-            onMasterWarmthChange(snapped);
-          }}
-          className="lab-ink-range"
-          style={{ '--lab-fill': `${warmthFillPct.toFixed(2)}%` } as CSSProperties}
-        />
-        <div className="flex items-center justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+          />
+        </div>
+        <div className="flex items-center justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
           <span>Warm</span>
           <span>Neutral</span>
           <span>Crisp</span>
         </div>
       </div>
 
-      {/* 2c. Audio Output (web only — native shells detect the route themselves) */}
+      {/* 2c. Audio output (web only — native shells detect the route themselves) */}
       {!isNative ? (
         <div className="py-4 flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
             <span className="font-mono-tech text-xs text-[var(--ink)]">
-              Audio Output
+              Audio output
             </span>
-            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+            <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
               {OUTPUT_ROUTE_OPTIONS.find((opt) => opt.value === webOutputRoutePref)?.caption}
             </span>
           </div>
@@ -303,7 +373,7 @@ export function SettingsDialog({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onWebOutputRoutePrefChange(opt.value)}
-                  className={`sone-tactile appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                  className={`sone-tactile appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                     active
                       ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                       : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -323,13 +393,14 @@ export function SettingsDialog({
           <span className="font-mono-tech text-xs text-[var(--ink)]">
             Drift on Pomodoro breaks
           </span>
-          <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+          <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
             Switch to calm Drift during Pomodoro breaks.
           </span>
         </div>
         <Switch
           checked={autoRelaxOnBreak}
           onCheckedChange={(checked) => {
+            postNativeHaptic('tap');
             onToggleAutoRelax(checked);
           }}
           aria-label="Toggle Drift on Pomodoro breaks"
@@ -339,19 +410,40 @@ export function SettingsDialog({
         </Switch>
       </div>
 
-      {/* 4. 24-Hour Clock Format (defaults to 12-hour) */}
+      <div className="py-4 flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-1 min-w-0">
+          <span className="font-mono-tech text-xs text-[var(--ink)]">Soften controls while listening</span>
+          <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-muted)]">
+            After {LISTENING_DELAY_SECONDS} seconds without input, the controls fade. Touch or move to bring them back.
+          </span>
+        </div>
+        <Switch
+          checked={settleControls}
+          onCheckedChange={(checked) => {
+            postNativeHaptic('tap');
+            onToggleSettleControls(checked);
+          }}
+          aria-label="Soften controls while listening"
+          className="shrink-0"
+        >
+          <SwitchThumb />
+        </Switch>
+      </div>
+
+      {/* 24-hour clock */}
       <div className="py-4 flex items-center justify-between gap-4">
         <div className="flex flex-col gap-1 min-w-0">
           <span className="font-mono-tech text-xs text-[var(--ink)]">
             24-hour clock
           </span>
-          <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+          <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
             Use 24-hour time (20:30 instead of 8:30 PM).
           </span>
         </div>
         <Switch
           checked={use24HourClock}
           onCheckedChange={(checked) => {
+            postNativeHaptic('tap');
             onToggleUse24HourClock(checked);
           }}
           aria-label="Toggle 24-hour clock format"
@@ -373,7 +465,7 @@ export function SettingsDialog({
               <span className="font-mono-tech text-xs text-[var(--ink)]">
                 iCloud Sync
               </span>
-              <span className="inline-flex items-center gap-1.5 font-mono-tech text-[0.65rem]">
+              <span className="inline-flex items-center gap-1.5 font-mono-tech text-xs">
                 <span
                   aria-hidden="true"
                   className={`w-[5px] h-[5px] rounded-full ${
@@ -393,7 +485,7 @@ export function SettingsDialog({
                 </span>
               </span>
             </div>
-            <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+            <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
               {iCloudAvailable
                 ? 'Automatically syncs Seals, archive, presets, and settings across your Apple devices.'
                 : isIOSNative
@@ -409,7 +501,7 @@ export function SettingsDialog({
                 void onManualSync();
               }}
               aria-label="Sync iCloud now"
-              className="sone-tactile appearance-none shrink-0 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[2px] border border-[var(--rule)] hover:border-[var(--ink)] bg-transparent font-mono-tech text-[0.6875rem] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
+              className="sone-tactile appearance-none shrink-0 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[2px] border border-[var(--rule)] hover:border-[var(--ink)] bg-transparent font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3 w-3 ${syncBusy ? 'animate-spin' : ''}`}
@@ -429,7 +521,7 @@ export function SettingsDialog({
               Sync Phrase
             </span>
             {syncPhrase ? (
-              <span className="font-mono-tech text-[0.65rem] text-[var(--accent)]">
+              <span className="font-mono-tech text-xs text-[var(--accent)]">
                 {syncBusy
                   ? 'Syncing...'
                   : syncedLabel
@@ -438,7 +530,7 @@ export function SettingsDialog({
               </span>
             ) : null}
           </div>
-          <span className="font-mono-tech text-[0.6875rem] leading-relaxed text-[var(--ink-faint)]">
+          <span className="font-mono-tech text-xs leading-relaxed text-[var(--ink-faint)]">
             End-to-end encrypted sync across Web, Mac, and iPhone with no account.
           </span>
         </div>
@@ -455,7 +547,7 @@ export function SettingsDialog({
                   void handleCopyPhrase();
                 }}
                 aria-label="Copy sync phrase"
-                className="sone-tactile appearance-none shrink-0 inline-flex items-center gap-1 bg-transparent border-0 p-0 font-mono-tech text-[0.6875rem] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
+                className="sone-tactile appearance-none shrink-0 inline-flex items-center gap-1 bg-transparent border-0 p-0 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer"
               >
                 {copiedPhrase ? (
                   <>
@@ -478,7 +570,7 @@ export function SettingsDialog({
                 onClick={() => {
                   void onManualSync();
                 }}
-                className="sone-tactile appearance-none inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[2px] border border-[var(--rule)] hover:border-[var(--ink)] bg-transparent font-mono-tech text-[0.6875rem] text-[var(--ink)] cursor-pointer disabled:opacity-50"
+                className="sone-tactile appearance-none inline-flex items-center gap-1.5 h-7 px-2.5 rounded-[2px] border border-[var(--rule)] hover:border-[var(--ink)] bg-transparent font-mono-tech text-xs text-[var(--ink)] cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${syncBusy ? 'animate-spin' : ''}`}
@@ -490,12 +582,29 @@ export function SettingsDialog({
               <button
                 type="button"
                 disabled={syncBusy}
-                onClick={onDisconnectSyncPhrase}
-                className="sone-tactile appearance-none bg-transparent border-0 p-0 font-mono-tech text-[0.6875rem] text-[var(--ink-faint)] hover:text-[var(--rust)] cursor-pointer underline-offset-4 hover:underline"
+                onClick={() => {
+                  if (!confirmDisconnect) {
+                    postNativeHaptic('warning');
+                    setConfirmDisconnect(true);
+                    return;
+                  }
+                  setConfirmDisconnect(false);
+                  onDisconnectSyncPhrase();
+                }}
+                className={`sone-tactile appearance-none bg-transparent border-0 p-0 font-mono-tech text-xs cursor-pointer underline-offset-4 hover:underline ${
+                  confirmDisconnect
+                    ? 'text-[var(--rust)] font-bold'
+                    : 'text-[var(--ink-faint)] hover:text-[var(--rust)]'
+                }`}
               >
-                Disconnect
+                {confirmDisconnect ? 'Tap again to disconnect' : 'Disconnect'}
               </button>
             </div>
+            {copyError ? (
+              <span className="font-mono-tech text-xs text-[var(--rust)]">
+                Could not access clipboard — select and copy the phrase above.
+              </span>
+            ) : null}
           </div>
         ) : enteringPhrase ? (
           <form
@@ -506,6 +615,7 @@ export function SettingsDialog({
           >
             <div className="flex items-center gap-2">
               <input
+                ref={phraseInputRef}
                 type="text"
                 value={phraseInput}
                 onChange={(e) => setPhraseInput(e.target.value)}
@@ -519,7 +629,7 @@ export function SettingsDialog({
               <button
                 type="submit"
                 disabled={syncBusy || phraseInput.trim().length < 8}
-                className="sone-tactile appearance-none h-8 px-3 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-[0.7rem] text-[var(--paper)] cursor-pointer disabled:opacity-45"
+                className="sone-tactile appearance-none h-8 px-3 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-xs text-[var(--paper)] cursor-pointer disabled:opacity-45"
               >
                 Connect
               </button>
@@ -530,7 +640,7 @@ export function SettingsDialog({
                 setEnteringPhrase(false);
                 setPhraseInput('');
               }}
-              className="self-start appearance-none bg-transparent border-0 p-0 font-mono-tech text-[0.65rem] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer"
+              className="self-start appearance-none bg-transparent border-0 p-0 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer"
             >
               Cancel
             </button>
@@ -543,7 +653,7 @@ export function SettingsDialog({
               onClick={() => {
                 void onCreateSyncPhrase();
               }}
-              className="sone-tactile appearance-none h-8 px-3 rounded-[2px] border border-[var(--ink)] bg-transparent hover:border-[var(--accent)] hover:text-[var(--accent)] font-mono-tech text-[0.7rem] text-[var(--ink)] cursor-pointer disabled:opacity-50"
+              className="sone-tactile appearance-none h-8 px-3 rounded-[2px] border border-[var(--ink)] bg-transparent hover:border-[var(--accent)] hover:text-[var(--accent)] font-mono-tech text-xs text-[var(--ink)] cursor-pointer disabled:opacity-50"
             >
               {syncBusy ? 'Creating...' : 'Create Phrase'}
             </button>
@@ -551,7 +661,7 @@ export function SettingsDialog({
               type="button"
               disabled={syncBusy}
               onClick={() => setEnteringPhrase(true)}
-              className="sone-tactile appearance-none h-8 px-3 rounded-[2px] border border-[var(--rule)] hover:border-[var(--ink)] bg-transparent font-mono-tech text-[0.7rem] text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
+              className="sone-tactile appearance-none h-8 px-3 rounded-[2px] border border-[var(--rule)] hover:border-[var(--ink)] bg-transparent font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-50"
             >
               Enter Phrase
             </button>
@@ -559,7 +669,7 @@ export function SettingsDialog({
         )}
 
         {syncError ? (
-          <span className="font-mono-tech text-[0.65rem] text-[var(--rust)]">
+          <span className="font-mono-tech text-xs text-[var(--rust)]">
             {syncError}
           </span>
         ) : null}
@@ -582,7 +692,7 @@ export function SettingsDialog({
           <span className="font-mono-tech text-xs text-[var(--ink)]">
             How Sone Works
           </span>
-          <span className="font-mono-tech text-[0.6875rem] text-[var(--ink-faint)]">
+          <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
             Modes, headphones vs. speakers, and privacy.
           </span>
         </div>
@@ -596,17 +706,17 @@ export function SettingsDialog({
       {linerNotesOpen ? (
         <div className="mt-3.5 pt-3 border-t border-[var(--rule)] flex flex-col gap-3.5 text-[var(--ink)]">
           <div className="flex flex-col gap-1.5">
-            <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+            <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
               The 5 Modes
             </span>
-            <dl className="m-0 grid grid-cols-[60px_1fr] gap-x-2.5 gap-y-1.5 font-mono-tech text-[0.6875rem] leading-relaxed">
+            <dl className="m-0 grid grid-cols-[60px_1fr] gap-x-2.5 gap-y-1.5 font-mono-tech text-xs leading-relaxed">
               <dt className="text-[var(--ink)] font-bold">Pure</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
                 Noise &amp; atmosphere only — ideal for reading or sleep.
               </dd>
               <dt className="text-[var(--ink)] font-bold">Drift</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
-                Slow calm waves (6–8 Hz) to unwind and reset.
+                Slow calm waves (8 Hz) to unwind and reset.
               </dd>
               <dt className="text-[var(--ink)] font-bold">Steady</dt>
               <dd className="m-0 text-[var(--ink-muted)]">
@@ -624,7 +734,7 @@ export function SettingsDialog({
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+            <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
               Headphones vs. Speakers
             </span>
             <p className="m-0 font-display text-[14px] leading-relaxed text-[var(--ink-muted)]">
@@ -633,7 +743,7 @@ export function SettingsDialog({
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="font-mono-tech text-[10.5px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+            <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
               Offline &amp; Private
             </span>
             <p className="m-0 font-display text-[14px] leading-relaxed text-[var(--ink-muted)]">
@@ -672,7 +782,7 @@ export function SettingsDialog({
           aria-label="Sync"
           className="flex flex-col gap-1 border-b border-[var(--rule)]"
         >
-          <span className="font-mono-tech text-[0.6875rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
+          <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
             Device Sync
           </span>
           {syncSection}
@@ -685,9 +795,9 @@ export function SettingsDialog({
           {linerNotesSection}
         </section>
 
-        <footer className="flex items-center justify-between font-mono-tech text-[0.6875rem] text-[var(--ink-faint)] pt-1">
+        <footer className="flex items-center justify-between font-mono-tech text-xs text-[var(--ink-faint)] pt-1">
           <span>Offline-first on this device</span>
-          <span>Zero Accounts</span>
+          <span>No accounts</span>
         </footer>
       </main>
     );
@@ -706,8 +816,8 @@ export function SettingsDialog({
             <DialogTitle className="ink-multiply font-display text-[23px] font-normal text-[var(--ink)] leading-tight m-0">
               Settings
             </DialogTitle>
-            <DialogDescription className="font-mono-tech text-[0.7rem] text-[var(--ink-muted)] mt-0">
-              Audio comfort, alerts, clock, and encrypted sync.
+            <DialogDescription className="font-display italic text-[14px] text-[var(--ink-muted)] mt-0">
+              Audio comfort, alerts, clock, and device sync.
             </DialogDescription>
           </div>
           <DialogClose
@@ -722,20 +832,38 @@ export function SettingsDialog({
         <div className="px-5 py-1 max-h-[72vh] overflow-y-auto">
           {preferenceRows}
           <div className="border-t border-[var(--rule)] pt-4 mt-1">
-            <span className="font-mono-tech text-[0.65rem] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-              Device Sync
+            <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
+              Device sync
             </span>
             {syncSection}
           </div>
-          <div className="border-t border-[var(--rule)] mt-1">
-            {linerNotesSection}
-          </div>
+          {isNative ? (
+            <div className="border-t border-[var(--rule)] mt-1">
+              {linerNotesSection}
+            </div>
+          ) : onOpenAbout ? (
+            <div className="border-t border-[var(--rule)] mt-1 py-3.5 flex items-center justify-between gap-3">
+              <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
+                Modes, acoustics, and downloads
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenChange(false);
+                  onOpenAbout();
+                }}
+                className="appearance-none bg-transparent border-0 p-0 font-mono-tech text-xs text-[var(--ink-muted)] hover:text-[var(--ink)] underline underline-offset-4 cursor-pointer transition-colors"
+              >
+                About Sone
+              </button>
+            </div>
+          ) : null}
         </div>
 
         {/* Quiet Colophon Footer */}
-        <div className="border-t border-[var(--rule)] px-5 py-3 flex items-center justify-between font-mono-tech text-[0.65rem] text-[var(--ink-faint)]">
-          <span>Offline-first</span>
-          <span>Zero Accounts</span>
+        <div className="border-t border-[var(--rule)] px-5 py-3 flex items-center justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
+          <span>On this device</span>
+          <span>No accounts</span>
         </div>
       </DialogContent>
     </Dialog>

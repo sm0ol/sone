@@ -2,23 +2,46 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// Runs inside `SoneWidgets` extension when tapped from iOS Control Center or Lock Screen bottom corner.
-/// Opens the main Sone app cleanly via its shared `sone-action://` URL scheme to toggle playback immediately.
+/// Live playback state read from the shared App Group so Control Center reflects real play/pause state.
 @available(iOS 18.0, *)
-struct ControlToggleSoneIntent: AppIntent {
-    static var title: LocalizedStringResource = "Play or Pause Sone"
-    static var description = IntentDescription("Opens Sone and toggles playback.")
+struct SoneControlState: Sendable {
+    let isPlaying: Bool
+    let modeName: String
+}
+
+@available(iOS 18.0, *)
+struct SoneControlValueProvider: ControlValueProvider {
+    var previewValue: SoneControlState {
+        SoneControlState(isPlaying: true, modeName: "Steady")
+    }
+
+    func currentValue() async throws -> SoneControlState {
+        let snap = SoneWidgetStore.load()
+        return SoneControlState(isPlaying: snap.isPlaying, modeName: snap.modeName)
+    }
+}
+
+/// Runs inside `SoneWidgets` extension when toggled from iOS Control Center or Lock Screen bottom corner.
+/// Marked `isDiscoverable = false` so Shortcuts.app never lists duplicate actions alongside `SoneIntents.swift`.
+@available(iOS 18.0, *)
+struct ControlSetSonePlayingIntent: SetValueIntent {
+    static var title: LocalizedStringResource = "Play or Pause Sone Control"
+    static var isDiscoverable: Bool = false
     static var openAppWhenRun: Bool = true
 
+    @Parameter(title: "Playing")
+    var value: Bool
+
     func perform() async throws -> some IntentResult & OpensIntent {
-        return .result(opensIntent: OpenURLIntent(URL(string: "sone-action://toggle")!))
+        let target = value ? "sone-action://play" : "sone-action://pause"
+        return .result(opensIntent: OpenURLIntent(URL(string: target)!))
     }
 }
 
 @available(iOS 18.0, *)
 struct ControlPureSleepIntent: AppIntent {
-    static var title: LocalizedStringResource = "Start Pure Sleep"
-    static var description = IntentDescription("Opens Sone directly in Pure bedside atmosphere mode.")
+    static var title: LocalizedStringResource = "Start Pure Sleep Control"
+    static var isDiscoverable: Bool = false
     static var openAppWhenRun: Bool = true
 
     func perform() async throws -> some IntentResult & OpensIntent {
@@ -31,9 +54,13 @@ struct SoneControlCenterToggle: ControlWidget {
     static let kind: String = "dev.srob.sone.control.toggle"
 
     var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: Self.kind) {
-            ControlWidgetButton(action: ControlToggleSoneIntent()) {
-                Label("Sone", systemImage: "waveform.path")
+        StaticControlConfiguration(kind: Self.kind, provider: SoneControlValueProvider()) { state in
+            ControlWidgetToggle(
+                state.modeName,
+                isOn: state.isPlaying,
+                action: ControlSetSonePlayingIntent()
+            ) { isOn in
+                Label(isOn ? state.modeName : "Sone", systemImage: "waveform.path")
             }
         }
         .displayName("Sone Focus")

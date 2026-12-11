@@ -1,7 +1,8 @@
-import { type CSSProperties, type MouseEvent } from 'react';
+import { useRef, type CSSProperties, type MouseEvent } from 'react';
 import { Pause, Play } from 'lucide-react';
 import type { TimerState } from '../hooks/useTimer';
 import {
+  ATMOSPHERE_CATALOG,
   MODE_META,
   type AudioMixConfig,
   type AudioTelemetry,
@@ -31,8 +32,6 @@ const EMBED_MODES: readonly MentalMode[] = [
   'adhd-gamma',
 ];
 
-const NOISE_TOGGLE_LEVEL = 0.55;
-
 /**
  * Compact Notion Study Slip embed view (sone.audio/embed).
  * Renders transparently over Sone's live CottonPaperCanvas and circadian lighting,
@@ -51,6 +50,20 @@ export function EmbedSlipView({
   onTimerToggle,
   onCycleTimerPreset,
 }: EmbedSlipViewProps) {
+  const lastBrownRef = useRef(
+    config.noise.brown > 0.01
+      ? config.noise.brown
+      : ATMOSPHERE_CATALOG.brown.defaultLevel,
+  );
+  const lastRainRef = useRef(
+    config.noise.rain > 0.01
+      ? config.noise.rain
+      : ATMOSPHERE_CATALOG.rain.defaultLevel,
+  );
+
+  if (config.noise.brown > 0.01) lastBrownRef.current = config.noise.brown;
+  if (config.noise.rain > 0.01) lastRainRef.current = config.noise.rain;
+
   const handleTimerClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (event.shiftKey && timerState.mode !== 'infinite') {
       onTimerToggle();
@@ -81,7 +94,7 @@ export function EmbedSlipView({
           }}
           className={`sone-tactile relative inline-flex items-center justify-center w-11 h-11 rounded-full shrink-0 bg-transparent border cursor-pointer ${
             isPlaying
-              ? 'border-[var(--accent)]/60 text-[var(--accent)]'
+              ? 'border-[var(--accent)]/70 text-[var(--accent)]'
               : 'border-[var(--rule-strong)] text-[var(--ink)] hover:border-[var(--accent)]/60 hover:text-[var(--accent)]'
           }`}
         >
@@ -100,10 +113,10 @@ export function EmbedSlipView({
         </button>
 
         {/* Center: 5-mode editorial selector + live capillary sine wave */}
-        <div className="min-w-0 flex flex-col gap-1.5">
+        <div className="min-w-0 flex flex-col gap-1">
           <div
             role="group"
-            aria-label="Focus mode"
+            aria-label="Mental mode"
             className="relative z-10 flex flex-wrap items-baseline gap-x-3.5 gap-y-0.5"
           >
             {EMBED_MODES.map((modeId) => {
@@ -118,7 +131,7 @@ export function EmbedSlipView({
                     appearance: 'none',
                     WebkitAppearance: 'none',
                   }}
-                  className={`font-display text-[0.98rem] sm:text-[1.05rem] leading-tight bg-transparent border-0 border-b pb-0.5 px-0 cursor-pointer transition-colors ${
+                  className={`sone-tactile font-display text-[0.98rem] sm:text-[1.05rem] leading-tight bg-transparent border-0 border-b pb-0.5 px-0 cursor-pointer transition-colors ${
                     active
                       ? 'text-[var(--accent)] border-[var(--accent)]'
                       : 'text-[var(--ink-muted)] border-transparent hover:text-[var(--ink)]'
@@ -134,11 +147,11 @@ export function EmbedSlipView({
             config={config}
             telemetry={telemetry}
             isPlaying={isPlaying}
-            amplitudeScale={0.22}
-            bleedScale={0.72}
+            amplitudeScale={0.23}
+            bleedScale={0.68}
             interactive
             onTogglePlay={onTogglePlay}
-            className="w-full h-[54px] -my-3 block ink-multiply sanctuary-wave-mask cursor-pointer"
+            className="w-full h-[38px] block"
           />
         </div>
 
@@ -147,13 +160,13 @@ export function EmbedSlipView({
           <button
             type="button"
             onClick={handleTimerClick}
-            title="Click to cycle timer (∞, 25m, 50m)"
+            title="Click to cycle timer (∞, 25m, 50m, 90m)"
             aria-label={`Timer ${timerReadout}. Click to cycle timer presets.`}
             style={{
               appearance: 'none',
               WebkitAppearance: 'none',
             }}
-            className="font-mono-tech text-xs sm:text-[0.82rem] leading-none text-[var(--ink)] hover:text-[var(--accent)] bg-transparent border-0 p-0 cursor-pointer transition-colors"
+            className="sone-tactile font-mono-tech text-xs sm:text-[0.82rem] leading-none text-[var(--ink)] hover:text-[var(--accent)] disabled:text-[var(--ink-faint)] disabled:cursor-default bg-transparent border-0 p-0 cursor-pointer transition-colors"
           >
             {timerReadout}
           </button>
@@ -170,7 +183,7 @@ export function EmbedSlipView({
       </div>
 
       {/* Adaptive tall-embed secondary shelf (visible when iframe height >= 155px) */}
-      <div className="hidden [@media(min-height:155px)]:flex border-t border-[var(--rule)]/45 mt-3 pt-2.5 w-full max-w-[760px] mx-auto items-center justify-between gap-4">
+      <div className="hidden [@media(min-height:155px)]:flex border-t border-[var(--rule)] mt-3 pt-2.5 w-full max-w-[760px] mx-auto items-center justify-between gap-4">
         <div
           role="group"
           aria-label="Atmosphere layers"
@@ -179,14 +192,16 @@ export function EmbedSlipView({
           <button
             type="button"
             onClick={() =>
-              onNoiseChange({ brown: brownActive ? 0 : NOISE_TOGGLE_LEVEL })
+              onNoiseChange({
+                brown: brownActive ? 0 : lastBrownRef.current,
+              })
             }
             aria-pressed={brownActive}
             style={{
               appearance: 'none',
               WebkitAppearance: 'none',
             }}
-            className={`font-mono-tech text-[0.7rem] leading-none bg-transparent border-0 border-b pb-0.5 px-0 cursor-pointer transition-colors ${
+            className={`sone-tactile font-mono-tech text-[0.7rem] leading-none bg-transparent border-0 border-b pb-0.5 px-0 cursor-pointer transition-colors ${
               brownActive
                 ? 'text-[var(--accent)] border-[var(--accent)]'
                 : 'text-[var(--ink-muted)] border-transparent hover:text-[var(--ink)]'
@@ -198,14 +213,16 @@ export function EmbedSlipView({
           <button
             type="button"
             onClick={() =>
-              onNoiseChange({ rain: rainActive ? 0 : NOISE_TOGGLE_LEVEL })
+              onNoiseChange({
+                rain: rainActive ? 0 : lastRainRef.current,
+              })
             }
             aria-pressed={rainActive}
             style={{
               appearance: 'none',
               WebkitAppearance: 'none',
             }}
-            className={`font-mono-tech text-[0.7rem] leading-none bg-transparent border-0 border-b pb-0.5 px-0 cursor-pointer transition-colors ${
+            className={`sone-tactile font-mono-tech text-[0.7rem] leading-none bg-transparent border-0 border-b pb-0.5 px-0 cursor-pointer transition-colors ${
               rainActive
                 ? 'text-[var(--accent)] border-[var(--accent)]'
                 : 'text-[var(--ink-muted)] border-transparent hover:text-[var(--ink)]'

@@ -46,37 +46,37 @@ export default defineConfig({
         ],
         shortcuts: [
           {
-            name: 'Pure — Atmosphere Only',
+            name: 'Pure',
             short_name: 'Pure',
-            description: 'Atmosphere and noise only for quiet rest',
+            description: 'Sound without music',
             url: '/?mode=pure',
             icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
           },
           {
             name: 'Drift',
             short_name: 'Drift',
-            description: 'Soft alpha rest and ease',
+            description: 'Slow down',
             url: '/?mode=relax',
             icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
           },
           {
             name: 'Steady',
             short_name: 'Steady',
-            description: 'Deep sustained work',
+            description: 'Settle into focus',
             url: '/?mode=focus',
             icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
           },
           {
             name: 'Pulse',
             short_name: 'Pulse',
-            description: 'Rhythmic kinetic drive',
+            description: 'Find your rhythm',
             url: '/?mode=adhd-beta',
             icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
           },
           {
             name: 'Lucid',
             short_name: 'Lucid',
-            description: 'Crisp high-frequency clarity',
+            description: 'Stay sharp',
             url: '/?mode=adhd-gamma',
             icons: [{ src: 'pwa-192.png', sizes: '192x192', type: 'image/png' }],
           },
@@ -86,7 +86,7 @@ export default defineConfig({
         // Precache only the app shell (JS, CSS, HTML, SVG, fonts, JSON manifests).
         // PNG icons, OG cards, and every audio file are fetched on demand and runtime-cached
         // below, so a new deploy never re-downloads megabytes of unchanged audio at SW install.
-        globPatterns: ['**/*.{js,css,html,svg,woff2,json,wasm}'],
+        globPatterns: ['**/*.{js,css,html,svg,ttf,woff2,json,wasm}', 'fonts/*-OFL.txt'],
         globIgnores: [
           '_routes.json',
           'og/**',
@@ -103,6 +103,7 @@ export default defineConfig({
         navigateFallbackDenylist: [
           /^\/api\//,
           /^\/og\//,
+          /^\/fonts\//,
           /^\/samples\//,
           /^\/pressings\//,
           /^\/assets\//,

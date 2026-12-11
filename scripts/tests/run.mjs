@@ -11,6 +11,9 @@ try {
   const outfile = join(dir, 'regressions.mjs');
   esbuild.buildSync({
     entryPoints: ['scripts/tests/regressions.mjs'],
+    jsx: 'automatic',
+    // React's server renderer uses require() for Node built-ins.
+    banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
     bundle: true, platform: 'node', format: 'esm', sourcemap: 'inline', outfile,
   });
   execFileSync(process.execPath, ['--enable-source-maps', '--test', outfile], { stdio: 'inherit' });

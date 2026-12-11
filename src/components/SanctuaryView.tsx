@@ -1,4 +1,4 @@
-import { useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { RotateCcw, SkipForward } from 'lucide-react';
 import type { TimerState } from '../hooks/useTimer';
 import {
@@ -7,6 +7,8 @@ import {
   DEFAULT_NOISE_TONE,
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
+  getContinuousDepth,
+  getSoundscapeBalance,
   type AtmosphereKey,
   type AudioMixConfig,
   type AudioTelemetry,
@@ -158,44 +160,12 @@ function formatArcCadence(
   return `${arc.currentBeatHz.toFixed(1)} Hz`;
 }
 
-/**
- * Inverse piecewise-linear depth mapping so the 3 calibration anchors map
- * 1:1 to the Depth dial: Subtle (0.22/0.24) -> 0.0, Balanced (0.36/0.48) -> 0.5,
- * Strong (0.48/0.78) -> 1.0.
- */
-function getContinuousDepth(config: AudioMixConfig): number {
-  const combined =
-    (config.binaural.enabled ? config.binaural.volume : 0) * 0.45 +
-    (config.neural.enabled ? config.neural.depth : 0) * 0.55;
-  const cSubtle = 0.22 * 0.45 + 0.24 * 0.55; // 0.231
-  const cBalanced = 0.36 * 0.45 + 0.48 * 0.55; // 0.426
-  const cStrong = 0.48 * 0.45 + 0.78 * 0.55; // 0.645
-
-  if (combined <= cBalanced) {
-    return (
-      Math.max(0, Math.min(1, (combined - cSubtle) / (cBalanced - cSubtle))) *
-      0.5
-    );
-  }
-  return (
-    0.5 +
-    Math.max(0, Math.min(1, (combined - cBalanced) / (cStrong - cBalanced))) *
-      0.5
-  );
-}
-
 function getTimerChipValue(state: TimerState): TimerChipId | null {
   if (state.mode === 'infinite') return 'infinite';
   if (state.durationMinutes === 25) return '25';
   if (state.durationMinutes === 50) return '50';
   if (state.durationMinutes === 90) return '90';
   return null;
-}
-
-function getSoundscapeBalance(config: AudioMixConfig): number {
-  if (config.music.source === 'ambient') return 0;
-  if (config.music.source === 'lofi') return 1;
-  return Math.max(0, Math.min(1, config.music.hybridBalance));
 }
 
 export function SanctuaryView({
@@ -233,6 +203,17 @@ export function SanctuaryView({
   waveOccluded = false,
 }: SanctuaryViewProps) {
   const [hoveredMode, setHoveredMode] = useState<MentalMode | null>(null);
+  const [selection, setSelection] = useState(0);
+  const [captionVisible, setCaptionVisible] = useState(true);
+
+  // Native and keyboard selections change config.mode. Tapping the already
+  // selected wave should also bring its caption back for another look.
+  useEffect(() => {
+    setCaptionVisible(true);
+    const timeout = window.setTimeout(() => setCaptionVisible(false), 1600);
+    return () => window.clearTimeout(timeout);
+  }, [config.mode, selection]);
+
   const isPureMode = config.mode === 'pure';
   const noiseTone = config.noiseTone ?? DEFAULT_NOISE_TONE;
   const depthValue = getContinuousDepth(config);
@@ -376,7 +357,6 @@ export function SanctuaryView({
           <nav
             aria-label="Mental Mode"
             className="flex flex-nowrap items-center justify-center gap-x-3 sm:gap-x-9"
-            onMouseLeave={() => setHoveredMode(null)}
           >
             {HERO_MODES.map((modeId) => {
               const active = config.mode === modeId;
@@ -388,16 +368,23 @@ export function SanctuaryView({
                   key={modeId}
                   type="button"
                   aria-label={accessibleLabel}
-                  title={accessibleLabel}
                   aria-pressed={active}
                   data-active={active ? 'true' : 'false'}
                   data-playing={isPlaying ? 'true' : 'false'}
-                  onClick={() => onSelectMode(modeId)}
-                  onMouseEnter={() => setHoveredMode(modeId)}
-                  onMouseLeave={() =>
+                  onClick={() => {
+                    setHoveredMode(null);
+                    setSelection((n) => n + 1);
+                    onSelectMode(modeId);
+                  }}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === 'mouse') setHoveredMode(modeId);
+                  }}
+                  onPointerLeave={() =>
                     setHoveredMode((prev) => (prev === modeId ? null : prev))
                   }
-                  onFocus={() => setHoveredMode(modeId)}
+                  onFocus={(event) => {
+                    if (event.currentTarget.matches(':focus-visible')) setHoveredMode(modeId);
+                  }}
                   onBlur={() =>
                     setHoveredMode((prev) => (prev === modeId ? null : prev))
                   }
@@ -448,8 +435,9 @@ export function SanctuaryView({
 
           {/* Single quiet editorial caption for hovered or active mode */}
           <p
-            key={captionMode}
-            className="min-h-[1.75rem] flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 text-center m-0 animate-[sone-cue-fade_280ms_cubic-bezier(0.22,1,0.36,1)]"
+            aria-hidden="true"
+            data-visible={captionVisible || hoveredMode !== null}
+            className="sone-mode-caption min-h-[1.75rem] flex flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 text-center m-0"
           >
             <span
               className={`ink-multiply font-display text-[17px] leading-none transition-colors ${
@@ -498,7 +486,7 @@ export function SanctuaryView({
                 : 'opacity-0'
             }`}
           >
-            <div className="flex items-baseline justify-between gap-3 font-mono-tech text-[10px] leading-none text-[var(--ink-faint)]">
+            <div className="flex items-baseline justify-between gap-3 font-mono-tech text-xs leading-none text-[var(--ink-faint)]">
               <span>{sessionArc.phaseLabel}</span>
               <span>{formatArcCadence(config.mode, sessionArc)}</span>
             </div>
@@ -540,7 +528,7 @@ export function SanctuaryView({
               onTogglePlay={onTogglePlay}
             />
 
-            <div className="justify-self-start pl-4 sm:pl-5">
+            <div className="sone-secondary justify-self-start pl-4 sm:pl-5">
               {!isPureMode ? (
                 <button
                   type="button"
@@ -606,9 +594,9 @@ export function SanctuaryView({
                     tabIndex={isTimed ? 0 : -1}
                     aria-label="Resume held session timer"
                     title="Tap to resume clock"
-                    className={`appearance-none bg-transparent border-0 p-0 cursor-pointer font-mono-tech text-[10px] uppercase tracking-[0.12em] opacity-80 hover:opacity-100 underline underline-offset-4 decoration-dashed transition-opacity ${
+                    className={`appearance-none bg-transparent border-0 p-0 cursor-pointer font-mono-tech text-xs uppercase tracking-[0.08em] opacity-80 hover:opacity-100 underline underline-offset-4 decoration-dashed transition-opacity ${
                       isPomodoro
-                        ? 'text-[var(--rust)]'
+                        ? 'text-[var(--vermilion)]'
                         : 'text-[var(--accent)]'
                     }`}
                   >
@@ -616,16 +604,16 @@ export function SanctuaryView({
                   </button>
                 ) : isPomodoro ? (
                   <span
-                    className={`font-mono-tech text-[10px] uppercase tracking-[0.12em] font-bold ${
+                    className={`font-mono-tech text-xs uppercase tracking-[0.08em] font-bold ${
                       timerState.phase === 'work'
-                        ? 'text-[var(--rust)]'
+                        ? 'text-[var(--vermilion)]'
                         : 'text-[var(--accent)]'
                     }`}
                   >
                     {timerState.phase === 'work' ? 'Work' : 'Break'}
                   </span>
                 ) : sleepFadeEnabled ? (
-                  <span className="font-mono-tech text-[10px] uppercase tracking-[0.12em] text-[var(--accent)]">
+                  <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--accent)]">
                     Sleep
                   </span>
                 ) : null}
@@ -680,7 +668,7 @@ export function SanctuaryView({
                     tabIndex={isTimed ? 0 : -1}
                     onClick={() => onToggleSleepFade(!sleepFadeEnabled)}
                     title="Silently fade out and ease into 2.5 Hz Delta with no wake-up chime"
-                    className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 py-0.5 font-mono-tech text-[10.5px] leading-none cursor-pointer transition-colors ${
+                    className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 py-0.5 font-mono-tech text-xs leading-none cursor-pointer transition-colors ${
                       sleepFadeEnabled
                         ? 'text-[var(--accent)] font-bold'
                         : 'text-[var(--ink-faint)] hover:text-[var(--ink)]'
@@ -702,7 +690,7 @@ export function SanctuaryView({
           </div>
 
           {/* Single-Baseline Preset Selector Row: ∞  25m  50m  90m  |  ● Pomodoro (or ● Sleep fade in Pure) */}
-          <div className="flex flex-wrap items-start justify-center gap-x-4 sm:gap-x-5 gap-y-2 max-w-full">
+          <div className="sone-secondary flex flex-wrap items-start justify-center gap-x-4 sm:gap-x-5 gap-y-2 max-w-full">
             <div
               role="group"
               aria-label="Session Duration"
@@ -785,7 +773,7 @@ export function SanctuaryView({
                   }
                   className={`sone-tactile appearance-none inline-flex items-center gap-1.5 bg-transparent border-0 px-0.5 pt-0.5 pb-0.5 font-mono-tech text-xs leading-none cursor-pointer ${
                     isPomodoro
-                      ? 'text-[var(--rust)] font-bold'
+                      ? 'text-[var(--vermilion)] font-bold'
                       : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                   }`}
                 >
@@ -793,7 +781,7 @@ export function SanctuaryView({
                     aria-hidden="true"
                     className={`w-[6px] h-[6px] rounded-full border transition-colors ${
                       isPomodoro
-                        ? 'border-[var(--rust)] bg-[var(--rust)]'
+                        ? 'border-[var(--vermilion)] bg-[var(--vermilion)]'
                         : 'border-[var(--ink-faint)] bg-transparent'
                     }`}
                   />
@@ -815,9 +803,9 @@ export function SanctuaryView({
                           aria-hidden="true"
                           className={`w-[4px] h-[4px] rounded-full border transition-colors ${
                             isDone
-                              ? 'border-[var(--rust)] bg-[var(--rust)]'
+                              ? 'border-[var(--vermilion)] bg-[var(--vermilion)]'
                               : isCurrent
-                                ? 'border-[var(--rust)] bg-[var(--rust)]/35'
+                                ? 'border-[var(--vermilion)] bg-[var(--vermilion)]/35'
                                 : 'border-[var(--rule)] bg-transparent'
                           }`}
                         />
@@ -835,7 +823,7 @@ export function SanctuaryView({
         {/* 4. Unified Analog Studio Strip (Rotary Ink Dials + Vertical Ink Faders) */}
         <section
           aria-label="Soundscape Controls"
-          className="flex flex-col md:flex-row md:items-center md:justify-center gap-7 md:gap-5 lg:gap-7 py-1"
+          className="sone-secondary flex flex-col md:flex-row md:items-center md:justify-center gap-7 md:gap-5 lg:gap-7 py-1"
         >
           {/* Rotary Ink Dials (Pure Bedside Warmth & Motion OR Focus Soundscape & Depth) */}
           <div className="grid grid-cols-2 gap-2 sm:gap-10 md:gap-3 lg:gap-5 items-start justify-items-center max-w-[560px] md:max-w-none w-full md:w-auto mx-auto md:mx-0">
@@ -903,7 +891,7 @@ export function SanctuaryView({
               <button
                 type="button"
                 onClick={onOpenLab}
-                className="appearance-none bg-transparent border-0 px-1 py-2 font-mono-tech text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline transition-colors text-center max-w-[110px] leading-snug"
+                className="appearance-none bg-transparent border-0 px-1 py-2 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline transition-colors text-center max-w-[110px] leading-snug"
               >
                 Pin sounds in The Lab
               </button>
@@ -945,7 +933,7 @@ export function SanctuaryView({
       </div>
 
       {/* 5. Quiet Colophon Stamp Margin + Subtle Editorial Footer */}
-      <footer className="flex flex-col gap-4 pt-2">
+      <footer className="sone-secondary flex flex-col gap-4 pt-2">
         {!hideSealsLink && completedSessions.length > 0 ? (
           <div className="flex justify-center">
             <button
@@ -988,13 +976,13 @@ export function SanctuaryView({
                   })}
               </span>
 
-              <span className="inline-flex items-baseline gap-4 font-mono-tech text-[0.7rem] text-[var(--ink-faint)] group-hover:text-[var(--ink)] transition-colors">
+              <span className="inline-flex items-baseline gap-4 font-mono-tech text-xs text-[var(--ink-faint)] group-hover:text-[var(--ink)] transition-colors">
                 <span>
                   {completedSessions.length}{' '}
                   {completedSessions.length === 1 ? 'session' : 'sessions'}
                 </span>
                 {completedPomodoros > 0 ? (
-                  <span className="text-[var(--rust)] opacity-85 group-hover:opacity-100">
+                  <span className="text-[var(--vermilion)] opacity-85 group-hover:opacity-100">
                     {completedPomodoros}{' '}
                     {completedPomodoros === 1 ? 'pomodoro' : 'pomodoros'}
                   </span>

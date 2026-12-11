@@ -21,6 +21,7 @@ alignas(16) float g_in_l[SONE_DSP_MAX_BLOCK_FRAMES];
 alignas(16) float g_in_r[SONE_DSP_MAX_BLOCK_FRAMES];
 alignas(16) float g_out_l[SONE_DSP_MAX_BLOCK_FRAMES];
 alignas(16) float g_out_r[SONE_DSP_MAX_BLOCK_FRAMES];
+alignas(16) float g_music_meters[SONE_MUSIC_METERS];
 alignas(16) float g_scope_l[SONE_DSP_SCOPE_FRAMES];
 alignas(16) float g_scope_r[SONE_DSP_SCOPE_FRAMES];
 alignas(16) float g_packed_cfg[kPackedConfigFloats];
@@ -295,6 +296,9 @@ void wasm_refresh_telemetry(void) {
     copy_str_slice(g_packed_str, 80, t.macro_phase_label, 32);
 }
 
+WASM_EXPORT("wasm_music_meters_ptr")
+float* wasm_music_meters_ptr(void) { return g_music_meters; }
+
 WASM_EXPORT("wasm_scope_left_ptr")
 float* wasm_scope_left_ptr(void) { return g_scope_l; }
 
@@ -305,6 +309,7 @@ WASM_EXPORT("wasm_refresh_scope")
 uint32_t wasm_refresh_scope(uint32_t max_frames) {
     if (!g_engine) return 0;
     uint32_t n = max_frames > SONE_DSP_SCOPE_FRAMES ? SONE_DSP_SCOPE_FRAMES : max_frames;
+    sone_dsp_read_music_meters(g_engine, g_music_meters);
     return sone_dsp_read_scope(g_engine, g_scope_l, g_scope_r, n);
 }
 

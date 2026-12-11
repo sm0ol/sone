@@ -4,7 +4,7 @@ import WebKit
 
 /// Zero-network custom WKURLSchemeHandler serving bundled Sone web assets
 /// from `Sone.app/WebDist/` under the stable `sone://app/` origin.
-/// Provides full ES modules, persistent IndexedDB storage, and HTTP Range streaming for audio samples.
+/// Uses memory-mapped reads and sliced FileHandle reads for HTTP Range streaming.
 final class SoneSchemeHandler: NSObject, WKURLSchemeHandler {
     static let scheme = "sone"
     static let entryURL = URL(string: "sone://app/index.html")!
@@ -47,29 +47,36 @@ final class SoneSchemeHandler: NSObject, WKURLSchemeHandler {
             }
         }
 
-        guard let fullData = try? Data(contentsOf: fileURL) else {
-            respond(status: 404, mime: "text/plain", data: Data("Not Found".utf8), url: url, task: urlSchemeTask)
-            return
-        }
-
         let mime = mimeType(for: fileURL)
 
         if let rangeHeader = urlSchemeTask.request.value(forHTTPHeaderField: "Range"),
-           let (start, end) = parseByteRange(rangeHeader, totalLength: fullData.count) {
-            let slice = fullData.subdata(in: start..<(end + 1))
-            let headers: [String: String] = [
-                "Content-Type": mime,
-                "Content-Length": "\(slice.count)",
-                "Accept-Ranges": "bytes",
-                "Content-Range": "bytes \(start)-\(end)/\(fullData.count)",
-                "Cache-Control": "no-cache",
-            ]
-            if let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers) {
-                urlSchemeTask.didReceive(response)
-                urlSchemeTask.didReceive(slice)
-                urlSchemeTask.didFinish()
-                return
+           let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+           let totalLength = (attrs[.size] as? NSNumber)?.intValue,
+           let (start, end) = parseByteRange(rangeHeader, totalLength: totalLength),
+           let handle = try? FileHandle(forReadingFrom: fileURL) {
+            defer { try? handle.close() }
+            let count = end - start + 1
+            if (try? handle.seek(toOffset: UInt64(start))) != nil,
+               let slice = try? handle.read(upToCount: count) {
+                let headers: [String: String] = [
+                    "Content-Type": mime,
+                    "Content-Length": "\(slice.count)",
+                    "Accept-Ranges": "bytes",
+                    "Content-Range": "bytes \(start)-\(start + slice.count - 1)/\(totalLength)",
+                    "Cache-Control": "no-cache",
+                ]
+                if let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers) {
+                    urlSchemeTask.didReceive(response)
+                    urlSchemeTask.didReceive(slice)
+                    urlSchemeTask.didFinish()
+                    return
+                }
             }
+        }
+
+        guard let fullData = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else {
+            respond(status: 404, mime: "text/plain", data: Data("Not Found".utf8), url: url, task: urlSchemeTask)
+            return
         }
 
         respond(status: 200, mime: mime, data: fullData, url: url, task: urlSchemeTask)
@@ -134,6 +141,8 @@ final class SoneSchemeHandler: NSObject, WKURLSchemeHandler {
         case "ogg": return "audio/ogg"
         case "woff2": return "font/woff2"
         case "woff": return "font/woff"
+        case "ttf": return "font/ttf"
+        case "otf": return "font/otf"
         case "ico": return "image/x-icon"
         default:
             if let utType = UTType(filenameExtension: url.pathExtension),

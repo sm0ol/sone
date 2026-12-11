@@ -43,7 +43,7 @@ enum SonePendingAction: Sendable {
         case "tab":
             return .openTab(query["name"] ?? "home")
         default:
-            return .togglePlay
+            return nil
         }
     }
 }
@@ -76,51 +76,87 @@ final class SoneActionBus {
 
 // MARK: - App Intents (Action Button, Siri, Shortcuts, Control Center)
 
-struct ToggleSoneIntent: AppIntent {
+struct ToggleSoneIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Play or Pause Sone"
     static var description = IntentDescription("Plays or pauses Sone audio.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         SoneActionBus.shared.dispatch(.togglePlay)
-        return .result()
+        return .result(dialog: "Toggled Sone playback.")
     }
 }
 
-struct StartPureSleepIntent: AppIntent {
+struct NextSoneVariationIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Next Sone Variation"
+    static var description = IntentDescription("Advances Sone to a fresh musical variation.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        SoneActionBus.shared.dispatch(.nextVariation)
+        return .result(dialog: "Advancing to a new Sone variation.")
+    }
+}
+
+struct StartPureSleepIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Start Pure Sleep"
     static var description = IntentDescription("Switches Sone to Pure bedside atmosphere mode and starts playing immediately.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         SoneActionBus.shared.dispatch(.startMode(mode: "pure", enablePomodoro: false))
-        return .result()
+        return .result(dialog: "Starting Pure atmosphere in Sone.")
     }
 }
 
-struct StartSteadyFocusIntent: AppIntent {
+struct StartDriftRelaxIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Start Drift Calm"
+    static var description = IntentDescription("Starts Drift unhurried calm mode in Sone.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        SoneActionBus.shared.dispatch(.startMode(mode: "relax", enablePomodoro: false))
+        return .result(dialog: "Starting Drift in Sone.")
+    }
+}
+
+struct StartSteadyFocusIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Start Steady Focus"
     static var description = IntentDescription("Starts a Steady deep-work session in Sone with Pomodoro enabled.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         SoneActionBus.shared.dispatch(.startMode(mode: "focus", enablePomodoro: true))
-        return .result()
+        return .result(dialog: "Starting Steady focus with a 25-minute Pomodoro in Sone.")
     }
 }
 
-struct StartLucidFocusIntent: AppIntent {
+struct StartPulseFocusIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource = "Start Pulse Drive"
+    static var description = IntentDescription("Starts Pulse rhythmic kinetic drive mode in Sone.")
+    static var openAppWhenRun: Bool = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        SoneActionBus.shared.dispatch(.startMode(mode: "adhd-beta", enablePomodoro: false))
+        return .result(dialog: "Starting Pulse in Sone.")
+    }
+}
+
+struct StartLucidFocusIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "Start Lucid Alertness"
     static var description = IntentDescription("Starts Lucid high-clarity focus mode in Sone.")
     static var openAppWhenRun: Bool = true
 
     @MainActor
-    func perform() async throws -> some IntentResult {
+    func perform() async throws -> some IntentResult & ProvidesDialog {
         SoneActionBus.shared.dispatch(.startMode(mode: "adhd-gamma", enablePomodoro: false))
-        return .result()
+        return .result(dialog: "Starting Lucid in Sone.")
     }
 }
 
@@ -146,6 +182,15 @@ struct SoneAppShortcuts: AppShortcutsProvider {
             systemImageName: "moon.stars"
         )
         AppShortcut(
+            intent: StartDriftRelaxIntent(),
+            phrases: [
+                "Start Drift in \(.applicationName)",
+                "Relax with \(.applicationName)"
+            ],
+            shortTitle: "Drift Calm",
+            systemImageName: "wind"
+        )
+        AppShortcut(
             intent: StartSteadyFocusIntent(),
             phrases: [
                 "Start Focus in \(.applicationName)",
@@ -153,6 +198,14 @@ struct SoneAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Steady Focus",
             systemImageName: "timer"
+        )
+        AppShortcut(
+            intent: StartPulseFocusIntent(),
+            phrases: [
+                "Start Pulse in \(.applicationName)"
+            ],
+            shortTitle: "Pulse Drive",
+            systemImageName: "metronome"
         )
         AppShortcut(
             intent: StartLucidFocusIntent(),

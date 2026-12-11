@@ -43,7 +43,9 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
     private var deliveryPending = false
     private var scopeLeft = [Float](repeating: 0, count: scopeFrames)
     private var scopeRight = [Float](repeating: 0, count: scopeFrames)
-    private var scopePCM = [Int16](repeating: 0, count: scopeFrames * 2)
+    private static let meterCount = Int(SONE_MUSIC_METERS)
+    private var musicMeters = [Float](repeating: 0, count: meterCount)
+    private var scopePCM = [Int16](repeating: 0, count: scopeFrames * 2 + meterCount)
 
     public init(webRootURL: URL, seed: UInt64 = .random(in: UInt64.min...UInt64.max)) throws {
         guard let raw = sone_dsp_create(44_100, UInt32(truncatingIfNeeded: seed), UInt32(seed >> 32)) else {
@@ -505,6 +507,12 @@ public final class SoneNativeAudioEngine: @unchecked Sendable {
         for index in 0..<frames {
             scopePCM[index * 2] = Self.encodeSample(scopeLeft[index])
             scopePCM[index * 2 + 1] = Self.encodeSample(scopeRight[index])
+        }
+        // Preserve the stereo prefix for older web bundles. The ten trailing
+        // values use the same little-endian encoding and foreground cadence.
+        sone_dsp_read_music_meters(dsp, &musicMeters)
+        for index in musicMeters.indices {
+            scopePCM[frames * 2 + index] = Self.encodeSample(musicMeters[index])
         }
         return scopePCM.withUnsafeBytes { Data($0).base64EncodedString() }
     }

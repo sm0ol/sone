@@ -24,6 +24,9 @@
 		F100000F2B0000010000010F /* SoneLiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000102B00000200000210 /* SoneLiveActivityManager.swift */; };
 		F10000102B00000100000110 /* SoneActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000112B00000200000211 /* SoneActivityAttributes.swift */; };
 		F10000112B00000100000111 /* SoneWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000122B00000200000212 /* SoneWidgetStore.swift */; };
+		F10000122B00000100000112 /* EBGaramond.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000272B00000200000227 /* EBGaramond.ttf */; };
+		F10000132B00000100000113 /* CourierPrime-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000282B00000200000228 /* CourierPrime-Regular.ttf */; };
+		F10000142B00000100000114 /* CourierPrime-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F20000292B00000200000229 /* CourierPrime-Bold.ttf */; };
 		F10000202B00000100000120 /* SoneActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000112B00000200000211 /* SoneActivityAttributes.swift */; };
 		F10000292B00000100000129 /* SoneWidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000122B00000200000212 /* SoneWidgetStore.swift */; };
 		F10000212B00000100000121 /* SoneBrandViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000212B00000200000221 /* SoneBrandViews.swift */; };
@@ -270,6 +273,9 @@
 				F10000082B00000100000108 /* Assets.xcassets in Resources */,
 				F10000092B00000100000109 /* LaunchScreen.storyboard in Resources */,
 				F100000A2B0000010000010A /* WebDist in Resources */,
+				F10000122B00000100000112 /* EBGaramond.ttf in Resources */,
+				F10000132B00000100000113 /* CourierPrime-Regular.ttf in Resources */,
+				F10000142B00000100000114 /* CourierPrime-Bold.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

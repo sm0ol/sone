@@ -137,7 +137,7 @@ type WorkletMessage =
   | { type: 'ready'; abiVersion: number; sampleRate: number; stageMaxFrames: number }
   | { type: 'error'; message: string }
   | { type: 'telemetry'; scalars: Float32Array; strings: Uint8Array }
-  | { type: 'scope'; frames: number; left: Float32Array; right: Float32Array }
+  | { type: 'scope'; frames: number; left: Float32Array; right: Float32Array; meters?: Float32Array }
   | { type: 'sampleResult'; id: number; status: number };
 
 export interface WasmDspBackendOptions {
@@ -713,7 +713,7 @@ export class WasmDspBackend implements DspBackend {
         break;
       }
       case 'scope': {
-        this.scope.pushFloatStereo(msg.left, msg.right);
+        this.scope.pushFloatStereo(msg.left, msg.right, msg.meters);
         const buffer = msg.left.buffer;
         if (buffer instanceof ArrayBuffer && buffer.byteLength > 0) {
           this.post({ type: 'scopeRecycle', buffer }, [buffer]);

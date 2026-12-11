@@ -101,7 +101,7 @@ export function ConcentricPlaySeal({
   const isTimed = timerMode !== 'infinite';
   const bezelColor =
     timerMode === 'pomodoro' && timerPhase === 'work'
-      ? 'var(--rust)'
+      ? 'var(--vermilion)'
       : 'var(--accent)';
   const clampedProgress = Math.max(0, Math.min(1, progress));
   const isHeldVisual =
@@ -217,10 +217,11 @@ export function ConcentricPlaySeal({
                   <circle
                     cx={progressTip.x.toFixed(2)}
                     cy={progressTip.y.toFixed(2)}
-                    r="2.1"
+                    r="2.4"
                     fill="var(--paper)"
                     stroke={bezelColor}
-                    strokeWidth="1.35"
+                    strokeWidth="1.4"
+                    style={{ mixBlendMode: 'normal' }}
                   />
                 ) : (
                   <circle
@@ -251,6 +252,7 @@ export function ConcentricPlaySeal({
             transition: 'color 260ms ease',
           }}
         >
+          <circle className="sone-seal-impression" cx={CX} cy={CY} r="31" fill="currentColor" />
           {/* One-shot capillary ink ripple on Play/Pause or Mode change (0% idle CPU) */}
           {bloomKey > 0 ? (
             <circle

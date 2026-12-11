@@ -5,6 +5,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { useControlReadout } from '../hooks/useControlReadout';
 import { postNativeHaptic } from '../native/macBridge';
 
 export interface VerticalInkFaderProps {
@@ -40,7 +41,7 @@ function clamp(v: number, min: number, max: number): number {
 /**
  * Tactile letterpress vertical channel fader matching RotaryInkDial's Acoustic Print
  * grammar: 9 horizontal graduation ticks, 1px center rail, capillary ink rise from 0%,
- * paper-masked rectangular fader shoe, and zero percentage readouts.
+ * paper-masked rectangular fader shoe, and a temporary level readout.
  */
 export function VerticalInkFader({
   label,
@@ -54,11 +55,12 @@ export function VerticalInkFader({
 }: VerticalInkFaderProps) {
   const clampedValue = clamp(value, 0, 1);
   const [displayVal, setDisplayVal] = useState<number>(clampedValue);
-  const [isGrabbed, setIsGrabbed] = useState<boolean>(false);
+  const { isGrabbed, grab, flashValue, showValue } = useControlReadout();
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const targetValRef = useRef<number>(clampedValue);
   const displayValRef = useRef<number>(clampedValue);
+  const grabOffsetRef = useRef(0);
   const isDraggingRef = useRef<boolean>(false);
   const touchArmedRef = useRef<boolean>(false);
   const rafIdRef = useRef<number>(0);
@@ -119,7 +121,7 @@ export function VerticalInkFader({
         return;
       }
 
-      const baseFactor = isDraggingRef.current ? 0.34 : 0.15;
+      const baseFactor = isDraggingRef.current ? 0.46 : 0.15;
       const frameFactor = 1 - Math.pow(1 - baseFactor, dt / 16.67);
       const next = current + diff * frameFactor;
       displayValRef.current = next;
@@ -174,8 +176,9 @@ export function VerticalInkFader({
 
   const updateFromClientY = (el: HTMLDivElement, clientY: number) => {
     const rect = el.getBoundingClientRect();
-    if (rect.height <= 0) return;
-    let next = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
+    if (rect.height <= 8) return;
+    const capY = clientY - grabOffsetRef.current;
+    let next = clamp((rect.bottom - 4 - capY) / (rect.height - 8), 0, 1);
     // Clean snap to mute when dragging all the way to the bottom stop
     if (next < 0.015) next = 0;
     if (next > 0.985) next = 1;
@@ -199,8 +202,15 @@ export function VerticalInkFader({
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || activePointerIdRef.current !== null || touchPendingRef.current) return;
     const el = event.currentTarget;
+    // Match the inset used to draw the shoe. Keep the original grip point
+    // throughout a drag so touching the edge doesn't change the mix.
+    const rect = el.getBoundingClientRect();
+    const capY = rect.bottom - 4 - displayValRef.current * (rect.height - 8);
+    const offset = event.clientY - capY;
+    const grabbedCap = Math.abs(offset) <= (event.pointerType === 'touch' ? CAP_GRAB_RADIUS_PX : 7);
+    grabOffsetRef.current = grabbedCap ? offset : 0;
     lastHapticDetentRef.current = Math.round(clampedValue * 20);
     lastLandmarkRef.current =
       clampedValue <= 0.005 ? 'mute' : clampedValue >= 0.99 ? 'max' : null;
@@ -214,30 +224,25 @@ export function VerticalInkFader({
         return;
       }
 
-      clearPendingTouch();
-      const rect = el.getBoundingClientRect();
-      const capY = rect.bottom - displayValRef.current * rect.height;
-      const grabbedCap = Math.abs(event.clientY - capY) <= CAP_GRAB_RADIUS_PX;
-
       if (grabbedCap) {
         // Direct cap grab: arm immediately for crisp vertical slide
         touchArmedRef.current = true;
         activePointerIdRef.current = event.pointerId;
         isDraggingRef.current = true;
-        setIsGrabbed(true);
+        grab(true);
+        postNativeHaptic('prepare');
         postNativeHaptic('tick');
         try {
           el.setPointerCapture(event.pointerId);
         } catch {
           // Ignore if capture unsupported
         }
-        updateFromClientY(el, event.clientY);
         return;
       }
 
       // Touched elsewhere on track: require deliberate 160ms stationary hold so page scrolls freely!
       const pointerId = event.pointerId;
-      const pending: NonNullable<typeof touchPendingRef.current> = {
+      const pending: NonNullable<(typeof touchPendingRef)['current']> = {
         pointerId,
         startX: event.clientX,
         startY: event.clientY,
@@ -251,7 +256,7 @@ export function VerticalInkFader({
         touchArmedRef.current = true;
         activePointerIdRef.current = pointerId;
         isDraggingRef.current = true;
-        setIsGrabbed(true);
+        grab(true);
         postNativeHaptic('tick');
         try {
           el.setPointerCapture(pointerId);
@@ -268,8 +273,8 @@ export function VerticalInkFader({
     el.setPointerCapture(event.pointerId);
     activePointerIdRef.current = event.pointerId;
     isDraggingRef.current = true;
-    setIsGrabbed(true);
-    updateFromClientY(el, event.clientY);
+    grab(true);
+    if (!grabbedCap) updateFromClientY(el, event.clientY);
   };
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -293,14 +298,25 @@ export function VerticalInkFader({
   };
 
   const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (touchPendingRef.current?.pointerId === event.pointerId) {
+    const pending = touchPendingRef.current;
+    if (pending && pending.pointerId === event.pointerId) {
+      const drift = Math.hypot(
+        event.clientX - pending.startX,
+        event.clientY - pending.startY,
+      );
       clearPendingTouch();
+      // Quick stationary tap along the track sets the fader cleanly instead of silently dropping!
+      if (event.type === 'pointerup' && drift < TOUCH_STATIONARY_MAX_PX) {
+        postNativeHaptic('tap');
+        flashValue();
+        updateFromClientY(event.currentTarget, event.clientY);
+      }
     }
     if (activePointerIdRef.current !== event.pointerId) return;
     activePointerIdRef.current = null;
     isDraggingRef.current = false;
     touchArmedRef.current = false;
-    setIsGrabbed(false);
+    grab(false);
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
     } catch {
@@ -323,6 +339,8 @@ export function VerticalInkFader({
     if (next !== null) {
       event.preventDefault();
       if (next < 0.015) next = 0;
+      postNativeHaptic(next === 0 || next === 1 ? 'detent' : 'tick');
+      flashValue();
       onChange(next);
     }
   };
@@ -353,6 +371,10 @@ export function VerticalInkFader({
         style={{ touchAction: 'pan-y' }}
         className="relative w-[44px] h-[112px] cursor-ns-resize outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
       >
+        <span aria-hidden="true" data-visible={showValue}
+          className="sone-readout font-mono-tech absolute inset-x-0 bottom-full mb-1 text-center text-xs font-bold text-[var(--ink)]">
+          {Math.round(clampedValue * 100)}%
+        </span>
         {/* 9 Horizontal Graduation Ticks (0%..100%) */}
         <div
           aria-hidden="true"
@@ -403,17 +425,17 @@ export function VerticalInkFader({
           </div>
         ) : null}
 
-        {/* Letterpress Rectangular Fader Cap (22x7px, paper-masked with 1px center groove) */}
+        {/* Letterpress Rectangular Fader Cap (22x7px, inset cleanly within rail with translucent paper wash) */}
         <span
           aria-hidden="true"
           style={{
-            bottom: risePct,
+            bottom: `calc(4px + ${displayVal.toFixed(4)} * (100% - 8px))`,
             borderWidth: '1.25px',
             transform: isGrabbed
               ? 'translate(-50%, 50%) scale(1.12, 1.16)'
               : 'translate(-50%, 50%) scale(1)',
           }}
-          className={`pointer-events-none absolute left-1/2 w-[22px] h-[7px] rounded-[1.5px] bg-[var(--paper)] flex items-center justify-center transition-[transform,border-color] duration-150 ${
+          className={`pointer-events-none absolute left-1/2 w-[22px] h-[7px] rounded-[1.5px] bg-[var(--paper-elevated)]/78 flex items-center justify-center transition-[transform,border-color] duration-150 ${
             isGrabbed
               ? tone === 'accent'
                 ? 'border-[var(--accent)]'
@@ -440,12 +462,13 @@ export function VerticalInkFader({
             aria-pressed={isActive}
             onClick={() => {
               postNativeHaptic('tap');
+              flashValue();
               onToggle();
             }}
             className="sone-tactile appearance-none group inline-flex items-center justify-center bg-transparent border-0 p-0 cursor-pointer"
           >
             <span
-              className={`relative font-mono-tech text-[11.5px] leading-none transition-colors ${
+              className={`relative font-mono-tech text-xs leading-none transition-colors ${
                 isActive
                   ? 'text-[var(--ink)]'
                   : 'text-[var(--ink-faint)] group-hover:text-[var(--ink)]'
@@ -467,7 +490,7 @@ export function VerticalInkFader({
             </span>
           </button>
         ) : (
-          <span className="font-mono-tech text-[11.5px] leading-none text-[var(--ink)]">
+          <span className="font-mono-tech text-xs leading-none text-[var(--ink)]">
             {label}
           </span>
         )}

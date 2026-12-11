@@ -2,8 +2,7 @@ import AVKit
 import UIKit
 
 /// Native iOS 26/27 Liquid Glass UITabAccessory mini-player docked above the floating
-/// tab bar on the Lab and Seals tabs. Uses continuous width-driven crossfading so
-/// AirPlay & Skip dissolve smoothly BEFORE the pill shrinks to inline width (zero icon stacking).
+/// tab bar on the Lab, Seals, and Settings tabs (and docked glass capsule on iOS 17–18).
 @MainActor
 final class GlassMiniPlayerView: UIView {
     var onTogglePlay: (() -> Void)?
@@ -13,6 +12,7 @@ final class GlassMiniPlayerView: UIView {
     private let statusDot = UIView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
+    private let compactTimerLabel = UILabel()
     private let routePicker = AVRoutePickerView()
     private let nextButton = UIButton(type: .system)
     private let playButton = UIButton(type: .system)
@@ -29,9 +29,31 @@ final class GlassMiniPlayerView: UIView {
     private var routeTrailingConstraint: NSLayoutConstraint!
 
     private var isCurrentlyPure = false
+    private var hasActiveCompactTimer = false
     private var lastIsPlaying = false
     private let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
     private var lastAppliedCompact: Bool?
+    private var lastAppliedShowNext: Bool?
+    private var lastAppliedShowRoute: Bool?
+
+    private static var serifTitleFont: UIFont {
+        if let f = UIFont(name: "EBGaramond-SemiBold", size: 16) { return f }
+        if let f = UIFont(name: "EB Garamond", size: 16) {
+            let desc = f.fontDescriptor.withSymbolicTraits(.traitBold) ?? f.fontDescriptor
+            return UIFont(descriptor: desc, size: 16)
+        }
+        return UIFont(name: "Georgia-Bold", size: 15) ?? UIFont.systemFont(ofSize: 15, weight: .semibold)
+    }
+
+    private static var monoSubtitleFont: UIFont {
+        UIFont(name: "CourierPrime-Regular", size: 11.5)
+            ?? UIFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    }
+
+    private static var monoCompactTimerFont: UIFont {
+        UIFont(name: "CourierPrime-Bold", size: 11.5)
+            ?? UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -61,18 +83,26 @@ final class GlassMiniPlayerView: UIView {
         statusDot.layer.cornerRadius = 4
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = UIFont(name: "Georgia-Bold", size: 15) ?? UIFont.systemFont(ofSize: 15, weight: .semibold)
+        titleLabel.font = Self.serifTitleFont
         titleLabel.text = "Steady"
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.font = UIFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
-        subtitleLabel.text = "Deep sustained work"
+        subtitleLabel.font = Self.monoSubtitleFont
+        subtitleLabel.text = "Settle into focus"
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        compactTimerLabel.translatesAutoresizingMaskIntoConstraints = false
+        compactTimerLabel.font = Self.monoCompactTimerFont
+        compactTimerLabel.textAlignment = .right
+        compactTimerLabel.alpha = 0
+        compactTimerLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        compactTimerLabel.setContentHuggingPriority(.required, for: .horizontal)
+
         playButton.translatesAutoresizingMaskIntoConstraints = false
+        playButton.isSymbolAnimationEnabled = true
         playButton.setImage(UIImage(systemName: "play.fill", withConfiguration: symbolConfig), for: .normal)
         playButton.accessibilityLabel = "Play or pause Sone"
         playButton.addTarget(self, action: #selector(handlePlayPause), for: .touchUpInside)
@@ -88,6 +118,7 @@ final class GlassMiniPlayerView: UIView {
         addSubview(statusDot)
         addSubview(titleLabel)
         addSubview(subtitleLabel)
+        addSubview(compactTimerLabel)
         addSubview(routePicker)
         addSubview(nextButton)
         addSubview(playButton)
@@ -97,19 +128,19 @@ final class GlassMiniPlayerView: UIView {
         addGestureRecognizer(tapGesture)
 
         dotLeadingConstraint = statusDot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
-        playTrailingConstraint = playButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14)
+        playTrailingConstraint = playButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
 
         titleCenterYConstraint = titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
         titleTopYConstraint = titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -7.5)
 
-        nextWidthConstraint = nextButton.widthAnchor.constraint(equalToConstant: 32)
-        nextTrailingConstraint = nextButton.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -6)
+        nextWidthConstraint = nextButton.widthAnchor.constraint(equalToConstant: 40)
+        nextTrailingConstraint = nextButton.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -2)
 
-        routeWidthConstraint = routePicker.widthAnchor.constraint(equalToConstant: 30)
-        routeTrailingConstraint = routePicker.trailingAnchor.constraint(equalTo: nextButton.leadingAnchor, constant: -6)
+        routeWidthConstraint = routePicker.widthAnchor.constraint(equalToConstant: 38)
+        routeTrailingConstraint = routePicker.trailingAnchor.constraint(equalTo: nextButton.leadingAnchor, constant: -2)
 
-        textTrailingToExtrasConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: routePicker.leadingAnchor, constant: -10)
-        textTrailingToPlayConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: playButton.leadingAnchor, constant: -10)
+        textTrailingToExtrasConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: routePicker.leadingAnchor, constant: -8)
+        textTrailingToPlayConstraint = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: compactTimerLabel.leadingAnchor, constant: -6)
         textTrailingToPlayConstraint.isActive = false
 
         NSLayoutConstraint.activate([
@@ -124,44 +155,51 @@ final class GlassMiniPlayerView: UIView {
 
             subtitleLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             subtitleLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: routePicker.leadingAnchor, constant: -10),
+            subtitleLabel.trailingAnchor.constraint(lessThanOrEqualTo: routePicker.leadingAnchor, constant: -8),
+
+            compactTimerLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            compactTimerLabel.trailingAnchor.constraint(equalTo: playButton.leadingAnchor, constant: -4),
 
             playTrailingConstraint,
             playButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            playButton.widthAnchor.constraint(equalToConstant: 34),
-            playButton.heightAnchor.constraint(equalToConstant: 34),
+            playButton.widthAnchor.constraint(equalToConstant: 44),
+            playButton.heightAnchor.constraint(equalToConstant: 44),
 
             nextTrailingConstraint,
             nextButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             nextWidthConstraint,
-            nextButton.heightAnchor.constraint(equalToConstant: 32),
+            nextButton.heightAnchor.constraint(equalToConstant: 44),
 
             routeTrailingConstraint,
             routePicker.centerYAnchor.constraint(equalTo: centerYAnchor),
             routeWidthConstraint,
-            routePicker.heightAnchor.constraint(equalToConstant: 30),
+            routePicker.heightAnchor.constraint(equalToConstant: 44),
         ])
     }
 
     func update(state: SoneState) {
         let inkColor = UIColor(soneHex: state.inkHex)
-        // Use warm vermilion-rust on Moonlit slate-blue for rich ember contrast; forest pine in daylight
-        let activeAccent = state.isDarkSky
+        // Consistent semantic pigment across all skies: pine for active playback, vermilion strictly for Pomodoro.
+        let activeAccent = state.isPomodoroActive
             ? UIColor(soneHex: state.rustHex)
             : UIColor(soneHex: state.accentHex)
 
         isCurrentlyPure = (state.mode == "pure")
+        hasActiveCompactTimer = !state.isLiveStream && !state.formattedTime.isEmpty
 
         titleLabel.text = state.modeName
         titleLabel.textColor = inkColor
 
-        if !state.isLiveStream && !state.formattedTime.isEmpty {
+        if hasActiveCompactTimer {
             let phase = state.timerMode == "pomodoro"
                 ? (state.timerPhase == "break" ? "Break" : "Pomodoro")
                 : "Session"
             subtitleLabel.text = "\(phase)  \(state.formattedTime)"
+            compactTimerLabel.text = state.formattedTime
+            compactTimerLabel.textColor = state.isPomodoroActive ? activeAccent : inkColor.withAlphaComponent(0.76)
         } else {
             subtitleLabel.text = state.modeCue
+            compactTimerLabel.text = ""
         }
         subtitleLabel.textColor = inkColor.withAlphaComponent(0.72)
 
@@ -174,7 +212,9 @@ final class GlassMiniPlayerView: UIView {
         if state.isPlaying != lastIsPlaying {
             lastIsPlaying = state.isPlaying
             let playIconName = state.isPlaying ? "pause.fill" : "play.fill"
-            playButton.setImage(UIImage(systemName: playIconName, withConfiguration: symbolConfig), for: .normal)
+            if let img = UIImage(systemName: playIconName, withConfiguration: symbolConfig) {
+                playButton.setImage(img, for: .normal)
+            }
         }
 
         syncLayoutForCurrentGeometry(animated: false)
@@ -187,8 +227,6 @@ final class GlassMiniPlayerView: UIView {
         }
 
         let width = bounds.width
-        // Continuous width-driven visibility: extras fade smoothly to 0 BEFORE the pill
-        // narrows past 255pt, so Play, Skip, and AirPlay never collide or stack!
         let extrasProgress: CGFloat
         if isInlineTrait {
             extrasProgress = 0
@@ -201,24 +239,13 @@ final class GlassMiniPlayerView: UIView {
         let compact = isInlineTrait || (width > 0 && width < 258)
         let showNext = !compact && !isCurrentlyPure
         let showRoute = !compact
+        let structuralChanged = (lastAppliedCompact != compact)
+            || (lastAppliedShowNext != showNext)
+            || (lastAppliedShowRoute != showRoute)
 
-        let applyChanges = {
-            self.dotLeadingConstraint.constant = compact ? 13 : 16
-            self.playTrailingConstraint.constant = compact ? -10 : -14
-
-            self.titleTopYConstraint.isActive = !compact
-            self.titleCenterYConstraint.isActive = compact
-
-            self.textTrailingToExtrasConstraint.isActive = !compact
-            self.textTrailingToPlayConstraint.isActive = compact
-
-            self.nextWidthConstraint.constant = showNext ? 32 : 0
-            self.nextTrailingConstraint.constant = showNext ? -6 : 0
-
-            self.routeWidthConstraint.constant = showRoute ? 30 : 0
-            self.routeTrailingConstraint.constant = showRoute ? -6 : 0
-
+        let applyVisuals = {
             self.subtitleLabel.alpha = extrasProgress
+            self.compactTimerLabel.alpha = (compact && self.hasActiveCompactTimer) ? 1 : 0
             self.routePicker.alpha = showRoute ? extrasProgress : 0
             self.nextButton.alpha = showNext ? extrasProgress : 0
 
@@ -226,19 +253,43 @@ final class GlassMiniPlayerView: UIView {
             self.nextButton.isUserInteractionEnabled = showNext && extrasProgress > 0.5
         }
 
-        if animated && lastAppliedCompact != compact {
+        let applyConstraints = {
+            self.dotLeadingConstraint.constant = compact ? 13 : 16
+            self.playTrailingConstraint.constant = compact ? -4 : -8
+
+            self.titleTopYConstraint.isActive = !compact
+            self.titleCenterYConstraint.isActive = compact
+
+            self.textTrailingToExtrasConstraint.isActive = !compact
+            self.textTrailingToPlayConstraint.isActive = compact
+
+            self.nextWidthConstraint.constant = showNext ? 40 : 0
+            self.nextTrailingConstraint.constant = showNext ? -2 : 0
+
+            self.routeWidthConstraint.constant = showRoute ? 38 : 0
+            self.routeTrailingConstraint.constant = showRoute ? -2 : 0
+        }
+
+        if structuralChanged {
             lastAppliedCompact = compact
-            UIView.animate(
-                withDuration: 0.22,
-                delay: 0,
-                options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]
-            ) {
-                applyChanges()
-                self.layoutIfNeeded()
+            lastAppliedShowNext = showNext
+            lastAppliedShowRoute = showRoute
+            if animated {
+                UIView.animate(
+                    withDuration: 0.22,
+                    delay: 0,
+                    options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    applyConstraints()
+                    applyVisuals()
+                    self.layoutIfNeeded()
+                }
+            } else {
+                applyConstraints()
+                applyVisuals()
             }
         } else {
-            lastAppliedCompact = compact
-            applyChanges()
+            applyVisuals()
         }
     }
 
@@ -252,9 +303,9 @@ final class GlassMiniPlayerView: UIView {
 
     @objc private func handleBackgroundTap(_ gesture: UITapGestureRecognizer) {
         let pt = gesture.location(in: self)
-        if playButton.frame.insetBy(dx: -8, dy: -8).contains(pt) { return }
-        if nextButton.alpha > 0.2 && nextButton.frame.insetBy(dx: -6, dy: -8).contains(pt) { return }
-        if routePicker.alpha > 0.2 && routePicker.frame.insetBy(dx: -6, dy: -8).contains(pt) { return }
+        if playButton.frame.contains(pt) { return }
+        if nextButton.alpha > 0.2 && nextButton.frame.contains(pt) { return }
+        if routePicker.alpha > 0.2 && routePicker.frame.contains(pt) { return }
         onTapOpenHome?()
     }
 }

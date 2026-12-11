@@ -2,7 +2,16 @@ import type { TimerPhase, TimerResumeSnapshot } from '../hooks/useTimer';
 import type { AudioOutputRoute, MentalMode, TimerMode } from '../types/audio';
 
 export type NativePlatform = 'web' | 'macos' | 'ios';
-export type NativeHapticKind = 'tick' | 'detent' | 'tap' | 'tab' | 'seal' | 'success';
+export type NativeHapticKind =
+  | 'prepare'
+  | 'tick'
+  | 'detent'
+  | 'tap'
+  | 'tab'
+  | 'seal'
+  | 'success'
+  | 'warning'
+  | 'error';
 export type NativeIOSTab = 'home' | 'lab' | 'seals' | 'settings';
 
 interface NativeWebKitWindow extends Window {
@@ -15,16 +24,17 @@ interface NativeWebKitWindow extends Window {
     };
   };
   __soneBridge?: {
-    togglePlay: () => void;
-    play: () => void;
-    pause: () => void;
-    setMode: (mode: MentalMode) => void;
-    nextVariation: () => void;
+    togglePlay: (silent?: boolean) => void;
+    play: (silent?: boolean) => void;
+    pause: (silent?: boolean) => void;
+    setMode: (mode: MentalMode, silent?: boolean) => void;
+    nextVariation: (silent?: boolean) => void;
     setMasterVolume: (volume: number) => void;
     togglePomodoro: () => void;
     startPomodoro: (minutes?: number) => void;
     startTimer: (timerMode: TimerMode, minutes?: number) => void;
     openLab: () => void;
+    openSettings: () => void;
     setTab: (tab: NativeIOSTab) => void;
     scrollToTop: () => void;
     setNotificationPermission: (permission: 'default' | 'granted' | 'denied') => void;
@@ -127,6 +137,7 @@ export interface MacBridgeStateSnapshot {
   timerHeld: boolean;
   durationMinutes: number;
   breakMinutes: number;
+  completedCycles: number;
   formattedTime: string;
   timerTotalSec?: number;
   timerRemainingSec?: number;
@@ -141,16 +152,17 @@ export interface MacBridgeStateSnapshot {
 
 export interface MacBridgeActions {
   restoreSession: (mix: unknown, timer: TimerResumeSnapshot) => void;
-  togglePlay: () => void;
-  play: () => void;
-  pause: () => void;
-  setMode: (mode: MentalMode) => void;
-  nextVariation: () => void;
+  togglePlay: (silent?: boolean) => void;
+  play: (silent?: boolean) => void;
+  pause: (silent?: boolean) => void;
+  setMode: (mode: MentalMode, silent?: boolean) => void;
+  nextVariation: (silent?: boolean) => void;
   setMasterVolume: (volume: number) => void;
   togglePomodoro: () => void;
   startPomodoro?: (minutes?: number) => void;
   startTimer?: (timerMode: TimerMode, minutes?: number) => void;
   openLab: () => void;
+  openSettings?: () => void;
   setTab?: (tab: NativeIOSTab) => void;
   scrollToTop?: () => void;
   setNotificationPermission?: (permission: 'default' | 'granted' | 'denied') => void;
@@ -193,7 +205,7 @@ export function postNativeToast(message: string): boolean {
 }
 
 export function postNativeNotificationPermissionRequest(): boolean {
-  if (!isIOSNativeApp()) return false;
+  if (!isNativeApp()) return false;
   postRawToSwift({ type: 'requestNotificationPermission' });
   return true;
 }
@@ -203,7 +215,7 @@ export function postNativeNotification(opts: {
   body: string;
   silent?: boolean;
 }): boolean {
-  if (!isIOSNativeApp()) return false;
+  if (!isNativeApp()) return false;
   postRawToSwift({
     type: 'notify',
     title: opts.title,
@@ -250,22 +262,22 @@ export function registerMacBridgeActions(
   const w = window as unknown as NativeWebKitWindow;
   w.__soneBridge = {
     restoreSession: actions.restoreSession,
-    togglePlay: () => {
-      actions.togglePlay();
+    togglePlay: (silent?: boolean) => {
+      actions.togglePlay(silent);
     },
-    play: () => {
-      actions.play();
+    play: (silent?: boolean) => {
+      actions.play(silent);
     },
-    pause: () => {
-      actions.pause();
+    pause: (silent?: boolean) => {
+      actions.pause(silent);
     },
-    setMode: (mode: MentalMode) => {
+    setMode: (mode: MentalMode, silent?: boolean) => {
       if ((VALID_MODES as readonly string[]).includes(mode)) {
-        actions.setMode(mode);
+        actions.setMode(mode, silent);
       }
     },
-    nextVariation: () => {
-      actions.nextVariation();
+    nextVariation: (silent?: boolean) => {
+      actions.nextVariation(silent);
     },
     setMasterVolume: (volume: number) => {
       if (typeof volume === 'number' && Number.isFinite(volume)) {
@@ -294,6 +306,9 @@ export function registerMacBridgeActions(
     },
     openLab: () => {
       actions.openLab();
+    },
+    openSettings: () => {
+      actions.openSettings?.();
     },
     setTab: (tab: NativeIOSTab) => {
       if ((VALID_IOS_TABS as readonly string[]).includes(tab)) {

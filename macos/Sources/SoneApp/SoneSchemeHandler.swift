@@ -135,6 +135,7 @@ final class SoneSchemeHandler: NSObject, WKURLSchemeHandler {
         case "mp3": return "audio/mpeg"
         case "wav": return "audio/wav"
         case "ogg": return "audio/ogg"
+        case "ttf": return "font/ttf"
         case "woff2": return "font/woff2"
         case "woff": return "font/woff"
         case "ico": return "image/x-icon"

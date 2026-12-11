@@ -11,6 +11,7 @@ extern "C" {
 #define SONE_DSP_ABI_VERSION 2u
 #define SONE_DSP_MAX_ATMOSPHERES 10u
 #define SONE_DSP_SCOPE_FRAMES 512u
+#define SONE_MUSIC_METERS 10u
 #define SONE_DSP_MAX_BLOCK_FRAMES 1024u
 
 #if defined(__wasm__)
@@ -307,6 +308,9 @@ SONE_API uint32_t sone_dsp_read_scope(
     float* out_right,
     uint32_t max_frames
 );
+/* Four music RMS bands, five note registers (low to high), percussion.
+ * Reading at scope cadence enables the tap for the next 250 ms. */
+SONE_API void sone_dsp_read_music_meters(SoneEngine* engine, float* out_meters);
 SONE_API uint32_t sone_dsp_latency_frames(const SoneEngine* engine);
 
 #ifdef __cplusplus

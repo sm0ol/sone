@@ -133,10 +133,11 @@ const RENDER_HTML = `<!doctype html>
       };
 
       const MODES = {
-        relax: { name: 'Drift', cue: 'Soft alpha rest and ease', cycles: 1.0, beatCycles: 0.9, seed: 101, pips: 2 },
-        focus: { name: 'Steady', cue: 'Deep sustained work', cycles: 2.35, beatCycles: 1.85, seed: 202, pips: 3 },
-        'adhd-beta': { name: 'Pulse', cue: 'Rhythmic kinetic drive', cycles: 3.15, beatCycles: 2.45, seed: 303, pips: 4 },
-        'adhd-gamma': { name: 'Lucid', cue: 'Crisp high-frequency clarity', cycles: 4.5, beatCycles: 3.1, seed: 404, pips: 5 },
+        pure: { name: 'Pure', cue: 'Sound without music', cycles: 0.45, beatCycles: 0.5, seed: 55, pips: 1 },
+        relax: { name: 'Drift', cue: 'Slow down', cycles: 1.0, beatCycles: 0.9, seed: 101, pips: 2 },
+        focus: { name: 'Steady', cue: 'Settle into focus', cycles: 2.35, beatCycles: 1.85, seed: 202, pips: 3 },
+        'adhd-beta': { name: 'Pulse', cue: 'Find your rhythm', cycles: 3.15, beatCycles: 2.45, seed: 303, pips: 4 },
+        'adhd-gamma': { name: 'Lucid', cue: 'Stay sharp', cycles: 4.5, beatCycles: 3.1, seed: 404, pips: 5 },
       };
 
       function paintCottonCanvas(w, h, sky, seed) {
@@ -356,6 +357,9 @@ const RENDER_HTML = `<!doctype html>
       function sampleModeWave(modeKey, u) {
         const m = MODES[modeKey] || MODES.focus;
         const taper = Math.pow(Math.sin(u * Math.PI), 0.68);
+        if (modeKey === 'pure') {
+          return (Math.sin(u * Math.PI) * 0.24 + Math.sin(u * Math.PI * 2.0) * 0.08) * taper;
+        }
         if (modeKey === 'relax') {
           return Math.sin(u * Math.PI) * 0.86 * taper + Math.sin(u * Math.PI * 2.2) * 0.14 * taper;
         }
@@ -674,7 +678,7 @@ async function capture(query, outFilename) {
 try {
   const jobs = [['kind=four-skies', 'four-skies.png']];
   const skies = ['dawn', 'day', 'golden', 'moonlit'];
-  const modes = ['relax', 'focus', 'adhd-beta', 'adhd-gamma'];
+  const modes = ['pure', 'relax', 'focus', 'adhd-beta', 'adhd-gamma'];
   for (const sky of skies) {
     for (const mode of modes) {
       jobs.push([`kind=moment&sky=${sky}&mode=${mode}`, `${sky}-${mode}.jpg`]);

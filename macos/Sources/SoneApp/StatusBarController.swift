@@ -12,32 +12,34 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private weak var engine: SoneWebEngine?
     private let onOpenWindow: () -> Void
     private let onOpenLab: () -> Void
+    private let onOpenSettings: () -> Void
     private let onQuit: () -> Void
 
     private var animTimer: Timer?
     private static let frameCount = 26
     private var frameIndex = 0
-    private lazy var standardFrames = makePlayingFrames(pure: false)
-    private lazy var pureFrames = makePlayingFrames(pure: true)
-    private lazy var pausedStandard = renderWaveIcon(playing: false, phase: 0, pure: false)
-    private lazy var pausedPure = renderWaveIcon(playing: false, phase: 0, pure: true)
-    private var lastIcon: (Bool, Bool, Int)?
+    private var playingFrameCache: [SoneMode: [NSImage]] = [:]
+    private var pausedFrameCache: [SoneMode: NSImage] = [:]
+    private var lastIcon: (Bool, SoneMode, Int)?
     private var screensAsleep = false
     private var lastTitle: String = ""
     private var globalClickMonitor: Any?
     private var localKeyMonitor: Any?
+    private var scrollWheelMonitor: Any?
 
     init(
         state: SoneState,
         engine: SoneWebEngine,
         onOpenWindow: @escaping () -> Void,
         onOpenLab: @escaping () -> Void,
+        onOpenSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void
     ) {
         self.state = state
         self.engine = engine
         self.onOpenWindow = onOpenWindow
         self.onOpenLab = onOpenLab
+        self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
 
         self.statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -59,12 +61,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 self?.closePopover()
                 onOpenWindow()
                 onOpenLab()
-            },
-            onQuit: onQuit
+            }
         )
 
         popover.behavior = .transient
         popover.animates = true
+        popover.appearance = NSAppearance(named: .aqua)
         popover.delegate = self
 
         let hosting = NSHostingController(rootView: contentView)
@@ -76,8 +78,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             button.action = #selector(handleStatusClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.imagePosition = .imageLeading
-            button.toolTip = "Sone — Click for quick controls, right-click for preferences"
+            button.toolTip = "Sone — Click for controls, Option-scroll for volume, right-click for menu (\(GlobalHotkeyManager.shortcutDisplay))"
         }
+
+        installScrollVolumeMonitor()
 
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self, selector: #selector(screensDidSleep(_:)), name: NSWorkspace.screensDidSleepNotification, object: nil)
@@ -87,8 +91,29 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     func shutdown() {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        if let monitor = scrollWheelMonitor {
+            NSEvent.removeMonitor(monitor)
+            scrollWheelMonitor = nil
+        }
         stopAnimation()
         closePopover()
+    }
+
+    private func installScrollVolumeMonitor() {
+        scrollWheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard event.modifierFlags.contains(.option), let self,
+                  let button = self.statusItem.button,
+                  let buttonWindow = button.window,
+                  event.window === buttonWindow else {
+                return event
+            }
+            let rawDelta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.004 : event.scrollingDeltaY * 0.035
+            guard abs(rawDelta) > 0.0005 else { return event }
+            let next = max(0.0, min(1.0, self.state.masterVolume + rawDelta))
+            self.state.masterVolume = next
+            self.engine?.setMasterVolume(next)
+            return nil
+        }
     }
 
     @objc private func screensDidSleep(_ notification: Notification) {
@@ -186,23 +211,33 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         animTimer = nil
     }
 
-    private func makePlayingFrames(pure: Bool) -> [NSImage] {
-        (0..<Self.frameCount).map { index in
+    private func playingFrames(for mode: SoneMode) -> [NSImage] {
+        if let cached = playingFrameCache[mode] { return cached }
+        let frames = (0..<Self.frameCount).map { index in
             let phase = Double(index) * 2 * .pi / Double(Self.frameCount)
-            return renderWaveIcon(playing: true, phase: phase, pure: pure)
+            return renderWaveIcon(playing: true, phase: phase, mode: mode)
         }
+        playingFrameCache[mode] = frames
+        return frames
+    }
+
+    private func pausedFrame(for mode: SoneMode) -> NSImage {
+        if let cached = pausedFrameCache[mode] { return cached }
+        let img = renderWaveIcon(playing: false, phase: 0, mode: mode)
+        pausedFrameCache[mode] = img
+        return img
     }
 
     private func updateButtonImage() {
         guard let button = statusItem.button else { return }
         let playing = state.isPlaying
-        let pure = state.mode == .pure
-        let icon = (playing, pure, frameIndex)
+        let mode = state.mode
+        let icon = (playing, mode, frameIndex)
         if let lastIcon, icon == lastIcon { return }
         if playing {
-            button.image = pure ? pureFrames[frameIndex] : standardFrames[frameIndex]
+            button.image = playingFrames(for: mode)[frameIndex]
         } else {
-            button.image = pure ? pausedPure : pausedStandard
+            button.image = pausedFrame(for: mode)
         }
         lastIcon = icon
     }
@@ -232,8 +267,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         }
     }
 
-    /// Retina-resolution CoreGraphics template wave (22x16 pt) — auto-adapts to Light/Dark menu bars.
-    private func renderWaveIcon(playing: Bool, phase: Double, pure: Bool) -> NSImage {
+    /// Retina-resolution CoreGraphics template wave (22x16 pt) — mode-distinct curve that auto-adapts to Light/Dark menu bars.
+    private func renderWaveIcon(playing: Bool, phase: Double, mode: SoneMode) -> NSImage {
         let size = NSSize(width: 22, height: 16)
         let scale: CGFloat = 2
         guard let ctx = CGContext(
@@ -252,25 +287,22 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let right: CGFloat = size.width - 1.5
         let span = right - left
         let midY = size.height * 0.5
-        let steps = 44
+        let steps = 48
+
+        let (baseAmp, freq, dampFactor): (Double, Double, Double) = switch mode {
+        case .pure: (playing ? 1.7 : 0.85, 0.9, 0.0)
+        case .relax: (playing ? 3.8 : 2.9, 1.35, 0.25)
+        case .focus: (playing ? 5.0 : 4.0, 2.05, 0.55)
+        case .adhdBeta: (playing ? 5.4 : 4.3, 2.85, 0.45)
+        case .adhdGamma: (playing ? 5.6 : 4.5, 3.65, 0.30)
+        }
 
         for i in 0...steps {
             let u = Double(i) / Double(steps)
             let x = left + CGFloat(u) * span
             let env = sin(u * .pi)
-            let amp: Double
-            let freq: Double
-
-            if pure {
-                amp = playing ? 1.8 : 0.9
-                freq = 1.0
-            } else {
-                let damp = exp(-u * 0.65)
-                amp = (playing ? 5.2 : 4.2) * damp
-                freq = 2.15
-            }
-
-            let y = midY + CGFloat(sin(u * freq * .pi * 2.0 - phase) * env * amp)
+            let damp = exp(-u * dampFactor)
+            let y = midY + CGFloat(sin(u * freq * .pi * 2.0 - phase) * env * baseAmp * damp)
             if i == 0 {
                 path.move(to: CGPoint(x: x, y: y))
             } else {
@@ -314,7 +346,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let menu = NSMenu()
 
         let playItem = NSMenuItem(
-            title: state.isPlaying ? "Pause Sone  (⌥⌘Space)" : "Play Sone  (⌥⌘Space)",
+            title: state.isPlaying
+                ? "Pause Sone  (\(GlobalHotkeyManager.shortcutDisplay))"
+                : "Play Sone  (\(GlobalHotkeyManager.shortcutDisplay))",
             action: #selector(menuTogglePlay),
             keyEquivalent: ""
         )
@@ -376,21 +410,24 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         labItem.target = self
         menu.addItem(labItem)
 
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: "")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit Sone", action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
-        statusItem.menu = menu
-        sender.performClick(nil)
-        statusItem.menu = nil
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
     }
 
     @objc private func menuTogglePlay() { engine?.togglePlay() }
     @objc private func menuNextVariation() { engine?.nextVariation() }
     @objc private func menuOpenWindow() { onOpenWindow() }
     @objc private func menuOpenLab() { onOpenWindow(); onOpenLab() }
+    @objc private func menuOpenSettings() { onOpenSettings() }
     @objc private func menuQuit() { onQuit() }
 
     @objc private func menuToggleCallAutoPause() {

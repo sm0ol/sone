@@ -104,6 +104,19 @@ public:
         for (int i = 0; i < kPadSlots; ++i) pads_[i].midi = 60.0f;
     }
 
+    // These envelopes observe actual voice starts, after scheduling and
+    // voice stealing. They are never used in synthesis or voice selection.
+    float attacks[6]{};
+    bool observe_attacks = false;
+
+    void begin_meter_block(bool enabled, float seconds) {
+        if (enabled || observe_attacks) {
+            const float decay = enabled ? exp_f(-seconds / 0.115f) : 0;
+            for (auto& a : attacks) a *= decay;
+        }
+        observe_attacks = enabled;
+    }
+
     /* delay_frames schedules the note that many frames after the next process() call. */
     void trigger_note(
         InstrumentKind kind,
@@ -598,6 +611,18 @@ private:
         v.body = kNoBody;
         v.state = kHeld;
         ++active_;
+        if (observe_attacks) {
+            if (ev.kind == DRUM_KIT) {
+                attacks[5] = maxf(attacks[5], ev.vel);
+            } else {
+                // Interpolate between octave centers so chord voicing matters.
+                const float pitch = clampf((ev.midi - 36) / 12, 0, 4);
+                for (int k = 0; k < 5; ++k) {
+                    const float weight = maxf(0, 1 - absf(pitch - k));
+                    attacks[k] = minf(1, attacks[k] + weight * ev.vel);
+                }
+            }
+        }
         v.kind = ev.kind;
         v.drum = ev.drum;
         v.midi = ev.midi;

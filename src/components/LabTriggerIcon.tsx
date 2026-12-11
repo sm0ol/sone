@@ -114,7 +114,7 @@ export function LabTriggerIcon({
         aria-expanded={labOpen}
         aria-haspopup="dialog"
         title="The Lab (L)"
-        className={`appearance-none relative inline-flex items-center justify-center w-[17px] h-[17px] p-0 bg-transparent border-0 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 transition-colors before:content-[''] before:absolute before:-inset-2.5 ${
+        className={`sone-tactile appearance-none relative inline-flex items-center justify-center w-[17px] h-[17px] p-0 bg-transparent border-0 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 transition-colors before:content-[''] before:absolute before:-inset-2.5 ${
           labOpen
             ? 'text-[var(--accent)]'
             : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -141,7 +141,7 @@ export function LabTriggerIcon({
       aria-expanded={labOpen}
       aria-haspopup="dialog"
       title="The Lab (L)"
-      className={`appearance-none relative inline-flex items-center justify-center h-7 w-7 rounded-[2px] bg-transparent border border-transparent hover:border-[var(--rule)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 transition-colors ${
+      className={`sone-tactile appearance-none relative inline-flex items-center justify-center h-7 w-7 rounded-[2px] bg-transparent border border-transparent hover:border-[var(--rule)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 transition-colors ${
         labOpen
           ? 'text-[var(--accent)] border-[var(--accent)]/45 bg-[var(--accent-wash)]'
           : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'

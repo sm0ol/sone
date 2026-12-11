@@ -1,3 +1,4 @@
+import SafariServices
 import SoneAudioHost
 import UIKit
 import UserNotifications
@@ -21,6 +22,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     private var playbackRevision = 0
     private var scopeRequested = true
     private var hostVisible = true
+    private var didRevealInitialPaint = false
 
     private(set) var webView: WKWebView!
     private var terminateObserver: NSObjectProtocol?
@@ -28,7 +30,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     private let cloudSyncKey = "sone.sync.v1"
 
     var onStateUpdated: ((SoneState) -> Void)?
-    var onToastRequested: ((String, String, String) -> Void)?
+    var onToastRequested: ((String, String, String, String) -> Void)?
     var onBridgeReady: (() -> Void)?
     var onTerminate: (() -> Void)?
 
@@ -66,17 +68,17 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
     }
 
-    func play() {
+    func play(silent: Bool = false) {
         if nativeAudio?.isPlaying == true {
             reconcilePlayback()
         } else if !bridgeReady {
-            pendingWebAction = { [weak self] in self?.play() }
+            pendingWebAction = { [weak self] in self?.play(silent: silent) }
         } else {
-            callBridge("play()")
+            callBridge("play(\(silent))")
         }
     }
 
-    func pause() {
+    func pause(silent: Bool = false) {
         pendingWebAction = nil
         audioSession.cancelInterruptionResume()
         if let nativeAudio {
@@ -85,32 +87,37 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             nativeAudio.stop()
             sendNativePlaybackState(false)
         } else {
-            callBridge("pause()")
+            callBridge("pause(\(silent))")
         }
     }
 
-    func togglePlay() {
+    func togglePlay(silent: Bool = false) {
         // Widget and lock-screen actions also work while WebKit is recovering.
         guard let nativeAudio else {
-            callBridge("togglePlay()")
+            callBridge("togglePlay(\(silent))")
             return
         }
-        if startingPlayback || nativeAudio.isPlaying { pause() } else { play() }
+        if startingPlayback || nativeAudio.isPlaying { pause(silent: silent) } else { play(silent: silent) }
     }
 
-    func nextVariation() {
-        callBridge("nextVariation()")
+    func nextVariation(silent: Bool = false) {
+        callBridge("nextVariation(\(silent))")
     }
 
-    func startMode(_ mode: String, enablePomodoro: Bool, timerMode: String? = nil, timerMinutes: Int? = nil) {
+    func startMode(
+        _ mode: String,
+        enablePomodoro: Bool,
+        timerMode: String? = nil,
+        timerMinutes: Int? = nil,
+        silent: Bool = true
+    ) {
         guard bridgeReady else {
             pendingWebAction = { [weak self] in
-                self?.startMode(mode, enablePomodoro: enablePomodoro, timerMode: timerMode, timerMinutes: timerMinutes)
+                self?.startMode(mode, enablePomodoro: enablePomodoro, timerMode: timerMode, timerMinutes: timerMinutes, silent: silent)
             }
             return
         }
-        let allowed = Set(["pure", "relax", "focus", "adhd-beta", "adhd-gamma"])
-        let safeMode = allowed.contains(mode) ? mode : "focus"
+        let safeMode = canonicalMode(mode)
         let timerJs: String
         if let explicitTimer = timerMode, ["infinite", "countdown", "pomodoro"].contains(explicitTimer) {
             if let mins = timerMinutes, mins >= 1 {
@@ -126,9 +133,9 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
         let js = """
         if (window.__soneBridge) {
-          window.__soneBridge.setMode('\(safeMode)');
+          window.__soneBridge.setMode('\(safeMode)', \(silent));
           \(timerJs)
-          setTimeout(function() { window.__soneBridge && window.__soneBridge.play(); }, 180);
+          window.__soneBridge.play(\(silent));
         }
         """
         if nativeAudio != nil {
@@ -140,6 +147,17 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         }
     }
 
+    private func canonicalMode(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "pure": return "pure"
+        case "relax", "drift": return "relax"
+        case "focus", "steady": return "focus"
+        case "adhd-beta", "pulse", "beta": return "adhd-beta"
+        case "adhd-gamma", "lucid", "gamma": return "adhd-gamma"
+        default: return "focus"
+        }
+    }
+
     func selectTab(_ tab: String) {
         let safeTab: String
         switch tab {
@@ -148,6 +166,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         default:
             safeTab = "home"
         }
+        webView?.scrollView.bounces = (safeTab != "home")
         callBridge("setTab('\(safeTab)')")
     }
 
@@ -233,7 +252,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
                 self.startNativePlayback()
             } else {
                 self.audioSession.ensureActiveForPlayback { [weak self] active in
-                    if active { self?.play() }
+                    if active { self?.play(silent: true) }
                 }
             }
         }
@@ -256,10 +275,10 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             self.hostVisible = visible
             self.updateNativeVisibility()
         }
-        nowPlaying.onPlay = { [weak self] in self?.play() }
-        nowPlaying.onPause = { [weak self] in self?.pause() }
-        nowPlaying.onTogglePlay = { [weak self] in self?.togglePlay() }
-        nowPlaying.onNextVariation = { [weak self] in self?.nextVariation() }
+        nowPlaying.onPlay = { [weak self] in self?.play(silent: true) }
+        nowPlaying.onPause = { [weak self] in self?.pause(silent: true) }
+        nowPlaying.onTogglePlay = { [weak self] in self?.togglePlay(silent: true) }
+        nowPlaying.onNextVariation = { [weak self] in self?.nextVariation(silent: true) }
     }
 
     private func configureWebView() {
@@ -267,6 +286,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsAirPlayForMediaPlayback = true
+        config.suppressesIncrementalRendering = true
         config.websiteDataStore = .default()
 
         if let webRoot = resolveWebRootURL() {
@@ -292,11 +312,16 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         wv.navigationDelegate = self
         wv.isOpaque = false
         wv.backgroundColor = .clear
+        wv.allowsLinkPreview = false
+        wv.alpha = 0
         wv.scrollView.backgroundColor = .clear
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.scrollView.showsHorizontalScrollIndicator = false
         wv.scrollView.alwaysBounceHorizontal = false
-        wv.scrollView.bounces = true
+        wv.scrollView.bounces = false
+        wv.scrollView.minimumZoomScale = 1.0
+        wv.scrollView.maximumZoomScale = 1.0
+        wv.scrollView.keyboardDismissMode = .interactive
         #if DEBUG
         if #available(iOS 16.4, *) {
             wv.isInspectable = true
@@ -344,6 +369,14 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         webView.load(URLRequest(url: SoneSchemeHandler.entryURL))
     }
 
+    private func revealWebViewIfNeeded() {
+        guard !didRevealInitialPaint else { return }
+        didRevealInitialPaint = true
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            self.webView.alpha = 1
+        }
+    }
+
     private func callBridge(_ invocation: String) {
         let js = "window.__soneBridge && window.__soneBridge.\(invocation);"
         webView.evaluateJavaScript(js, completionHandler: nil)
@@ -374,6 +407,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     private func sendNativePlaybackState(_ isPlaying: Bool, restoringPage: Bool = false) {
         audioSession.updatePlayback(isPlaying: isPlaying)
+        if !isPlaying && state.isPlaying { audioSession.scheduleDeactivateIfIdle() }
         state.setPlayback(isPlaying)
         if !audioSession.mixWithOtherAudio { nowPlaying.update(state: state) }
         onStateUpdated?(state)
@@ -381,13 +415,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
         var restore = ""
         if restoringPage, isPlaying || recoveringSession, let liveMix {
-            let timer: [String: Any] = [
-                "mode": state.timerMode, "phase": state.timerPhase,
-                "durationMinutes": state.durationMinutes, "breakMinutes": state.breakMinutes,
-                "remainingSec": state.timerRemainingSec, "held": state.timerHeld,
-                "running": isPlaying && state.timerRunning
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: [liveMix, timer]) {
+            if let data = try? JSONSerialization.data(withJSONObject: [liveMix, state.timerResumeSnapshot]) {
                 let json = String(decoding: data, as: UTF8.self)
                 restore = "window.__soneBridge?.restoreSession?.(...\(json));"
             }
@@ -421,7 +449,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
     private func suspendNativePlayback(resetGraph: Bool = false) {
         guard let nativeAudio else {
-            if state.isPlaying { callBridge("pause()") }
+            if state.isPlaying { callBridge("pause(true)") }
             return
         }
         playbackRevision += 1
@@ -465,10 +493,10 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
                 if active { nativeAudio.triggerChime(kind) }
             }
         case "triggerFoley":
-            guard let kind = payload["kind"] as? String else { return }
-            audioSession.ensureActiveForPlayback { active in
-                if active { nativeAudio.triggerFoley(kind) }
-            }
+            // Only emit audio foley while actively playing so paused UI taps never hijack Spotify/Podcasts.
+            guard nativeAudio.isPlaying,
+                  let kind = payload["kind"] as? String else { return }
+            nativeAudio.triggerFoley(kind)
         case "setOutputRoute":
             if let route = payload["route"] as? String { nativeAudio.setOutputRoute(route) }
         case "setCircadianPhase":
@@ -539,7 +567,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
 
         case "toast":
             if let text = dict["message"] as? String, !text.isEmpty {
-                onToastRequested?(text, state.inkHex, state.rustHex)
+                onToastRequested?(text, state.inkHex, state.accentHex, state.rustHex)
             }
 
         case "requestNotificationPermission":
@@ -566,6 +594,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             updateNativeVisibility()
             reconcilePlayback(restoringPage: true)
             recoveringSession = false
+            revealWebViewIfNeeded()
             syncICloudStatusAndPull()
             updateAudioOutputRoute(audioSession.currentOutputRouteKind())
             let pending = pendingWebAction
@@ -591,7 +620,28 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
         onStateUpdated?(state)
     }
 
+    private func presentExternalURL(_ url: URL) {
+        let safari = SFSafariViewController(url: url)
+        safari.preferredBarTintColor = UIColor(soneHex: state.paperBase)
+        safari.preferredControlTintColor = UIColor(soneHex: state.accentHex)
+        safari.dismissButtonStyle = .close
+
+        var presenter: UIViewController? = view.window?.rootViewController
+        while let presented = presenter?.presentedViewController {
+            presenter = presented
+        }
+        if let presenter {
+            presenter.present(safari, animated: true)
+        } else {
+            UIApplication.shared.open(url)
+        }
+    }
+
     // MARK: - WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        revealWebViewIfNeeded()
+    }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         bridgeReady = false
@@ -599,6 +649,8 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        didRevealInitialPaint = false
+        webView.alpha = 0
         recoveringSession = state.isPlaying
         bridgeReady = false
         scopeRequested = true
@@ -625,7 +677,7 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             return
         }
         if url.scheme == "http" || url.scheme == "https" {
-            UIApplication.shared.open(url)
+            presentExternalURL(url)
             decisionHandler(.cancel)
             return
         }

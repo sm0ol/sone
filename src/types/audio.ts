@@ -79,28 +79,28 @@ export interface ModeMeta {
 export const MODE_META: Record<MentalMode, ModeMeta> = {
   pure: {
     name: 'Pure',
-    cue: 'Atmosphere & noise only',
-    shortCue: 'Pure atmosphere',
+    cue: 'Sound without music',
+    shortCue: 'Sound without music',
   },
   focus: {
     name: 'Steady',
-    cue: 'Deep sustained work',
-    shortCue: 'Sustained focus',
+    cue: 'Settle into focus',
+    shortCue: 'Settle into focus',
   },
   'adhd-beta': {
     name: 'Pulse',
-    cue: 'Rhythmic kinetic drive',
-    shortCue: 'Kinetic drive',
+    cue: 'Find your rhythm',
+    shortCue: 'Find your rhythm',
   },
   'adhd-gamma': {
     name: 'Lucid',
-    cue: 'Crisp high-clarity alertness',
-    shortCue: 'Crisp clarity',
+    cue: 'Stay sharp',
+    shortCue: 'Stay sharp',
   },
   relax: {
     name: 'Drift',
-    cue: 'Unhurried calm & reset',
-    shortCue: 'Calm reset',
+    cue: 'Slow down',
+    shortCue: 'Slow down',
   },
 };
 
@@ -183,49 +183,49 @@ export const ATMOSPHERE_CATALOG: Record<AtmosphereKey, AtmosphereMeta> = {
     key: 'pink',
     label: 'Pink',
     shortLabel: 'Pink',
-    cue: 'Velvet studio floor',
+    cue: 'Soft, steady rush',
     defaultLevel: 0.22,
   },
   white: {
     key: 'white',
     label: 'White',
     shortLabel: 'White',
-    cue: 'Soft air masking',
+    cue: 'Bright, even hiss',
     defaultLevel: 0.18,
   },
   rain: {
     key: 'rain',
     label: 'Rain',
     shortLabel: 'Rain',
-    cue: 'Window & leaf patter',
+    cue: 'Rain against glass',
     defaultLevel: 0.24,
   },
   vinyl: {
     key: 'vinyl',
     label: 'Vinyl',
     shortLabel: 'Vinyl',
-    cue: 'Warm wax & dust',
+    cue: 'Soft record crackle',
     defaultLevel: 0.2,
   },
   fire: {
     key: 'fire',
     label: 'Fire',
     shortLabel: 'Fire',
-    cue: 'Hearth & cedar embers',
+    cue: 'Crackling embers',
     defaultLevel: 0.28,
   },
   wind: {
     key: 'wind',
     label: 'Wind',
     shortLabel: 'Wind',
-    cue: 'Pine gusts & drift',
+    cue: 'Wind through pines',
     defaultLevel: 0.24,
   },
   waves: {
     key: 'waves',
     label: 'Waves',
     shortLabel: 'Waves',
-    cue: 'Slow tide & surf',
+    cue: 'Rolling surf',
     defaultLevel: 0.26,
   },
   thunder: {
@@ -239,7 +239,7 @@ export const ATMOSPHERE_CATALOG: Record<AtmosphereKey, AtmosphereMeta> = {
     key: 'bowl',
     label: 'Singing Bowl',
     shortLabel: 'Bowl',
-    cue: 'Bronze harmonic hum',
+    cue: 'A lingering ring',
     defaultLevel: 0.22,
   },
 };
@@ -620,6 +620,38 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
     },
   },
 };
+
+/**
+ * Inverse piecewise-linear depth mapping so the 3 calibration anchors map
+ * 1:1 to the Depth dial: Subtle (0.22/0.24) -> 0.0, Balanced (0.36/0.48) -> 0.5,
+ * Strong (0.48/0.78) -> 1.0.
+ */
+export function getContinuousDepth(config: AudioMixConfig): number {
+  const combined =
+    (config.binaural.enabled ? config.binaural.volume : 0) * 0.45 +
+    (config.neural.enabled ? config.neural.depth : 0) * 0.55;
+  const cSubtle = 0.22 * 0.45 + 0.24 * 0.55; // 0.231
+  const cBalanced = 0.36 * 0.45 + 0.48 * 0.55; // 0.426
+  const cStrong = 0.48 * 0.45 + 0.78 * 0.55; // 0.645
+
+  if (combined <= cBalanced) {
+    return (
+      Math.max(0, Math.min(1, (combined - cSubtle) / (cBalanced - cSubtle))) *
+      0.5
+    );
+  }
+  return (
+    0.5 +
+    Math.max(0, Math.min(1, (combined - cBalanced) / (cStrong - cBalanced))) *
+      0.5
+  );
+}
+
+export function getSoundscapeBalance(config: AudioMixConfig): number {
+  if (config.music.source === 'ambient') return 0;
+  if (config.music.source === 'lofi') return 1;
+  return Math.max(0, Math.min(1, config.music.hybridBalance));
+}
 
 export function getBinauralBand(hz: number): {
   band: BinauralBand;

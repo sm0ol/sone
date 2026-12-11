@@ -23,6 +23,7 @@ final class AudioSessionCoordinator {
     private var pausedByInterruption = false
     private var suspensionRevision = 0
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var deactivateWorkItem: DispatchWorkItem?
     private var observers: [NSObjectProtocol] = []
 
     init() {
@@ -33,8 +34,31 @@ final class AudioSessionCoordinator {
     func updatePlayback(isPlaying: Bool) {
         self.isPlaying = isPlaying
         if isPlaying {
+            deactivateWorkItem?.cancel()
+            deactivateWorkItem = nil
             pausedByInterruption = false
+        } else {
+            endBackgroundTransitionTask()
         }
+    }
+
+    /// Gracefully yields the audio session back to interrupted apps (Podcasts, Music) when paused.
+    func scheduleDeactivateIfIdle(delay: TimeInterval = 0.65) {
+        deactivateWorkItem?.cancel()
+        guard !isPlaying, !isInterrupted, !mixWithOtherAudio else { return }
+        let revision = suspensionRevision
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.isPlaying, !self.mixWithOtherAudio, self.suspensionRevision == revision else { return }
+            self.sessionQueue.async {
+                do {
+                    try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                } catch {
+                    // Non-fatal if system already deactivated session
+                }
+            }
+        }
+        deactivateWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     func setMixWithOtherAudio(_ enabled: Bool) {
@@ -49,6 +73,8 @@ final class AudioSessionCoordinator {
     }
 
     func ensureActiveForPlayback(completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        deactivateWorkItem?.cancel()
+        deactivateWorkItem = nil
         guard !isInterrupted else {
             completion(false)
             return
@@ -95,6 +121,8 @@ final class AudioSessionCoordinator {
 
     func shutdown() {
         suspensionRevision += 1
+        deactivateWorkItem?.cancel()
+        deactivateWorkItem = nil
         endBackgroundTransitionTask()
         for token in observers {
             NotificationCenter.default.removeObserver(token)
@@ -115,8 +143,14 @@ final class AudioSessionCoordinator {
 
     private nonisolated static func applyCategory(to session: AVAudioSession, mix: Bool) throws {
         let options: AVAudioSession.CategoryOptions = mix ? [.mixWithOthers] : []
-        guard session.category != .playback || session.mode != .default || session.categoryOptions != options else { return }
-        try session.setCategory(.playback, mode: .default, options: options)
+        let policy: AVAudioSession.RouteSharingPolicy = mix ? .default : .longFormAudio
+        guard session.category != .playback
+            || session.mode != .default
+            || session.routeSharingPolicy != policy
+            || session.categoryOptions != options else {
+            return
+        }
+        try session.setCategory(.playback, mode: .default, policy: policy, options: options)
     }
 
     private func beginBackgroundTransitionTask() {

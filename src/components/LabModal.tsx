@@ -1,11 +1,17 @@
 import {
-  useEffect,
   useRef,
   useState,
   type CSSProperties,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from '@ui-sdk/react/dialog';
 import {
   Check,
   ChevronDown,
@@ -23,6 +29,7 @@ import {
   ATMOSPHERE_CATALOG,
   ATMOSPHERE_KEYS,
   DEFAULT_NOISE_TONE,
+  getSoundscapeBalance,
   DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   getBinauralBand,
@@ -74,8 +81,6 @@ interface LabModalProps {
   onSoundscapeBalanceChange: (balance: number) => void;
   onBinauralChange: (patch: Partial<BinauralConfig>) => void;
   onNeuralChange: (patch: Partial<NeuralDspConfig>) => void;
-  autoRelaxOnBreak: boolean;
-  onToggleAutoRelax: () => void;
   pinnedAtmospheres: readonly AtmosphereKey[];
   onPinnedAtmospheresChange: (slots: PinnedAtmosphereSlots) => void;
   presets: SavedPreset[];
@@ -418,10 +423,12 @@ function InkSwitch({
   checked,
   onChange,
   ariaLabel,
+  disabled = false,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   ariaLabel: string;
+  disabled?: boolean;
 }) {
   return (
     <button
@@ -429,11 +436,13 @@ function InkSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      disabled={disabled}
       onClick={() => {
+        if (disabled) return;
         postNativeHaptic('tap');
         onChange(!checked);
       }}
-      className={`sone-tactile appearance-none relative inline-flex items-center shrink-0 w-[38px] h-[20px] p-[2px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 ${
+      className={`sone-tactile appearance-none relative inline-flex items-center shrink-0 w-[38px] h-[20px] p-[2px] rounded-[2px] border cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 ${
         checked
           ? 'border-[var(--accent)] bg-[var(--accent)]'
           : 'border-[var(--ink-muted)] bg-[var(--paper-deep)]'
@@ -519,8 +528,6 @@ export function LabModal({
   onSoundscapeBalanceChange,
   onBinauralChange,
   onNeuralChange,
-  autoRelaxOnBreak: _autoRelaxOnBreak,
-  onToggleAutoRelax: _onToggleAutoRelax,
   pinnedAtmospheres,
   onPinnedAtmospheresChange,
   presets,
@@ -559,26 +566,7 @@ export function LabModal({
     }
   }
 
-  // Escape to close + lock body scroll while modal is open (skipped in inline iOS tab page mode)
-  useEffect(() => {
-    if (!open || inlinePage) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onOpenChange(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, inlinePage, onOpenChange]);
-
-  if (!open) return null;
+  if (inlinePage && !open) return null;
 
   const activeAtmoCount = ATMOSPHERE_KEYS.filter(
     (k) => config.noise[k] > 0.005,
@@ -589,12 +577,7 @@ export function LabModal({
     pinnedAtmospheres.length === DEFAULT_PINNED_ATMOSPHERES.length &&
     DEFAULT_PINNED_ATMOSPHERES.every((k, idx) => pinnedAtmospheres[idx] === k);
 
-  const soundscapeBalance =
-    config.music.source === 'ambient'
-      ? 0
-      : config.music.source === 'lofi'
-        ? 1
-        : Math.max(0, Math.min(1, config.music.hybridBalance));
+  const soundscapeBalance = getSoundscapeBalance(config);
   const soundscapeLabel =
     config.music.source === 'ambient'
       ? 'Ambient'
@@ -657,7 +640,7 @@ export function LabModal({
     if (isDefaultPins) return;
     onTriggerFoley?.('toggle');
     onPinnedAtmospheresChange([...DEFAULT_PINNED_ATMOSPHERES]);
-    onNotify('Pinned sounds reset to Brown, Rain, Vinyl');
+    onNotify('Pinned sounds reset to Brown, Rain, Pink');
   };
 
   const handleSaveMixSubmit = async (event: FormEvent) => {
@@ -679,6 +662,35 @@ export function LabModal({
       setSavingMix(false);
     }
   };
+
+  const LAB_TAB_ORDER: readonly LabTabId[] = ['atmosphere', 'music', 'neural'];
+
+  const handleTabKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, currentId: LabTabId) => {
+    const idx = LAB_TAB_ORDER.indexOf(currentId);
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % LAB_TAB_ORDER.length;
+    else if (e.key === 'ArrowLeft')
+      nextIdx = (idx - 1 + LAB_TAB_ORDER.length) % LAB_TAB_ORDER.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = LAB_TAB_ORDER.length - 1;
+    else return;
+
+    e.preventDefault();
+    const nextId = LAB_TAB_ORDER[nextIdx];
+    postNativeHaptic('tick');
+    setActiveTab(nextId);
+    document.getElementById(`lab-tab-${nextId}`)?.focus();
+  };
+
+  const liveReadout = isPureMode
+    ? `${MODE_META[config.mode].name}  |  Atmosphere only`
+    : [
+        MODE_META[config.mode].name,
+        config.binaural.enabled ? `${config.binaural.beatHz.toFixed(1)} Hz` : 'Tone off',
+        telemetry.keyLabel || KEY_OPTIONS[config.music.keyIndex]?.label || null,
+      ]
+        .filter(Boolean)
+        .join('  |  ');
 
   const labTabsRow = (
     <nav
@@ -712,13 +724,15 @@ export function LabModal({
             type="button"
             role="tab"
             id={`lab-tab-${tab.id}`}
+            tabIndex={selected ? 0 : -1}
             aria-selected={selected}
             aria-controls={`lab-panel-${tab.id}`}
             onClick={() => {
               postNativeHaptic('tick');
               setActiveTab(tab.id);
             }}
-            className={`sone-tactile appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-[11px] uppercase tracking-[0.11em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] -mb-px ${
+            onKeyDown={(e) => handleTabKeyDown(e, tab.id)}
+            className={`sone-tactile appearance-none relative inline-flex items-center gap-1.5 py-2.5 px-0.5 bg-transparent border-0 border-b-2 font-mono-tech text-xs uppercase tracking-[0.08em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] -mb-px ${
               selected
                 ? 'border-[var(--accent)] text-[var(--accent)] font-bold'
                 : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
@@ -727,7 +741,7 @@ export function LabModal({
             <span>{tab.label}</span>
             {tab.badge ? (
               <span
-                className={`font-mono-tech text-[10px] normal-case tracking-normal px-1 py-px rounded-[2px] border ${
+                className={`font-mono-tech text-xs normal-case tracking-normal px-1 py-px rounded-[2px] border ${
                   selected
                     ? 'border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)]'
                     : 'border-[var(--rule)] text-[var(--ink-faint)]'
@@ -753,8 +767,8 @@ export function LabModal({
           >
             The Lab
           </h2>
-          <p className="font-display italic text-[13.5px] leading-snug text-[var(--ink-muted)] m-0 mt-0.5 truncate">
-            Acoustic tuning, textures &amp; saved mixes
+          <p className="font-mono-tech text-xs leading-snug text-[var(--ink-muted)] m-0 mt-1 truncate">
+            {liveReadout}
           </p>
         </div>
       </div>
@@ -765,7 +779,7 @@ export function LabModal({
             type="button"
             onClick={onResetCurrentMode}
             title={`Reset ${MODE_META[config.mode].name} mode to factory defaults`}
-            className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+            className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
           >
             Reset {MODE_META[config.mode].name}
           </button>
@@ -794,14 +808,14 @@ export function LabModal({
       <div className="flex items-center gap-3 min-w-0">
         <LabFlaskGlyph isPlaying={isPlaying} active size={21} />
         <div className="flex flex-col min-w-0">
-          <h2
+          <DialogTitle
             id="lab-modal-title"
             className="ink-multiply font-display text-[22px] sm:text-[24px] font-normal leading-none text-[var(--ink)] m-0"
           >
             The Lab
-          </h2>
-          <p className="font-display italic text-[13px] sm:text-[13.5px] leading-snug text-[var(--ink-muted)] m-0 mt-0.5 truncate">
-            Acoustic tuning, textures &amp; saved mixes
+          </DialogTitle>
+          <p className="font-mono-tech text-xs leading-snug text-[var(--ink-muted)] m-0 mt-1 truncate">
+            {liveReadout}
           </p>
         </div>
       </div>
@@ -812,7 +826,7 @@ export function LabModal({
           onClick={onTogglePlay}
           aria-label={isPlaying ? 'Pause live audio' : 'Play live audio'}
           aria-pressed={isPlaying}
-          className={`appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-[11px] uppercase tracking-[0.06em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+          className={`sone-tactile appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-xs uppercase tracking-[0.06em] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
             isPlaying
               ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
               : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -831,15 +845,13 @@ export function LabModal({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => onOpenChange(false)}
+        <DialogClose
           aria-label="Close The Lab"
           title="Close (Esc)"
-          className="appearance-none inline-flex items-center justify-center h-8 w-8 rounded-[2px] border border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+          className="appearance-none inline-flex items-center justify-center h-8 w-8 px-0 rounded-[2px] border border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer transition-colors"
         >
           <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+        </DialogClose>
       </div>
     </header>
   );
@@ -860,7 +872,7 @@ export function LabModal({
           type="button"
           onClick={onResetCurrentMode}
           title={`Reset ${MODE_META[config.mode].name} mode to factory defaults`}
-          className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-[10.5px] text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap shrink-0"
+          className="appearance-none bg-transparent border-0 px-1 py-1 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap shrink-0"
         >
           Reset {MODE_META[config.mode].name}
         </button>
@@ -889,7 +901,7 @@ export function LabModal({
             <div className="flex flex-col gap-4">
               {/* Top Sanctuary Pin Summary Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[2px] border border-[var(--rule)]/80 bg-[var(--paper-elevated)]">
-                <div className="flex flex-wrap items-center gap-2 font-mono-tech text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 font-mono-tech text-xs">
                   <span className="text-[var(--ink-muted)]">
                     Pinned (max 3 slots):
                   </span>
@@ -908,7 +920,7 @@ export function LabModal({
                             onClick={() => handleUnpin(key)}
                             aria-label={`Unpin ${meta.label} from main strip`}
                             title={`Unpin ${meta.label}`}
-                            className="appearance-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)] hover:border-[var(--accent)] text-[10.5px] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+                            className="appearance-none inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)] hover:border-[var(--accent)] text-xs cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
                           >
                             <span>{meta.shortLabel}</span>
                             <X
@@ -926,7 +938,7 @@ export function LabModal({
                   type="button"
                   onClick={handleResetPins}
                   disabled={isDefaultPins}
-                  className="appearance-none bg-transparent border-0 p-0 font-mono-tech text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink)] disabled:opacity-40 disabled:cursor-default cursor-pointer underline-offset-4 hover:underline transition-colors"
+                  className="appearance-none bg-transparent border-0 p-0 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] disabled:opacity-40 disabled:cursor-default cursor-pointer underline-offset-4 hover:underline transition-colors"
                 >
                   Reset defaults
                 </button>
@@ -936,7 +948,7 @@ export function LabModal({
               {onNoiseMeanderChange ? (
                 <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]/70">
                   <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.09em] text-[var(--ink)]">
+                    <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.09em] text-[var(--ink)]">
                       Meander
                     </span>
                     <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
@@ -987,7 +999,7 @@ export function LabModal({
                             onResetPerSoundSculpt(sculptKey);
                           }}
                           disabled={isBalanced}
-                          className="appearance-none bg-transparent border-0 p-0 font-mono-tech text-[11px] text-[var(--ink-faint)] hover:text-[var(--ink)] disabled:opacity-40 disabled:cursor-default cursor-pointer underline-offset-4 hover:underline transition-colors"
+                          className="appearance-none bg-transparent border-0 p-0 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] disabled:opacity-40 disabled:cursor-default cursor-pointer underline-offset-4 hover:underline transition-colors"
                         >
                           Reset
                         </button>
@@ -1004,7 +1016,7 @@ export function LabModal({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
                       <div className="flex flex-col gap-1">
-                        <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                        <div className="flex items-baseline justify-between font-mono-tech text-xs">
                           <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                             Tone
                           </span>
@@ -1022,14 +1034,14 @@ export function LabModal({
                           }
                           ariaLabel={`${sMeta.label} tone from Deep to Bright`}
                         />
-                        <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                        <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
                           <span>Deep</span>
                           <span>Bright</span>
                         </div>
                       </div>
 
                       <div className="flex flex-col gap-1">
-                        <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                        <div className="flex items-baseline justify-between font-mono-tech text-xs">
                           <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                             Motion
                           </span>
@@ -1047,7 +1059,7 @@ export function LabModal({
                           }
                           ariaLabel={`${sMeta.label} motion from Still to Drift`}
                         />
-                        <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                        <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
                           <span>Still</span>
                           <span>Drift</span>
                         </div>
@@ -1093,7 +1105,7 @@ export function LabModal({
                         aria-pressed={isSculptOpen}
                         aria-label={`Sculpt ${meta.label} tone and motion`}
                         title={`Sculpt ${meta.label} tone & motion`}
-                        className={`appearance-none absolute top-1.5 left-1.5 inline-flex items-center justify-center w-[20px] h-[20px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                        className={`appearance-none absolute top-1.5 left-1.5 inline-flex items-center justify-center w-[24px] h-[24px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors before:content-[''] before:absolute before:-inset-1.5 ${
                           isSculptOpen
                             ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
                             : 'border-transparent bg-transparent text-[var(--ink-faint)] hover:border-[var(--rule)] hover:text-[var(--ink)]'
@@ -1129,7 +1141,7 @@ export function LabModal({
                               ? 'Max 3 pinned — unpin one first'
                               : 'Pin to main strip'
                         }
-                        className={`appearance-none absolute top-1.5 right-1.5 inline-flex items-center justify-center w-[20px] h-[20px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                        className={`appearance-none absolute top-1.5 right-1.5 inline-flex items-center justify-center w-[24px] h-[24px] rounded-[2px] border cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors before:content-[''] before:absolute before:-inset-1.5 ${
                           isPinned
                             ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)]'
                             : 'border-transparent bg-transparent text-[var(--ink-faint)] hover:border-[var(--rule)] hover:text-[var(--ink)]'
@@ -1152,7 +1164,7 @@ export function LabModal({
                       >
                         <AtmosphereIcon kind={key} active={active} />
                         <span
-                          className={`font-mono-tech text-[11.5px] leading-tight transition-colors ${
+                          className={`font-mono-tech text-xs leading-tight transition-colors ${
                             active
                               ? 'text-[var(--accent)] font-bold'
                               : 'text-[var(--ink)]'
@@ -1172,8 +1184,7 @@ export function LabModal({
                           onChange={(next) => onNoiseChange({ [key]: next })}
                           ariaLabel={`${meta.label} volume`}
                         />
-                        <div className="flex items-center justify-between font-mono-tech text-[9.5px] leading-none text-[var(--ink-faint)]">
-                          <span className="truncate pr-1">{meta.cue.split(' ')[0]}</span>
+                        <div className="flex items-center justify-end font-mono-tech text-xs leading-none text-[var(--ink-faint)]">
                           <span
                             className={
                               active ? 'text-[var(--accent)] font-bold' : ''
@@ -1188,12 +1199,12 @@ export function LabModal({
                 })}
               </div>
 
-              {/* Global Atmosphere Master Warmth & Motion Strip */}
+              {/* Global Atmosphere Tone & Motion Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 px-3.5 py-2.5 rounded-[2px] border border-[var(--rule)]/80 bg-[var(--paper-elevated)]">
                 <div className="flex flex-col gap-1">
-                  <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                  <div className="flex items-baseline justify-between font-mono-tech text-xs">
                     <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                      Master Warmth
+                      Atmosphere Tone
                     </span>
                     <span className="font-bold text-[var(--ink)]">
                       {Math.round(noiseTone.warmth * 100)}%
@@ -1205,18 +1216,18 @@ export function LabModal({
                     max={1}
                     step={0.01}
                     onChange={onNoiseWarmthChange}
-                    ariaLabel="Master atmosphere warmth from Deep to Bright"
+                    ariaLabel="Atmosphere tone from Deep to Bright"
                   />
-                  <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                  <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
                     <span>Deep</span>
                     <span>Bright</span>
                   </div>
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                  <div className="flex items-baseline justify-between font-mono-tech text-xs">
                     <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                      Master Motion
+                      Atmosphere Motion
                     </span>
                     <span className="font-bold text-[var(--ink)]">
                       {Math.round(noiseTone.motion * 100)}%
@@ -1230,7 +1241,7 @@ export function LabModal({
                     onChange={onNoiseMotionChange}
                     ariaLabel="Master atmosphere motion from Still to Drift"
                   />
-                  <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                  <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
                     <span>Still</span>
                     <span>Drift</span>
                   </div>
@@ -1245,7 +1256,7 @@ export function LabModal({
               {isPureMode ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[2px] border border-[var(--accent)]/50 bg-[var(--accent-wash)]">
                   <div className="flex flex-col gap-0.5">
-                    <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.09em] text-[var(--accent)]">
+                    <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.09em] text-[var(--accent)]">
                       Silenced in Pure mode
                     </span>
                     <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
@@ -1255,7 +1266,7 @@ export function LabModal({
                   <button
                     type="button"
                     onClick={() => onSelectMode('relax')}
-                    className="appearance-none h-7 px-2.5 rounded-[2px] border border-[var(--accent)] bg-[var(--paper)] font-mono-tech text-[11px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+                    className="appearance-none h-7 px-2.5 rounded-[2px] border border-[var(--accent)] bg-[var(--paper)] font-mono-tech text-xs text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
                   >
                     Switch to Drift
                   </button>
@@ -1263,13 +1274,14 @@ export function LabModal({
               ) : null}
 
               <div
+                aria-disabled={isPureMode}
                 className={`flex flex-col gap-4 transition-opacity ${
-                  isPureMode ? 'opacity-55' : 'opacity-100'
+                  isPureMode ? 'opacity-45 pointer-events-none select-none' : 'opacity-100'
                 }`}
               >
               {/* Slim Soundscape Blend Bar (Ambient <-> Lo-Fi) */}
               <div className="flex flex-col gap-1.5 px-3.5 py-2.5 rounded-[2px] border border-[var(--rule)] bg-[var(--paper-elevated)]">
-                <div className="flex items-baseline justify-between gap-2 font-mono-tech text-[11px]">
+                <div className="flex items-baseline justify-between gap-2 font-mono-tech text-xs">
                   <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                     Soundscape Blend
                   </span>
@@ -1285,7 +1297,7 @@ export function LabModal({
                   onChange={onSoundscapeBalanceChange}
                   ariaLabel="Soundscape blend from Ambient to Lo-Fi"
                 />
-                <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
                   <span>Ambient</span>
                   <span>Lo-Fi</span>
                 </div>
@@ -1315,7 +1327,7 @@ export function LabModal({
                         type="button"
                         aria-pressed={active}
                         onClick={() => onMusicChange({ palette: opt.value })}
-                        className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                        className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                           active
                             ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                             : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -1338,13 +1350,13 @@ export function LabModal({
                   </span>
                   {isLofiMuted ? (
                     <div className="flex items-center gap-2">
-                      <span className="font-mono-tech text-[10.5px] text-[var(--ink-faint)]">
+                      <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                         Muted at 100% Ambient
                       </span>
                       <button
                         type="button"
                         onClick={() => onSoundscapeBalanceChange(0.55)}
-                        className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--accent)] bg-[var(--accent-wash)] font-mono-tech text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+                        className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--accent)] bg-[var(--accent-wash)] font-mono-tech text-xs text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
                       >
                         Blend in Lo-Fi
                       </button>
@@ -1360,7 +1372,7 @@ export function LabModal({
                   {/* Clean Drums Toggle (no redundant ON/DRUMLESS pill badge) */}
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex flex-col gap-0.5">
-                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink)]">
+                      <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink)]">
                         Drums
                       </span>
                       <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
@@ -1383,11 +1395,11 @@ export function LabModal({
                       }`}
                     >
                       <div className="flex items-baseline justify-between gap-2">
-                        <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                           Groove Pocket
                         </span>
                         {!config.music.drumsEnabled ? (
-                          <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                          <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                             Drums off
                           </span>
                         ) : null}
@@ -1403,7 +1415,7 @@ export function LabModal({
                               onClick={() =>
                                 onMusicChange({ lofiGroove: opt.value })
                               }
-                              className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                              className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                                   : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -1417,7 +1429,7 @@ export function LabModal({
                     </div>
 
                     <div className="flex flex-col gap-2">
-                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Keys Timbre
                       </span>
                       <div className="flex flex-wrap gap-1.5">
@@ -1431,7 +1443,7 @@ export function LabModal({
                               onClick={() =>
                                 onMusicChange({ lofiTimbre: opt.value })
                               }
-                              className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                              className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                                   : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -1447,7 +1459,7 @@ export function LabModal({
 
                   {/* Tempo (BPM 60 - 96) */}
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                    <div className="flex items-baseline justify-between font-mono-tech text-xs">
                       <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Tempo
                       </span>
@@ -1463,7 +1475,7 @@ export function LabModal({
                       onChange={(bpm) => onMusicChange({ bpm })}
                       ariaLabel="Tempo BPM"
                     />
-                    <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                    <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
                       <span>60</span>
                       <span>96</span>
                     </div>
@@ -1482,13 +1494,13 @@ export function LabModal({
                   </span>
                   {isAmbientMuted ? (
                     <div className="flex items-center gap-2">
-                      <span className="font-mono-tech text-[10.5px] text-[var(--ink-faint)]">
+                      <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                         Muted at 100% Lo-Fi
                       </span>
                       <button
                         type="button"
                         onClick={() => onSoundscapeBalanceChange(0.45)}
-                        className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--accent)] bg-[var(--accent-wash)] font-mono-tech text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
+                        className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--accent)] bg-[var(--accent-wash)] font-mono-tech text-xs text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors"
                       >
                         Blend in Ambient
                       </button>
@@ -1501,7 +1513,7 @@ export function LabModal({
                     isAmbientMuted ? 'opacity-65' : 'opacity-100'
                   }`}
                 >
-                  <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                  <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                     Ambient Texture
                   </span>
                   <div className="flex flex-wrap gap-1.5">
@@ -1515,7 +1527,7 @@ export function LabModal({
                           onClick={() =>
                             onMusicChange({ ambientChapter: opt.value })
                           }
-                          className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                          className={`appearance-none px-2.5 py-1.5 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                               : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -1541,7 +1553,7 @@ export function LabModal({
                 {/* Melody Toggle */}
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex flex-col gap-0.5">
-                    <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink)]">
+                    <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink)]">
                       Melody
                     </span>
                     <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
@@ -1558,9 +1570,9 @@ export function LabModal({
                 {/* Warmth/Brightness, Musical Key & Music Volume */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                    <div className="flex items-baseline justify-between font-mono-tech text-xs">
                       <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                        Warmth / Brightness
+                        Music Tone
                       </span>
                       <span className="font-bold text-[var(--ink)]">
                         {Math.round(config.music.brightness * 100)}%
@@ -1572,16 +1584,16 @@ export function LabModal({
                       max={1}
                       step={0.01}
                       onChange={(brightness) => onMusicChange({ brightness })}
-                      ariaLabel="Warmth and Brightness"
+                      ariaLabel="Music Tone from Dark Warm to Open Air"
                     />
-                    <div className="flex justify-between font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                    <div className="flex justify-between font-mono-tech text-xs text-[var(--ink-faint)]">
                       <span>Dark Warm</span>
                       <span>Open Air</span>
                     </div>
                   </div>
 
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                    <div className="flex items-baseline justify-between font-mono-tech text-xs">
                       <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Music Volume
                       </span>
@@ -1600,7 +1612,7 @@ export function LabModal({
                   </div>
 
                   <div className="sm:col-span-2 flex flex-col gap-2">
-                    <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                    <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                       Musical Key
                     </span>
                     <div className="grid grid-cols-4 gap-1.5">
@@ -1614,7 +1626,7 @@ export function LabModal({
                             onClick={() =>
                               onMusicChange({ keyIndex: opt.index })
                             }
-                            className={`appearance-none py-1.5 px-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                            className={`appearance-none py-1.5 px-1 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                               active
                                 ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                                 : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -1638,7 +1650,7 @@ export function LabModal({
               {isPureMode ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[2px] border border-[var(--accent)]/50 bg-[var(--accent-wash)]">
                   <div className="flex flex-col gap-0.5">
-                    <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.09em] text-[var(--accent)]">
+                    <span className="font-mono-tech text-xs font-bold uppercase tracking-[0.09em] text-[var(--accent)]">
                       Silenced in Pure mode
                     </span>
                     <span className="font-display italic text-[13.5px] text-[var(--ink-muted)]">
@@ -1648,7 +1660,7 @@ export function LabModal({
                   <button
                     type="button"
                     onClick={() => onSelectMode('relax')}
-                    className="appearance-none h-7 px-2.5 rounded-[2px] border border-[var(--accent)] bg-[var(--paper)] font-mono-tech text-[11px] text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+                    className="appearance-none h-7 px-2.5 rounded-[2px] border border-[var(--accent)] bg-[var(--paper)] font-mono-tech text-xs text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--paper)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
                   >
                     Switch to Drift
                   </button>
@@ -1656,8 +1668,9 @@ export function LabModal({
               ) : null}
 
               <div
+                aria-disabled={isPureMode}
                 className={`flex flex-col gap-4 transition-opacity ${
-                  isPureMode ? 'opacity-55' : 'opacity-100'
+                  isPureMode ? 'opacity-45 pointer-events-none select-none' : 'opacity-100'
                 }`}
               >
               {/* Binaural Beats / Speaker Pulse Section */}
@@ -1672,7 +1685,7 @@ export function LabModal({
                         ? 'Isochronic Pulse'
                         : 'Binaural Tone'}
                     </span>
-                    <span className="font-mono-tech text-[10.5px] text-[var(--ink-muted)]">
+                    <span className="font-mono-tech text-xs text-[var(--ink-muted)]">
                       {telemetry.activeDeliveryMode === 'isochronic'
                         ? `${telemetry.activeBeatHz.toFixed(1)} Hz gentle pulse (${Math.round(telemetry.activeCarrierHz)} Hz)`
                         : `L ${displayLeftHz.toFixed(1)} Hz ↔ R ${displayRightHz.toFixed(1)} Hz`}
@@ -1690,56 +1703,35 @@ export function LabModal({
                     config.binaural.enabled ? 'opacity-100' : 'opacity-45'
                   }`}
                 >
-                  {/* Side-by-side Tone vs Music Balance (dial Tone down so Music shines!) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
-                        <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                          Tone Volume
-                        </span>
-                        <span className="font-bold text-[var(--ink)]">
-                          {Math.round(config.binaural.volume * 100)}%
-                        </span>
-                      </div>
-                      <InkRange
-                        value={config.binaural.volume}
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        disabled={!config.binaural.enabled}
-                        onChange={(volume) => onBinauralChange({ volume })}
-                        ariaLabel="Tone Volume"
-                      />
+                  {/* Tone Volume */}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-baseline justify-between font-mono-tech text-xs">
+                      <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        Tone Volume
+                      </span>
+                      <span className="font-bold text-[var(--ink)]">
+                        {Math.round(config.binaural.volume * 100)}%
+                      </span>
                     </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
-                        <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                          Music Volume
-                        </span>
-                        <span className="font-bold text-[var(--ink)]">
-                          {Math.round(config.music.volume * 100)}%
-                        </span>
-                      </div>
-                      <InkRange
-                        value={config.music.volume}
-                        min={0}
-                        max={1}
-                        step={0.01}
-                        onChange={(volume) => onMusicChange({ volume })}
-                        ariaLabel="Music Volume"
-                      />
-                    </div>
+                    <InkRange
+                      value={config.binaural.volume}
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      disabled={!config.binaural.enabled}
+                      onChange={(volume) => onBinauralChange({ volume })}
+                      ariaLabel="Tone Volume"
+                    />
                   </div>
 
                   {/* Beat Frequency 1 - 45 Hz */}
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono-tech text-xs">
                       <div className="flex items-center gap-2">
                         <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
-                          Focus Speed
+                          Beat Rate
                         </span>
-                        <span className="px-1.5 py-px rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)] text-[10px] font-bold">
+                        <span className="px-1.5 py-px rounded-[2px] border border-[var(--accent)]/40 bg-[var(--accent-wash)] text-[var(--accent)] text-xs font-bold">
                           {bandInfo.label}
                         </span>
                       </div>
@@ -1761,10 +1753,10 @@ export function LabModal({
                   {/* Delivery (Headphones vs Speakers) */}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <div className="flex flex-col">
-                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Delivery
                       </span>
-                      <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                      <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                         {telemetry.activeDeliveryMode === 'isochronic'
                           ? 'Pulse works on speakers'
                           : 'Stereo tone requires headphones'}
@@ -1783,7 +1775,7 @@ export function LabModal({
                             onClick={() =>
                               onBinauralChange({ deliveryMode: opt.value })
                             }
-                            className={`sone-tactile appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer disabled:cursor-not-allowed outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                            className={`sone-tactile appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer disabled:cursor-not-allowed outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                               active
                                 ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                                 : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -1799,7 +1791,7 @@ export function LabModal({
                   {/* Tone Feel + Match Music Key */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-center">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Tone Feel
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -1814,7 +1806,7 @@ export function LabModal({
                               onClick={() =>
                                 onBinauralChange({ toneStyle: opt.value })
                               }
-                              className={`appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-[11px] leading-none cursor-pointer disabled:cursor-not-allowed outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
+                              className={`appearance-none px-2.5 py-1 rounded-[2px] border font-mono-tech text-xs leading-none cursor-pointer disabled:cursor-not-allowed outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors ${
                                 active
                                   ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--paper)] font-bold'
                                   : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -1829,10 +1821,10 @@ export function LabModal({
 
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-col">
-                        <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                        <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                           Match Music Key
                         </span>
-                        <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                        <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                           {config.binaural.harmonicLock
                             ? 'Tuned to active chords'
                             : 'Manual base pitch'}
@@ -1840,6 +1832,7 @@ export function LabModal({
                       </div>
                       <InkSwitch
                         checked={config.binaural.harmonicLock}
+                        disabled={!config.binaural.enabled}
                         onChange={(harmonicLock) =>
                           onBinauralChange({ harmonicLock })
                         }
@@ -1851,7 +1844,7 @@ export function LabModal({
                   {/* Manual Base Pitch Slider (when unlocked) */}
                   {!config.binaural.harmonicLock ? (
                     <div className="flex flex-col gap-1.5">
-                      <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                      <div className="flex items-baseline justify-between font-mono-tech text-xs">
                         <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                           Base Pitch
                         </span>
@@ -1902,7 +1895,7 @@ export function LabModal({
                   }`}
                 >
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                    <div className="flex items-baseline justify-between font-mono-tech text-xs">
                       <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Pulse Speed
                       </span>
@@ -1922,7 +1915,7 @@ export function LabModal({
                   </div>
 
                   <div className="flex flex-col gap-1.5">
-                    <div className="flex items-baseline justify-between font-mono-tech text-[11px]">
+                    <div className="flex items-baseline justify-between font-mono-tech text-xs">
                       <span className="uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Strength
                       </span>
@@ -1943,7 +1936,7 @@ export function LabModal({
 
                   <div className="sm:col-span-2 flex items-center justify-between gap-3 pt-0.5">
                     <div className="flex flex-col">
-                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Stereo Sway
                       </span>
                       <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
@@ -1952,6 +1945,7 @@ export function LabModal({
                     </div>
                     <InkSwitch
                       checked={config.neural.spatialMotion}
+                      disabled={!config.neural.enabled}
                       onChange={(spatialMotion) =>
                         onNeuralChange({ spatialMotion })
                       }
@@ -1961,7 +1955,7 @@ export function LabModal({
 
                   <div className="sm:col-span-2 flex items-center justify-between gap-3 pt-0.5">
                     <div className="flex flex-col">
-                      <span className="font-mono-tech text-[11px] uppercase tracking-[0.09em] text-[var(--ink-muted)]">
+                      <span className="font-mono-tech text-xs uppercase tracking-[0.09em] text-[var(--ink-muted)]">
                         Rhythm-Locked Pulse
                       </span>
                       <span className="font-display italic text-[13px] text-[var(--ink-muted)]">
@@ -1970,6 +1964,7 @@ export function LabModal({
                     </div>
                     <InkSwitch
                       checked={Boolean(config.neural.rhythmLock)}
+                      disabled={!config.neural.enabled}
                       onChange={(rhythmLock) =>
                         onNeuralChange({ rhythmLock })
                       }
@@ -1999,7 +1994,7 @@ export function LabModal({
           >
             {inlinePage ? (
               <div className="flex items-baseline justify-between gap-2">
-                <span className="font-mono-tech text-[11px] uppercase tracking-[0.11em] text-[var(--ink-muted)]">
+                <span className="font-mono-tech text-xs uppercase tracking-[0.08em] text-[var(--ink-muted)]">
                   Saved Mixes ({presets.length})
                 </span>
               </div>
@@ -2024,7 +2019,7 @@ export function LabModal({
                 <button
                   type="submit"
                   disabled={savingMix}
-                  className="appearance-none h-9 px-3.5 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-[11px] text-[var(--paper)] hover:opacity-90 disabled:opacity-50 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-opacity whitespace-nowrap"
+                  className="appearance-none h-9 px-3.5 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-xs text-[var(--paper)] hover:opacity-90 disabled:opacity-50 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-opacity whitespace-nowrap"
                 >
                   Save Mix
                 </button>
@@ -2053,14 +2048,14 @@ export function LabModal({
                         <span className="font-mono-tech text-xs font-bold text-[var(--ink)] truncate">
                           {preset.name}
                         </span>
-                        <span className="font-mono-tech text-[10px] uppercase tracking-[0.06em] text-[var(--ink-faint)]">
+                        <span className="font-mono-tech text-xs uppercase tracking-[0.06em] text-[var(--ink-faint)]">
                           {modeName}
                         </span>
-                        <span className="font-mono-tech text-[10px] text-[var(--ink-faint)]">
+                        <span className="font-mono-tech text-xs text-[var(--ink-faint)]">
                           {keyShort}
                         </span>
                         {isDrumless ? (
-                          <span className="font-mono-tech text-[10px] text-[var(--accent)]">
+                          <span className="font-mono-tech text-xs text-[var(--accent)]">
                             Drumless
                           </span>
                         ) : null}
@@ -2073,7 +2068,7 @@ export function LabModal({
                             onTriggerFoley?.('mode');
                             onLoadPreset(preset.config, preset.name);
                           }}
-                          className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--rule)] bg-transparent font-mono-tech text-[10.5px] text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer transition-colors"
+                          className="appearance-none h-6 px-2 rounded-[2px] border border-[var(--rule)] bg-transparent font-mono-tech text-xs text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)] cursor-pointer transition-colors"
                         >
                           Load
                         </button>
@@ -2090,7 +2085,7 @@ export function LabModal({
                           aria-pressed={preset.favorite}
                           className={`appearance-none inline-flex items-center justify-center h-6 w-6 rounded-[2px] border bg-transparent cursor-pointer transition-colors ${
                             preset.favorite
-                              ? 'border-[var(--rust)]/50 text-[var(--rust)]'
+                              ? 'border-[var(--accent)]/50 text-[var(--accent)]'
                               : 'border-transparent text-[var(--ink-faint)] hover:text-[var(--ink)]'
                           }`}
                         >
@@ -2131,7 +2126,7 @@ export function LabModal({
               type="button"
               onClick={() => setMixesOpen((prev) => !prev)}
               aria-expanded={mixesOpen}
-              className="appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border border-[var(--rule)] bg-transparent font-mono-tech text-[11px] text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
+              className="appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border border-[var(--rule)] bg-transparent font-mono-tech text-xs text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap"
             >
               <span>Saved ({presets.length})</span>
               {mixesOpen ? (
@@ -2159,7 +2154,7 @@ export function LabModal({
               <button
                 type="submit"
                 disabled={savingMix}
-                className="appearance-none h-8 px-3 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-[11px] text-[var(--paper)] hover:opacity-90 disabled:opacity-50 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-opacity whitespace-nowrap"
+                className="appearance-none h-8 px-3 rounded-[2px] border border-[var(--accent)] bg-[var(--accent)] font-mono-tech text-xs text-[var(--paper)] hover:opacity-90 disabled:opacity-50 cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-opacity whitespace-nowrap"
               >
                 Save Mix
               </button>
@@ -2169,7 +2164,7 @@ export function LabModal({
               type="button"
               onClick={onShareUrl}
               aria-label="Copy shareable mix URL"
-              className={`appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-[11px] cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap ${
+              className={`appearance-none inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[2px] border font-mono-tech text-xs cursor-pointer outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] transition-colors whitespace-nowrap ${
                 shareCopied
                   ? 'border-[var(--accent)] bg-[var(--accent-wash)] text-[var(--accent)]'
                   : 'border-[var(--rule)] bg-transparent text-[var(--ink-muted)] hover:border-[var(--ink)] hover:text-[var(--ink)]'
@@ -2203,31 +2198,15 @@ export function LabModal({
     );
   }
 
-  const modalContent = (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3"
-      style={{
-        backgroundColor: 'rgba(22, 24, 29, 0.36)',
-        backdropFilter: 'blur(3px)',
-        WebkitBackdropFilter: 'blur(3px)',
-      }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          onOpenChange(false);
-        }
-      }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="lab-modal-title"
-        className="w-full max-w-[760px] max-h-[82dvh] sm:max-h-[min(86vh,760px)] flex flex-col rounded-[3px] border border-[var(--rule-strong)] text-[var(--ink)] overflow-hidden"
-        style={{ backgroundColor: 'var(--paper)' }}
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogBackdrop />
+      <DialogContent
+        aria-label="The Lab"
+        className="!bg-[var(--paper-elevated)] !border-[var(--ink)] !shadow-none !w-[min(47.5rem,calc(100%-1.5rem))] !max-h-[min(86dvh,760px)] flex flex-col overflow-hidden"
       >
         {labCore}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
-
-  return createPortal(modalContent, document.body);
 }

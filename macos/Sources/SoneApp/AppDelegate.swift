@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let state = SoneState()
     private var engine: SoneWebEngine!
     private var windowController: SoneWindowController!
@@ -12,7 +12,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyManager: GlobalHotkeyManager!
     private var nowPlaying: NowPlayingController!
 
+    private var pendingURLs: [URL] = []
     private var wasPlayingBeforeCall = false
+
+    // Live-synced menu items
+    private var appMenu: NSMenu?
+    private var playMenu: NSMenu?
+    private var autoPauseMenuItem: NSMenuItem?
+    private var launchAtLoginMenuItem: NSMenuItem?
+    private var playPauseMenuItem: NSMenuItem?
+    private var nextVariationMenuItem: NSMenuItem?
+    private var modeMenuItems: [SoneMode: NSMenuItem] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -21,14 +31,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine = SoneWebEngine(state: state, webRootURL: webRoot)
         routeMonitor.start()
         engine.setAudioOutputRoute(routeMonitor.currentRoute)
-        routeMonitor.onRouteChanged = { [weak engine] route in
-            engine?.setAudioOutputRoute(route)
+        routeMonitor.onRouteChanged = { [weak self] previousRoute, newRoute in
+            guard let self else { return }
+            self.engine.setAudioOutputRoute(newRoute)
+            // Respect Mac headphone-unplug convention: pause when headphones disconnect to built-in speakers
+            if previousRoute == "headphones" && newRoute == "laptop" && self.state.isPlaying {
+                self.engine.pause(silent: true)
+            }
         }
 
         windowController = SoneWindowController(
             webView: engine.webView,
             paperBase: state.paperBase
         )
+
+        engine.onFirstPaint = { [weak self] in
+            self?.windowController.revealWebView()
+        }
 
         windowController.onVisibilityChanged = { [weak engine] hidden in
             engine?.setHostHidden(hidden)
@@ -39,6 +58,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             engine: engine,
             onOpenWindow: { [weak self] in self?.windowController.showAndFocus() },
             onOpenLab: { [weak self] in self?.engine.openLab() },
+            onOpenSettings: { [weak self] in
+                self?.windowController.showAndFocus()
+                self?.engine.openSettings()
+            },
             onQuit: { NSApp.terminate(nil) }
         )
 
@@ -46,15 +69,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         engine.onStateUpdated = { [weak self] in
             guard let self else { return }
+            // Clear stale call-pause state if the user manually resumed playback
+            if self.state.isPlaying && self.state.pausedForCall {
+                self.state.pausedForCall = false
+                self.wasPlayingBeforeCall = false
+            }
             self.windowController.updatePaperColor(self.state.paperBase)
             self.statusBarController.refreshAppearance()
             self.nowPlaying.syncMetadata()
         }
 
-        // Global hotkey: ⌥⌘Space toggles Play/Pause from anywhere
+        // Global hotkey: ⌃⌥Space toggles Play/Pause from anywhere
         hotkeyManager = GlobalHotkeyManager()
         hotkeyManager.registerTogglePlay { [weak self] in
-            self?.engine.togglePlay()
+            self?.engine.togglePlay(silent: true)
         }
 
         // CoreAudio microphone watcher: auto-pause during Zoom/Meet/Slack calls
@@ -65,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if self.state.autoPauseOnCalls && self.state.isPlaying {
                     self.wasPlayingBeforeCall = true
                     self.state.pausedForCall = true
-                    self.engine.pause()
+                    self.engine.pause(silent: true)
                     self.statusBarController.refreshAppearance()
                 }
             } else {
@@ -73,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.wasPlayingBeforeCall = false
                     self.state.pausedForCall = false
                     if self.state.autoPauseOnCalls && !self.state.isPlaying {
-                        self.engine.play()
+                        self.engine.play(silent: true)
                     }
                     self.statusBarController.refreshAppearance()
                 } else if self.state.pausedForCall {
@@ -86,11 +114,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         buildMainMenu()
         windowController.showAndFocus()
+        for url in pendingURLs { handleDeepLink(url) }
+        pendingURLs.removeAll()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         windowController.showAndFocus()
         return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard engine != nil, windowController != nil else {
+            pendingURLs.append(contentsOf: urls)
+            return
+        }
+        for url in urls {
+            handleDeepLink(url)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -99,6 +139,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         routeMonitor.stop()
         hotkeyManager?.unregister()
         engine?.shutdown()
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "sone" else { return }
+        let host = (url.host ?? "").lowercased()
+        let pathParts = url.pathComponents
+            .filter { $0 != "/" }
+            .map { $0.lowercased() }
+
+        switch host {
+        case "play":
+            engine.play(silent: true)
+        case "pause":
+            engine.pause(silent: true)
+        case "toggle":
+            engine.togglePlay(silent: true)
+        case "next":
+            engine.nextVariation(silent: true)
+        case "lab":
+            windowController.showAndFocus()
+            engine.openLab()
+        case "settings":
+            windowController.showAndFocus()
+            engine.openSettings()
+        case "mode":
+            if let token = pathParts.first, let mode = resolveModeToken(token) {
+                engine.setMode(mode, silent: true)
+                if !state.isPlaying {
+                    engine.play(silent: true)
+                }
+            }
+        default:
+            if let mode = resolveModeToken(host) {
+                engine.setMode(mode, silent: true)
+                if !state.isPlaying {
+                    engine.play(silent: true)
+                }
+            } else {
+                windowController.showAndFocus()
+            }
+        }
+    }
+
+    private func resolveModeToken(_ token: String) -> SoneMode? {
+        switch token {
+        case "pure": return .pure
+        case "relax", "drift": return .relax
+        case "focus", "steady": return .focus
+        case "adhd-beta", "pulse", "beta": return .adhdBeta
+        case "adhd-gamma", "lucid", "gamma": return .adhdGamma
+        default: return nil
+        }
     }
 
     private func resolveWebRootURL() -> URL {
@@ -129,10 +221,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu(title: "Sone")
+        appMenu.delegate = self
+        self.appMenu = appMenu
         appMenu.addItem(withTitle: "About Sone", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
 
-        let labItem = NSMenuItem(title: "Open The Lab", action: #selector(menuOpenLab), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+
+        let labItem = NSMenuItem(title: "Open The Lab", action: #selector(menuOpenLab), keyEquivalent: "l")
         labItem.target = self
         appMenu.addItem(labItem)
 
@@ -142,11 +240,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         callItem.target = self
         callItem.state = state.autoPauseOnCalls ? .on : .off
         appMenu.addItem(callItem)
+        self.autoPauseMenuItem = callItem
 
         let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(menuToggleLaunchAtLogin(_:)), keyEquivalent: "")
         loginItem.target = self
         loginItem.state = state.launchAtLogin ? .on : .off
         appMenu.addItem(loginItem)
+        self.launchAtLoginMenuItem = loginItem
 
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Sone", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -161,16 +261,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let playMenuItem = NSMenuItem()
         mainMenu.addItem(playMenuItem)
         let playMenu = NSMenu(title: "Playback")
+        playMenu.delegate = self
+        playMenu.autoenablesItems = false
+        self.playMenu = playMenu
 
-        let toggleItem = NSMenuItem(title: "Play / Pause", action: #selector(menuTogglePlay), keyEquivalent: "p")
+        let toggleItem = NSMenuItem(title: "Play", action: #selector(menuTogglePlay), keyEquivalent: ".")
         toggleItem.target = self
         playMenu.addItem(toggleItem)
+        self.playPauseMenuItem = toggleItem
 
         let skipItem = NSMenuItem(title: "Next Variation", action: #selector(menuNextVariation), keyEquivalent: "]")
         skipItem.target = self
         playMenu.addItem(skipItem)
+        self.nextVariationMenuItem = skipItem
 
         playMenu.addItem(.separator())
+        modeMenuItems.removeAll()
         for (idx, mode) in SoneMode.allCases.enumerated() {
             let item = NSMenuItem(
                 title: "\(mode.displayName) — \(mode.shortCue)",
@@ -179,11 +285,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
             item.target = self
             item.representedObject = mode.rawValue
+            item.state = (mode == state.mode) ? .on : .off
             playMenu.addItem(item)
+            modeMenuItems[mode] = item
         }
         playMenuItem.submenu = playMenu
 
-        // Edit Menu (enables ⌘C / ⌘V / ⌘A inside Lab Mix Name input!)
+        // Edit Menu (enables ⌘C / ⌘V / ⌘A inside Lab Mix Name & Sync Phrase inputs)
         let editMenuItem = NSMenuItem()
         mainMenu.addItem(editMenuItem)
         let editMenu = NSMenu(title: "Edit")
@@ -196,6 +304,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenuItem.submenu = editMenu
 
+        // View Menu
+        let viewMenuItem = NSMenuItem()
+        mainMenu.addItem(viewMenuItem)
+        let viewMenu = NSMenu(title: "View")
+        let fullScreenItem = viewMenu.addItem(
+            withTitle: "Enter Full Screen",
+            action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenuItem.submenu = viewMenu
+
         // Window Menu
         let windowMenuItem = NSMenuItem()
         mainMenu.addItem(windowMenuItem)
@@ -206,8 +326,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         windowMenu.addItem(withTitle: "Close to Menu Bar", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenuItem.submenu = windowMenu
+        NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = mainMenu
+    }
+
+    // MARK: - NSMenuDelegate
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === appMenu {
+            autoPauseMenuItem?.state = state.autoPauseOnCalls ? .on : .off
+            state.refreshLaunchAtLoginStatus()
+            launchAtLoginMenuItem?.state = state.launchAtLogin ? .on : .off
+        } else if menu === playMenu {
+            playPauseMenuItem?.title = state.isPlaying ? "Pause" : "Play"
+            nextVariationMenuItem?.isEnabled = state.mode != .pure
+            for (mode, item) in modeMenuItems {
+                item.state = (mode == state.mode) ? .on : .off
+            }
+        }
+    }
+
+    @objc private func menuOpenSettings() {
+        windowController.showAndFocus()
+        engine.openSettings()
     }
 
     @objc private func menuOpenLab() {
@@ -230,6 +372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func menuNextVariation() {
+        guard state.mode != .pure else { return }
         engine.nextVariation()
     }
 
