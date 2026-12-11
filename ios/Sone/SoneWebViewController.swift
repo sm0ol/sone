@@ -561,6 +561,11 @@ final class SoneWebViewController: UIViewController, WKScriptMessageHandler, WKN
             }
             applyState(decoded)
 
+        case "copyMixLink":
+            if let link = dict["url"] as? String, link.hasPrefix("https://sone.audio/?") {
+                UIPasteboard.general.string = link
+            }
+
         case "openHome":
             onOpenHome?()
 

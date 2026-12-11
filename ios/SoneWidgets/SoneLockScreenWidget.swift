@@ -214,6 +214,7 @@ private struct SoneWidgetEntryView: View {
 
     var body: some View {
         let palette = SoneCircadianPalette.resolve(date: date, snapshot: snapshot)
+        let impression = SoneMixPrint(snapshot.mixPrint)
         let activeCycles = soneWaveCycles(for: snapshot.mode)
         let now = Date()
         let countdownEnd = snapshot.activeCountdownTarget.flatMap { $0 > now ? $0 : nil }
@@ -223,7 +224,7 @@ private struct SoneWidgetEntryView: View {
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
-                SoneEmblemMark(ink: .primary, accent: .primary, rust: .primary, cycles: activeCycles)
+                SoneEmblemMark(ink: .primary, accent: .primary, rust: .primary, cycles: activeCycles, impression: impression)
                     .padding(5)
             }
             .widgetURL(snapshot.playbackActionURL)
@@ -241,7 +242,7 @@ private struct SoneWidgetEntryView: View {
                         .foregroundStyle(.secondary)
                 }
                 SoneDualCapillaryWaveView(
-                    cycles: activeCycles,
+                    cycles: activeCycles, impression: impression,
                     isPlaying: snapshot.isPlaying,
                     primaryColor: .primary,
                     secondaryColor: .primary,
@@ -335,7 +336,7 @@ private struct SoneWidgetEntryView: View {
                     .widgetAccentable()
 
                     SoneFeatheredCapillaryWaveView(
-                        cycles: activeCycles,
+                        cycles: activeCycles, impression: impression,
                         isPlaying: snapshot.isPlaying,
                         primaryColor: palette.accent,
                         secondaryColor: isAccented ? .secondary : palette.ink
@@ -416,7 +417,7 @@ private struct SoneWidgetEntryView: View {
 
                 // Signature capillary wave reflecting synced mode & play state
                 SoneFeatheredCapillaryWaveView(
-                    cycles: activeCycles,
+                    cycles: activeCycles, impression: impression,
                     isPlaying: snapshot.isPlaying,
                     primaryColor: palette.accent,
                     secondaryColor: isAccented ? .secondary : palette.ink

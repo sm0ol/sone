@@ -17,6 +17,7 @@ import {
   type NoiseMixerConfig,
   type TimerMode,
 } from '../types/audio';
+import { useModeSlide } from './modeSlide';
 import { BinauralVisualizer } from './BinauralVisualizer';
 import { ConcentricPlaySeal } from './ConcentricPlaySeal';
 import { TaperedRule } from './CottonPaperCanvas';
@@ -231,8 +232,15 @@ export function SanctuaryView({
   const arcInflections = getArcInflections(timerState.totalSec);
   const soundscapeBalance = getSoundscapeBalance(config);
 
-  const captionMode = hoveredMode ?? config.mode;
-  const isHoverPreview = hoveredMode !== null && hoveredMode !== config.mode;
+  function selectMode(mode: MentalMode) {
+    setHoveredMode(null);
+    setSelection(n => n + 1);
+    onSelectMode(mode);
+  }
+  const slide = useModeSlide(HERO_MODES, selectMode);
+  const preview = slide.preview ?? hoveredMode;
+  const captionMode = preview ?? config.mode;
+  const isHoverPreview = preview !== null && preview !== config.mode;
 
   // Remember all 10 atmosphere layers' and master volume's last non-zero level across off/on toggles
   const lastAtmoLevelsRef = useRef<Record<AtmosphereKey, number>>({
@@ -358,6 +366,9 @@ export function SanctuaryView({
         <div className="flex flex-col items-center gap-2">
           <nav
             aria-label="Mental Mode"
+            {...slide.handlers}
+            data-sliding={slide.preview !== null}
+            style={{ touchAction: 'pan-y pinch-zoom', WebkitTouchCallout: 'none', userSelect: 'none' }}
             className="flex flex-nowrap items-center justify-center gap-x-3 sm:gap-x-9"
           >
             {HERO_MODES.map((modeId) => {
@@ -371,12 +382,10 @@ export function SanctuaryView({
                   type="button"
                   aria-label={accessibleLabel}
                   aria-pressed={active}
-                  data-active={active ? 'true' : 'false'}
+                  data-active={(slide.preview ?? config.mode) === modeId ? 'true' : 'false'}
                   data-playing={isPlaying ? 'true' : 'false'}
-                  onClick={() => {
-                    setHoveredMode(null);
-                    setSelection((n) => n + 1);
-                    onSelectMode(modeId);
+                  onClick={event => {
+                    if (slide.shouldHandleClick(event.detail)) selectMode(modeId);
                   }}
                   onPointerEnter={(event) => {
                     if (event.pointerType === 'mouse') setHoveredMode(modeId);
@@ -438,7 +447,7 @@ export function SanctuaryView({
           {/* Single quiet editorial caption for hovered or active mode */}
           <p
             aria-hidden="true"
-            data-visible={captionVisible || hoveredMode !== null}
+            data-visible={captionVisible || preview !== null}
             className="sone-mode-caption min-h-[1.75rem] flex items-baseline justify-center gap-x-2 gap-y-0.5 text-center m-0"
           >
             <span

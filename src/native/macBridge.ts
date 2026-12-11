@@ -129,6 +129,7 @@ export interface MacBridgeStateSnapshot {
   isPlaying: boolean;
   mode: MentalMode;
   modeName: string;
+  mixPrint: string;
   modeCue: string;
   masterVolume: number;
   timerMode: TimerMode;
@@ -173,15 +174,16 @@ export interface MacBridgeActions {
 
 let lastPostedStateJson: string | null = null;
 
-function postRawToSwift(message: unknown): void {
-  if (typeof window === 'undefined') return;
+function postRawToSwift(message: unknown): boolean {
+  if (typeof window === 'undefined') return false;
   const w = window as unknown as NativeWebKitWindow;
   const handler = w.webkit?.messageHandlers?.sone;
-  if (!handler || typeof handler.postMessage !== 'function') return;
+  if (!handler || typeof handler.postMessage !== 'function') return false;
   try {
     handler.postMessage(message);
+    return true;
   } catch {
-    // Ignore transient WKWebView message channel errors
+    return false;
   }
 }
 
@@ -191,6 +193,13 @@ export function postMacState(snapshot: MacBridgeStateSnapshot): void {
   if (serialized === lastPostedStateJson) return;
   lastPostedStateJson = serialized;
   postRawToSwift({ type: 'state', payload: snapshot });
+}
+
+export function copyMixLink(url: string): Promise<void> {
+  if (isNativeApp() && postRawToSwift({ type: 'copyMixLink', url })) {
+    return Promise.resolve();
+  }
+  return navigator.clipboard.writeText(url);
 }
 
 export function postNativeOpenHome(): void {

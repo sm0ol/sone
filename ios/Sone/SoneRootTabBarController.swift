@@ -586,6 +586,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
         let next = SoneWidgetSnapshot(
             mode: state.mode,
             modeName: state.modeName,
+            mixPrint: state.mixPrint,
             isPlaying: state.isPlaying,
             timerMode: state.timerMode,
             timerMinutes: mins,

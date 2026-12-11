@@ -15,6 +15,7 @@ struct SoneLiveActivityWidget: Widget {
         } dynamicIsland: { context in
             let state = context.state
             let isStale = context.isStale
+            let impression = SoneMixPrint(state.mixPrint)
             let cycles = soneWaveCycles(for: state.mode)
             let isPomodoro = state.mode != "pure" && state.timerMode == "pomodoro"
             let now = Date()
@@ -33,7 +34,7 @@ struct SoneLiveActivityWidget: Widget {
                             ink: paperCream,
                             accent: highlightColor,
                             rust: vermilionLight,
-                            cycles: cycles
+                            cycles: cycles, impression: impression
                         )
                         .frame(width: 26, height: 26)
 
@@ -119,7 +120,7 @@ struct SoneLiveActivityWidget: Widget {
                             .tint(highlightColor)
                         } else {
                             SoneDualCapillaryWaveView(
-                                cycles: cycles,
+                                cycles: cycles, impression: impression,
                                 isPlaying: state.isPlaying,
                                 primaryColor: highlightColor,
                                 secondaryColor: paperCream
@@ -152,7 +153,7 @@ struct SoneLiveActivityWidget: Widget {
             } compactLeading: {
                 SoneIslandMark(
                     mode: state.mode,
-                    cycles: cycles,
+                    cycles: cycles, impression: impression,
                     tint: state.isPlaying ? highlightColor : Color.secondary,
                     size: CGSize(width: 20, height: 12)
                 )
@@ -173,7 +174,7 @@ struct SoneLiveActivityWidget: Widget {
             } minimal: {
                 SoneIslandMark(
                     mode: state.mode,
-                    cycles: cycles,
+                    cycles: cycles, impression: impression,
                     tint: state.isPlaying ? highlightColor : Color.secondary,
                     size: CGSize(width: 16, height: 10)
                 )
@@ -188,17 +189,18 @@ struct SoneLiveActivityWidget: Widget {
 private struct SoneIslandMark: View {
     let mode: String
     let cycles: Double
+    let impression: SoneMixPrint?
     let tint: Color
     let size: CGSize
 
     var body: some View {
         ZStack {
-            SoneCapillaryWave(cycles: cycles)
+            SoneCapillaryWave(cycles: cycles, impression: impression)
                 .stroke(
                     tint,
                     style: StrokeStyle(lineWidth: 1.55, lineCap: .round)
                 )
-            if mode == "pure" {
+            if mode == "pure" && impression == nil {
                 Circle()
                     .fill(tint)
                     .frame(width: 3.2, height: 3.2)
@@ -259,6 +261,7 @@ private struct SoneWatchSmartStackBanner: View {
         let rust = Color(soneHex: state.rustHex)
         let isPomodoro = state.mode != "pure" && state.timerMode == "pomodoro"
         let activeTint = isPomodoro ? rust : accent
+        let impression = SoneMixPrint(state.mixPrint)
         let cycles = soneWaveCycles(for: state.mode)
         let now = Date()
         let activeEndDate: Date? = (!state.isLiveStream && state.isPlaying && !isStale)
@@ -267,7 +270,7 @@ private struct SoneWatchSmartStackBanner: View {
 
         VStack(spacing: 8) {
             HStack(spacing: 7) {
-                SoneEmblemMark(ink: ink, accent: accent, rust: rust, cycles: cycles)
+                SoneEmblemMark(ink: ink, accent: accent, rust: rust, cycles: cycles, impression: impression)
                     .frame(width: 22, height: 22)
 
                 HStack(spacing: 3.5) {
@@ -328,7 +331,7 @@ private struct SoneWatchSmartStackBanner: View {
                 }
             } else {
                 SoneDualCapillaryWaveView(
-                    cycles: cycles,
+                    cycles: cycles, impression: impression,
                     isPlaying: state.isPlaying,
                     primaryColor: activeTint,
                     secondaryColor: ink
@@ -354,6 +357,7 @@ private struct SoneLockScreenLiveBanner: View {
         let rust = Color(soneHex: state.rustHex)
         let isPomodoro = state.mode != "pure" && state.timerMode == "pomodoro"
         let activeTint = isPomodoro ? rust : accent
+        let impression = SoneMixPrint(state.mixPrint)
         let cycles = soneWaveCycles(for: state.mode)
         let now = Date()
         let activeEndDate: Date? = (!state.isLiveStream && state.isPlaying && !isStale)
@@ -362,7 +366,7 @@ private struct SoneLockScreenLiveBanner: View {
 
         VStack(spacing: 10) {
             HStack(spacing: 10) {
-                SoneEmblemMark(ink: ink, accent: accent, rust: rust, cycles: cycles)
+                SoneEmblemMark(ink: ink, accent: accent, rust: rust, cycles: cycles, impression: impression)
                     .frame(width: 30, height: 30)
 
                 HStack(spacing: 5) {
@@ -436,7 +440,7 @@ private struct SoneLockScreenLiveBanner: View {
                     .tint(activeTint)
                 } else {
                     SoneDualCapillaryWaveView(
-                        cycles: cycles,
+                        cycles: cycles, impression: impression,
                         isPlaying: state.isPlaying,
                         primaryColor: activeTint,
                         secondaryColor: ink

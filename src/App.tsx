@@ -23,6 +23,8 @@ import {
   type IntensityLevel,
 } from './components/SanctuaryView';
 import { SoneHeader } from './components/SoneHeader';
+import { samplesFromKey, shareMixUrl } from './lighting/mixIdentity';
+import { encodePrint } from './lighting/printCodec';
 import { useAudioEngine } from './hooks/useAudioEngine';
 import { useListeningView } from './hooks/useListeningView';
 import { useDocumentPiP } from './hooks/useDocumentPiP';
@@ -41,6 +43,7 @@ import {
   isHostHidden,
   isIOSNativeApp,
   isNativeApp,
+  copyMixLink,
   postMacState,
   postNativeCloudPull,
   postNativeCloudPush,
@@ -58,7 +61,7 @@ import {
   normalizePathname,
   type SeoRouteDef,
 } from './routes/seoRoutes';
-import { atCurrentVolume, encodeMixToHash, mixKey, sanitizeAudioMixConfig } from './storage/durability';
+import { atCurrentVolume, decodeMixFromHash, encodeMixToHash, mixKey, sanitizeAudioMixConfig } from './storage/durability';
 import {
   areSyncSnapshotsEquivalent,
   generateSyncPhrase,
@@ -97,7 +100,6 @@ import {
 } from './utils/liveArtwork';
 import {
   consumeSharedMomentParams,
-  encodeWaveParam,
   getNotificationPermission,
   isNotificationSupported,
   readAutoRelaxOnBreak,
@@ -633,8 +635,24 @@ export function App() {
   );
 
   const [loadedMix, setLoadedMix] = useState<{ key: string; name?: string } | null>(null);
-  const activeMix = useMemo(() => loadedMix && loadedMix.key === mixKey(audio.config)
-    ? loadedMix : null, [loadedMix, audio.config]);
+  const printKey = useMemo(() => mixKey(audio.config), [audio.config]);
+  const activeMix = loadedMix?.key === printKey ? loadedMix : null;
+  // Keep the previous print during a fader drag. Transport and mode changes
+  // still reach the shell immediately, without invalidating art on volume ticks.
+  const [print, setPrint] = useState(() => ({
+    key: printKey, mode: audio.config.mode, samples: samplesFromKey(printKey),
+  }));
+  const printMode = audio.config.mode;
+  useEffect(() => {
+    if (print.key === printKey) return;
+    const update = () => setPrint({
+      key: printKey, mode: printMode, samples: samplesFromKey(printKey),
+    });
+    if (print.mode !== printMode) return update();
+    const id = window.setTimeout(update, 320);
+    return () => window.clearTimeout(id);
+  }, [print, printKey, printMode]);
+  const printCode = useMemo(() => encodePrint(print.samples), [print]);
   const mixLibraryRef = useRef({ activeMix, presets: persistence.presets });
   mixLibraryRef.current = { activeMix, presets: persistence.presets };
 
@@ -982,7 +1000,7 @@ export function App() {
     sharedMomentAppliedRef.current = true;
     const shared = sharedMomentRef.current;
     if (shared) {
-      if (shared.mode) {
+      if (shared.mode && !decodeMixFromHash(window.location.hash)) {
         applyMode(shared.mode);
       }
       if (typeof shared.minutesOfDay === 'number') {
@@ -2002,7 +2020,8 @@ export function App() {
   const setMediaArtwork = audio.setMediaArtwork;
   const lastArtworkImmediateKeyRef = useRef<string>('');
   useEffect(() => {
-    const immediateKey = `${audio.config.mode}:${audio.isPlaying}:${fontsReady}`;
+    if (print.mode !== audio.config.mode) return;
+    const immediateKey = `${printCode}:${audio.isPlaying}:${fontsReady}`;
     const isImmediate = immediateKey !== lastArtworkImmediateKeyRef.current;
     lastArtworkImmediateKeyRef.current = immediateKey;
 
@@ -2015,7 +2034,7 @@ export function App() {
         });
       }
       const artworkDataUrl = generateMediaArtworkDataUrl({
-        mode: audio.config.mode,
+        samples: print.samples,
         isPlaying: audio.isPlaying,
         celestial: sky,
       });
@@ -2038,6 +2057,8 @@ export function App() {
     celestial.phaseLabel,
     celestial.paperBase,
     fontsReady,
+    print,
+    printCode,
     isNative,
     setMediaArtwork,
   ]);
@@ -2574,10 +2595,7 @@ export function App() {
     const sky = celestialRef.current;
     const mins = ((Math.round(sky.minutesOfDay) % 1440) + 1440) % 1440;
     const mode = configRef.current.mode;
-    const waveCode = encodeWaveParam(waveSnapshotRef.current?.());
-    const url = `${window.location.origin}${window.location.pathname}?m=${mins}&mode=${mode}${
-      waveCode ? `&w=${waveCode}` : ''
-    }`;
+    const url = shareMixUrl(configRef.current, mins);
 
     if (
       typeof navigator !== 'undefined' &&
@@ -2599,9 +2617,10 @@ export function App() {
     }
 
     try {
-      await navigator.clipboard.writeText(url);
+      await copyMixLink(url);
     } catch {
-      // Ignore clipboard permission errors
+      showToast('Could not copy the sky link');
+      return;
     }
 
     setMomentCopied(true);
@@ -2616,13 +2635,11 @@ export function App() {
   }, [showToast]);
 
   const handleShareUrl = useCallback(async () => {
-    const hash = encodeMixToHash(configRef.current);
-    const shareUrl = `${window.location.origin}${window.location.pathname}${hash}`;
     try {
-      window.history.replaceState(null, '', hash);
-      await navigator.clipboard.writeText(shareUrl);
+      await copyMixLink(shareMixUrl(configRef.current));
     } catch {
-      window.location.hash = hash;
+      showToast('Could not copy the mix link');
+      return;
     }
     setShareCopied(true);
     showToast('Shareable mix URL copied to clipboard');
@@ -2927,13 +2944,14 @@ export function App() {
 
   // Sync live playback, mode, timer & circadian palette snapshot to Swift native shell (macOS & iOS)
   useEffect(() => {
-    if (!bridgeReady) return;
+    if (!bridgeReady || print.mode !== audio.config.mode) return;
     const modeMeta = MODE_META[audio.config.mode];
     const sky = currentSkyState(celestial, liveClockRef.current);
     postMacState({
       isPlaying: audio.isPlaying,
       mode: audio.config.mode,
       modeName: modeMeta.name,
+      mixPrint: printCode,
       modeCue: modeMeta.cue,
       masterVolume: audio.config.masterVolume,
       timerMode: timer.state.mode,
@@ -2956,6 +2974,8 @@ export function App() {
     });
   }, [
     bridgeReady,
+    print.mode,
+    printCode,
     timerHeld,
     timer.state.durationMinutes,
     timer.state.breakMinutes,

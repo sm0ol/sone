@@ -42,7 +42,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Test widget countdown and launch URLs
         run: |
-          swiftc ios/Shared/SoneWidgetStore.swift ios/Sone/SoneState.swift scripts/tests/WidgetTimerTests.swift -o "$RUNNER_TEMP/widget-tests"
+          swiftc shared/SoneAudio/Sources/SoneAudioHost/SoneMixPrint.swift ios/Shared/SoneWidgetStore.swift ios/Sone/SoneState.swift scripts/tests/WidgetTimerTests.swift -o "$RUNNER_TEMP/widget-tests"
           "$RUNNER_TEMP/widget-tests"
       - name: Compile macOS app
         run: swift build --package-path macos

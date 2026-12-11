@@ -18,7 +18,11 @@ import { inkContour, updateInkWeights } from '../../src/lighting/atmosphereInk';
 import { computeCelestialState } from '../../src/lighting/celestial';
 import { ATMOSPHERE_KEYS, MODE_PRESETS } from '../../src/types/audio';
 import { cloneMixConfig, db } from '../../src/storage/db';
-import { describeMix, mixImpression } from '../../src/lighting/mixIdentity';
+import { inflateSync } from 'node:zlib';
+import { onRequest as renderSharedPage } from '../../functions/[[path]]';
+import { slideIndex } from '../../src/components/modeSlide';
+import { decodePrint, encodePrint, STROKE_POINTS } from '../../src/lighting/printCodec';
+import { describeMix, mixImpression, mixSamples, shareMixUrl } from '../../src/lighting/mixIdentity';
 import { SavedMixSlip } from '../../src/components/SavedMixSlip';
 import { LedgerSheet, SealDetail } from '../../src/components/LedgerSheet';
 import { mergeSyncSnapshots, SYNC_MAX_SESSIONS, encryptSyncSnapshot } from '../../src/storage/sync';
@@ -742,5 +746,86 @@ test('returning home after recall selects the iOS tab through the shell', () => 
   } finally {
     if (previous === undefined) delete globalThis.window;
     else globalThis.window = previous;
+  }
+});
+
+test('mode slides split gutters, tolerate thumb jitter, and cancel beyond the selector', () => {
+  const bounds = { left: 0, right: 300, top: 50, bottom: 94 };
+  const hit = (x, y = 72, prev = -1) => slideIndex(bounds, [30, 90, 150, 210, 270], x, y, prev);
+  assert.deepEqual([0, 91, 150, 185, 300].map(x => hit(x)), [0, 1, 2, 3, 4]);
+  assert.equal(hit(61, 72, 0), 0);
+  assert.equal(hit(66, 72, 0), 1);
+  assert.equal(hit(59, 72, 1), 1);
+  assert.equal(hit(20, 102), 0);
+  assert.deepEqual([hit(301), hit(-1), hit(18, 35), hit(100, 110)], [-1, -1, -1, -1]);
+});
+
+test('all surfaces share two ink strokes, independent of master volume and the current sky', () => {
+  for (const mix of Object.values(MODE_PRESETS)) {
+    const print = mixSamples(mix);
+    assert.equal(print.length, STROKE_POINTS * 2);
+    assert.equal(encodePrint(print).length, 430);
+    const lab = new URL(shareMixUrl(mix));
+    const sky = new URL(shareMixUrl({ ...mix, masterVolume: 0 }, 430));
+    assert.equal(lab.origin, 'https://sone.audio');
+    assert.equal(lab.searchParams.has('mix'), false);
+    assert.equal(sky.hash, '');
+    assert.equal(sky.searchParams.get('m'), '430');
+    assert.equal(sky.searchParams.get('print'), lab.searchParams.get('print'));
+    assert.deepEqual(decodePrint(lab.searchParams.get('print')), print);
+    assert.deepEqual(mixSamples(decodeMixFromHash(lab.hash)), print);
+  }
+  const pure = cloneMixConfig(MODE_PRESETS.pure);
+  const before = mixSamples(pure);
+  pure.noise.rain = 0.300428;
+  assert.notDeepEqual(mixSamples(pure), before);
+  assert.deepEqual(mixSamples(pure), mixSamples(decodeMixFromHash(new URL(shareMixUrl(pure)).hash)));
+  assert.equal(decodePrint('a'.repeat(429)), null);
+  assert.equal(decodePrint('$'.repeat(430)), null);
+});
+
+test('shared links serve a raster card with the actual imprint, old links keep static art', async () => {
+  const prev = globalThis.HTMLRewriter;
+  const attributes = {};
+  globalThis.HTMLRewriter = class {
+    on(selector, handler) {
+      handler.element({ setAttribute(_, value) { attributes[selector] = value; } });
+      return this;
+    }
+    transform(response) { return response; }
+  };
+  const get = url => renderSharedPage({
+    request: new Request(url.split('#')[0]),
+    next: () => new Response('', { headers: { 'Content-Type': 'text/html' } }),
+  });
+  try {
+    const mix = cloneMixConfig(MODE_PRESETS.pure);
+    const image = 'meta[property="og:image"]';
+    await get('https://sone.audio/?mode=pure&m=700');
+    assert.match(attributes[image], /og\/day-pure.jpg$/);
+    await get(shareMixUrl(mix));
+    const first = attributes[image];
+    assert.equal(attributes['meta[property="og:image:type"]'], 'image/png');
+    assert.equal(attributes['meta[name="twitter:image"]'], first);
+    const response = await get(first);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    const png = Buffer.from(await response.arrayBuffer());
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    assert.equal(png.readUInt32BE(16), 1200);
+    assert.equal(png.readUInt32BE(20), 630);
+    const offset = png.indexOf('IDAT');
+    const raw = inflateSync(png.subarray(offset + 4, offset + 4 + png.readUInt32BE(offset - 4)));
+    assert.equal(raw.length, 1201 * 630);
+    const samples = mixSamples(mix);
+    for (let i = 0; i < STROKE_POINTS; i++) {
+      assert.ok(raw[(315 + samples[i] - 128) * 1201 + 121 + 6 * i] > 230);
+    }
+    mix.noise.wind = 0.7;
+    await get(shareMixUrl(mix));
+    assert.notEqual(attributes[image], first);
+    assert.equal((await get('https://sone.audio/mix-print.png?print=bad')).status, 404);
+  } finally {
+    if (prev === undefined) delete globalThis.HTMLRewriter;
+    else globalThis.HTMLRewriter = prev;
   }
 });

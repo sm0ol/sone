@@ -17,11 +17,22 @@ extension Color {
 /// Organic asymmetric binaural capillary wave matching Sone's Sanctuary canvas.
 struct SoneCapillaryWave: Shape {
     var cycles: Double = 2.2
+    var impression: SoneMixPrint?
     var phase: Double = 0.0
     var harmonic2: Double = 0.26
+    var echo = false
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
+        if let impression {
+            for i in 0..<SoneMixPrint.points {
+                let u = CGFloat(i) / CGFloat(SoneMixPrint.points - 1)
+                let displacement = CGFloat(impression.offset(i, echo: echo))
+                let p = CGPoint(x: rect.minX + u * rect.width, y: rect.midY + displacement * rect.height * 0.45)
+                if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+            }
+            return path
+        }
         let steps = 72
         let midY = rect.midY
         let amp = rect.height * 0.42
@@ -53,6 +64,7 @@ struct SoneCapillaryWave: Shape {
 /// and intertwined secondary binaural ghost strand (for Lock Screen Live Activity & Widgets).
 struct SoneDualCapillaryWaveView: View {
     var cycles: Double = 2.2
+    var impression: SoneMixPrint?
     var isPlaying: Bool = true
     var primaryColor: Color
     var secondaryColor: Color
@@ -62,7 +74,7 @@ struct SoneDualCapillaryWaveView: View {
         ZStack {
             if showBlurHalo {
                 // Soft capillary ink bleed halo (wider when paused, refined when playing)
-                SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.26)
+                SoneCapillaryWave(cycles: cycles, impression: impression, phase: 0.35, harmonic2: 0.26)
                     .stroke(
                         primaryColor.opacity(isPlaying ? 0.24 : 0.30),
                         style: StrokeStyle(lineWidth: isPlaying ? 3.2 : 4.2, lineCap: .round, lineJoin: .round)
@@ -73,17 +85,16 @@ struct SoneDualCapillaryWaveView: View {
             // Secondary intertwined binaural ghost strand
             SoneCapillaryWave(
                 cycles: cycles <= 0.1 ? 0.8 : cycles * 0.78,
-                phase: 1.65,
-                harmonic2: 0.20
+                impression: impression, phase: 1.65, harmonic2: 0.20, echo: true
             )
             .stroke(
                 secondaryColor.opacity(isPlaying ? 0.26 : 0.18),
                 style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
             )
-            .scaleEffect(y: 0.72)
+            .scaleEffect(y: impression == nil ? 0.72 : 1)
 
             // Primary fountain-pen capillary ink strand
-            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.26)
+            SoneCapillaryWave(cycles: cycles, impression: impression, phase: 0.35, harmonic2: 0.26)
                 .stroke(
                     primaryColor.opacity(isPlaying ? 0.88 : 0.54),
                     style: StrokeStyle(lineWidth: isPlaying ? 1.45 : 1.15, lineCap: .round, lineJoin: .round)
@@ -110,6 +121,7 @@ struct SoneEmblemMark: View {
     var accent: Color = Color(red: 0.165, green: 0.294, blue: 0.227)
     var rust: Color = Color(red: 0.620, green: 0.267, blue: 0.157)
     var cycles: Double = 2.2
+    var impression: SoneMixPrint?
 
     var body: some View {
         GeometryReader { geo in
@@ -136,12 +148,12 @@ struct SoneEmblemMark: View {
                     .offset(y: -s * 0.44)
 
                 // Subtle ghost harmonic inside emblem
-                SoneCapillaryWave(cycles: cycles <= 0.1 ? 0.8 : cycles * 0.78, phase: 1.6, harmonic2: 0.18)
+                SoneCapillaryWave(cycles: cycles <= 0.1 ? 0.8 : cycles * 0.78, impression: impression, phase: 1.6, harmonic2: 0.18, echo: true)
                     .stroke(accent.opacity(0.24), style: StrokeStyle(lineWidth: max(0.7, s * 0.036), lineCap: .round))
                     .padding(.horizontal, s * 0.18)
                     .padding(.vertical, s * 0.26)
 
-                SoneCapillaryWave(cycles: cycles, phase: 0.3, harmonic2: 0.22)
+                SoneCapillaryWave(cycles: cycles, impression: impression, phase: 0.3, harmonic2: 0.22)
                     .stroke(ink.opacity(0.92), style: StrokeStyle(lineWidth: max(1.1, s * 0.062), lineCap: .round))
                     .padding(.horizontal, s * 0.18)
                     .padding(.vertical, s * 0.22)
@@ -319,6 +331,7 @@ struct SoneCottonPaperBackground: View {
 /// Edge-feathered dual-strand capillary wave matching Sanctuary & Mini-Slip aesthetics.
 struct SoneFeatheredCapillaryWaveView: View {
     var cycles: Double = 2.2
+    var impression: SoneMixPrint?
     var isPlaying: Bool = false
     var primaryColor: Color
     var secondaryColor: Color
@@ -326,7 +339,7 @@ struct SoneFeatheredCapillaryWaveView: View {
     var body: some View {
         ZStack {
             // Soft capillary paper-soak halo (wider & gentler when paused, refined when playing)
-            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.24)
+            SoneCapillaryWave(cycles: cycles, impression: impression, phase: 0.35, harmonic2: 0.24)
                 .stroke(
                     primaryColor.opacity(isPlaying ? 0.16 : 0.26),
                     style: StrokeStyle(lineWidth: isPlaying ? 3.8 : 5.4, lineCap: .round, lineJoin: .round)
@@ -336,17 +349,16 @@ struct SoneFeatheredCapillaryWaveView: View {
             // Secondary intertwined harmonic ghost strand
             SoneCapillaryWave(
                 cycles: cycles <= 0.1 ? 0.8 : cycles * 0.72,
-                phase: 1.7,
-                harmonic2: 0.18
+                impression: impression, phase: 1.7, harmonic2: 0.18, echo: true
             )
             .stroke(
                 secondaryColor.opacity(isPlaying ? 0.26 : 0.19),
                 style: StrokeStyle(lineWidth: 0.95, lineCap: .round, lineJoin: .round)
             )
-            .scaleEffect(y: 0.56)
+            .scaleEffect(y: impression == nil ? 0.56 : 1)
 
             // Crisp fountain-pen primary strand
-            SoneCapillaryWave(cycles: cycles, phase: 0.35, harmonic2: 0.24)
+            SoneCapillaryWave(cycles: cycles, impression: impression, phase: 0.35, harmonic2: 0.24)
                 .stroke(
                     primaryColor.opacity(isPlaying ? 0.94 : 0.72),
                     style: StrokeStyle(lineWidth: isPlaying ? 1.45 : 1.25, lineCap: .round, lineJoin: .round)

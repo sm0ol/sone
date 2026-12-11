@@ -1,3 +1,4 @@
+import SoneAudioHost
 import AppKit
 import Foundation
 import MediaPlayer
@@ -11,6 +12,7 @@ final class NowPlayingController {
 
     private struct MetadataKey: Equatable {
         let mode: SoneMode
+        let mixPrint: String?
         let isPlaying: Bool
         let timerRunning: Bool
         let skyPhase: String
@@ -24,6 +26,7 @@ final class NowPlayingController {
 
     private struct ArtworkKey: Equatable {
         let mode: SoneMode
+        let mixPrint: String?
         let paperBase: String
         let accentHex: String
         let rustHex: String
@@ -86,6 +89,7 @@ final class NowPlayingController {
 
         let key = MetadataKey(
             mode: state.mode,
+            mixPrint: state.mixPrint,
             isPlaying: state.isPlaying,
             timerRunning: state.timerRunning,
             skyPhase: state.skyPhase,
@@ -108,6 +112,7 @@ final class NowPlayingController {
 
         let artKey = ArtworkKey(
             mode: state.mode,
+            mixPrint: state.mixPrint,
             paperBase: state.paperBase,
             accentHex: state.accentHex,
             rustHex: state.rustHex,
@@ -242,12 +247,20 @@ final class NowPlayingController {
         let amp: CGFloat = state.mode == .pure ? 24 : 112
 
         let path = CGMutablePath()
-        let steps = 160
+        let echo = CGMutablePath()
+        let impression = SoneMixPrint(state.mixPrint)
+        let steps = SoneMixPrint.points - 1
         for i in 0...steps {
             let u = Double(i) / Double(steps)
             let x = startX + CGFloat(u) * span
             let env = pow(sin(u * .pi), 0.78) * (state.mode == .pure ? 1.0 : exp(-u * 0.75))
-            let y = cy + CGFloat(sin(u * cycles * .pi * 2.0 - 0.15) * env) * amp
+            // AppKit images have an upward Y axis.
+            let fallback = CGFloat(sin(u * cycles * .pi * 2.0 - 0.15) * env) * amp
+            let y = cy + (impression.map { -CGFloat($0.offset(i)) * 104 } ?? fallback)
+            if let impression {
+                let point = CGPoint(x: x, y: cy - CGFloat(impression.offset(i, echo: true)) * 104)
+                if i == 0 { echo.move(to: point) } else { echo.addLine(to: point) }
+            }
             if i == 0 {
                 path.move(to: CGPoint(x: x, y: y))
             } else {
@@ -258,6 +271,9 @@ final class NowPlayingController {
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.setStrokeColor(accent.withAlphaComponent(0.20).cgColor)
+        ctx.setLineWidth(5)
+        ctx.addPath(echo)
+        ctx.strokePath()
         ctx.setLineWidth(15)
         ctx.addPath(path)
         ctx.strokePath()

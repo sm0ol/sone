@@ -419,6 +419,13 @@ export const BinauralVisualizer = memo(function BinauralVisualizer({
     // Preallocated render coordinate arrays for zero per-frame GC churn
     const renderPrimaryY = new Float32Array(WAVE_SAMPLES);
     const renderSecondaryY = new Float32Array(WAVE_SAMPLES);
+    // Musical modes already interpolate inside musicInk. Bridge only the
+    // boundary with Pure, starting from the last frame actually drawn.
+    let drawnPure = false;
+    let drawnHeight = 0;
+    let crossingAt = -Infinity;
+    const fromPrimary = new Float32Array(WAVE_SAMPLES);
+    const fromSecondary = new Float32Array(WAVE_SAMPLES);
 
     // Live CSS token color cache updated ONLY via MutationObserver when circadian style shifts
     let cachedAccentRaw = '';
@@ -590,7 +597,21 @@ export const BinauralVisualizer = memo(function BinauralVisualizer({
       }
       wasPure = isPureMode;
 
-      const evalPrimaryYNorm = (u: number): number => {
+      if (!sampleOnly) {
+        if (!active || !prevActive || reducedMotion) {
+          crossingAt = -Infinity;
+        } else if (drawnHeight > 0 && drawnPure !== isPureMode) {
+          crossingAt = nowMs;
+          for (let i = 0; i < WAVE_SAMPLES; i++) {
+            fromPrimary[i] = renderPrimaryY[i] / drawnHeight - 0.5;
+            fromSecondary[i] = renderSecondaryY[i] / drawnHeight - 0.5;
+          }
+        }
+        drawnPure = isPureMode;
+        drawnHeight = height;
+      }
+      const cross = easeInOutCubic(clamp01((nowMs - crossingAt) / 360));
+      const livePrimary = (u: number): number => {
         if (isPureMode) {
           const taper = Math.pow(Math.sin(u * Math.PI), 0.72);
           const contour = inkContour(inkWeights, u, inkPhase);
@@ -605,7 +626,7 @@ export const BinauralVisualizer = memo(function BinauralVisualizer({
         return -musicContour(musicInk, u) * ampBase * taper;
       };
 
-      const evalSecondaryYNorm = (u: number): number => {
+      const liveSecondary = (u: number): number => {
         if (isPureMode) {
           const taper = Math.pow(Math.sin(u * Math.PI), 0.88);
           const mistSpeed = 0.18 + pureMotion * 0.3;
@@ -620,6 +641,11 @@ export const BinauralVisualizer = memo(function BinauralVisualizer({
         const taper = Math.pow(Math.sin(u * Math.PI), 0.78);
         return -musicEcho(musicInk, u) * ampBase * taper;
       };
+
+      const evalPrimaryYNorm = cross === 1 ? livePrimary : (u: number) =>
+        fromPrimary[Math.round(u * (WAVE_SAMPLES - 1))] * (1 - cross) + livePrimary(u) * cross;
+      const evalSecondaryYNorm = cross === 1 ? liveSecondary : (u: number) =>
+        fromSecondary[Math.round(u * (WAVE_SAMPLES - 1))] * (1 - cross) + liveSecondary(u) * cross;
 
       // Handle Play <-> Pause state transitions
       if (!sampleOnly && active !== prevActive) {

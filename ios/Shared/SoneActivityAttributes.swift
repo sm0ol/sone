@@ -8,6 +8,7 @@ public struct SoneActivityAttributes: ActivityAttributes {
         public var isPlaying: Bool
         public var mode: String
         public var modeName: String
+        public var mixPrint: String?
         public var modeCue: String
         public var skyPhase: String
         public var isLiveStream: Bool
@@ -27,6 +28,7 @@ public struct SoneActivityAttributes: ActivityAttributes {
             isPlaying: Bool,
             mode: String,
             modeName: String,
+            mixPrint: String? = nil,
             modeCue: String,
             skyPhase: String,
             isLiveStream: Bool,
@@ -45,6 +47,7 @@ public struct SoneActivityAttributes: ActivityAttributes {
             self.isPlaying = isPlaying
             self.mode = mode
             self.modeName = modeName
+            self.mixPrint = mixPrint
             self.modeCue = modeCue
             self.skyPhase = skyPhase
             self.isLiveStream = isLiveStream

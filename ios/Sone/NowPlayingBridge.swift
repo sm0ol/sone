@@ -1,3 +1,4 @@
+import SoneAudioHost
 import MediaPlayer
 import UIKit
 
@@ -162,6 +163,7 @@ final class NowPlayingBridge {
         }
         let image = renderCircadianEmblem(
             mode: state.mode,
+            impression: SoneMixPrint(state.mixPrint),
             isDarkSky: state.isDarkSky,
             paper: UIColor(soneHex: state.paperBase),
             ink: UIColor(soneHex: state.inkHex),
@@ -175,9 +177,10 @@ final class NowPlayingBridge {
     }
 
     /// Renders a 600x600px (@1x — ~1.4 MB, never 1800x1800) circular timepiece-sine emblem
-    /// on live circadian cotton rag paper with mode-specific wave frequency.
+    /// on live circadian cotton rag paper with the current mix impression.
     private func renderCircadianEmblem(
         mode: String,
+        impression: SoneMixPrint?,
         isDarkSky: Bool,
         paper: UIColor,
         ink: UIColor,
@@ -278,11 +281,12 @@ final class NowPlayingBridge {
 
             // Secondary harmonic ghost strand
             let secondary = CGMutablePath()
-            for step in 0...160 {
-                let u = CGFloat(step) / 160.0
+            for step in 0..<SoneMixPrint.points {
+                let u = CGFloat(step) / CGFloat(SoneMixPrint.points - 1)
                 let x = center.x - waveHalfW + u * waveHalfW * 2
                 let env = sin(u * .pi)
-                let y = center.y + sin(u * .pi * max(1.0, cycles * 0.72) * 2.0 + 0.55) * (primaryAmp * 0.45) * env
+                let fallback = sin(u * .pi * max(1.0, cycles * 0.72) * 2.0 + 0.55) * (primaryAmp * 0.45) * env
+                let y = center.y + (impression.map { CGFloat($0.offset(step, echo: true)) * 104 } ?? fallback)
                 if step == 0 {
                     secondary.move(to: CGPoint(x: x, y: y))
                 } else {
@@ -297,11 +301,12 @@ final class NowPlayingBridge {
 
             // Primary mode-specific damped-sine wave
             let primary = CGMutablePath()
-            for step in 0...160 {
-                let u = CGFloat(step) / 160.0
+            for step in 0..<SoneMixPrint.points {
+                let u = CGFloat(step) / CGFloat(SoneMixPrint.points - 1)
                 let x = center.x - waveHalfW + u * waveHalfW * 2
                 let env = pow(sin(u * .pi), 0.78) * (mode == "pure" ? 1.0 : exp(-u * 0.65))
-                let y = center.y - sin(u * cycles * .pi * 2.0 - 0.15) * primaryAmp * env
+                let fallback = -sin(u * cycles * .pi * 2.0 - 0.15) * primaryAmp * env
+                let y = center.y + (impression.map { CGFloat($0.offset(step)) * 104 } ?? fallback)
                 if step == 0 {
                     primary.move(to: CGPoint(x: x, y: y))
                 } else {

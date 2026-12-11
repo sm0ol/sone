@@ -306,6 +306,10 @@ final class SoneWebEngine: NSObject, WKScriptMessageHandler, WKNavigationDelegat
             if !state.isBridgeReady { state.isBridgeReady = true }
             state.applySnapshot(payload)
             onStateUpdated?()
+        } else if msgType == "copyMixLink", let link = body["url"] as? String,
+                  link.hasPrefix("https://sone.audio/?") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(link, forType: .string)
         } else if msgType == "cloudPush", let json = body["payload"] as? String, !json.isEmpty {
             saveCloudSnapshot(json)
         } else if msgType == "cloudPull" {

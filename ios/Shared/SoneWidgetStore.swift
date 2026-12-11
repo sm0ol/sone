@@ -5,6 +5,7 @@ import Foundation
 struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
     var mode: String
     var modeName: String
+    var mixPrint: String?
     var isPlaying: Bool
     var timerMode: String
     var timerMinutes: Int
@@ -40,6 +41,7 @@ struct SoneWidgetSnapshot: Codable, Equatable, Sendable {
     func isMeaningfullyDifferent(from other: SoneWidgetSnapshot) -> Bool {
         if mode != other.mode ||
             modeName != other.modeName ||
+            mixPrint != other.mixPrint ||
             isPlaying != other.isPlaying ||
             timerMode != other.timerMode ||
             timerMinutes != other.timerMinutes ||

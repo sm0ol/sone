@@ -6,6 +6,7 @@ import UIKit
 struct SoneStatePayload: Codable, Sendable {
     var isPlaying: Bool
     var mode: String
+    var mixPrint: String?
     var modeName: String
     var modeCue: String
     var masterVolume: Double
@@ -32,6 +33,7 @@ struct SoneStatePayload: Codable, Sendable {
 final class SoneState {
     var isPlaying: Bool = false
     var mode: String = "focus"
+    var mixPrint: String?
     var modeName: String = "Steady"
     var modeCue: String = "Settle into focus"
     var masterVolume: Double = 0.78
@@ -151,7 +153,7 @@ final class SoneState {
     }
 
     var paletteCacheKey: String {
-        "\(mode)|\(paperBase)|\(inkHex)|\(accentHex)|\(rustHex)|\(isDarkSky ? 1 : 0)"
+        "\(mode)|\(mixPrint ?? "")|\(paperBase)|\(inkHex)|\(accentHex)|\(rustHex)|\(isDarkSky ? 1 : 0)"
     }
 
     // Web snapshots own the controls, but only the native transport can confirm
@@ -165,6 +167,7 @@ final class SoneState {
         let prevDark = isDarkSky
 
         mode = payload.mode
+        mixPrint = payload.mixPrint
         modeName = payload.modeName
         modeCue = payload.modeCue
         masterVolume = min(1, max(0, payload.masterVolume))

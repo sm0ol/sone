@@ -1,8 +1,8 @@
 import type { CelestialBeam, CelestialState } from '../lighting/celestial';
-import type { MentalMode } from '../types/audio';
+import { STROKE_POINTS } from '../lighting/printCodec';
 
 export interface MediaArtworkOptions {
-  mode: MentalMode;
+  samples: Uint8Array;
   isPlaying: boolean;
   celestial: CelestialState;
 }
@@ -11,132 +11,6 @@ export interface DynamicFaviconOptions {
   isPlaying: boolean;
   celestial: CelestialState;
 }
-
-interface CubicSegment {
-  cp1x: number;
-  cp1y: number;
-  cp2x: number;
-  cp2y: number;
-  x: number;
-  y: number;
-}
-
-interface ModeWaveSpec {
-  startX: number;
-  startY: number;
-  segments: CubicSegment[];
-}
-
-/**
- * Exact sculptural mode wave curves from SanctuaryView's MODE_MICRO_WAVES
- * (defined in 64x28 space with x in [7..57], center y = 14) so Lock Screen &
- * Dynamic Island artwork match the Sanctuary micro-waves 1:1.
- */
-const ARTWORK_MODE_WAVES: Record<
-  MentalMode,
-  { primary: ModeWaveSpec; secondary: ModeWaveSpec }
-> = {
-  // Pure: serene whisper-flat organic horizon curve
-  pure: {
-    primary: {
-      startX: 7,
-      startY: 14.4,
-      segments: [
-        { cp1x: 21, cp1y: 13.8, cp2x: 43, cp2y: 13.8, x: 57, y: 14.4 },
-      ],
-    },
-    secondary: {
-      startX: 12,
-      startY: 16.6,
-      segments: [
-        { cp1x: 24, cp1y: 16.3, cp2x: 40, cp2y: 16.3, x: 52, y: 16.6 },
-      ],
-    },
-  },
-  // Drift: wide, unhurried horizon swell
-  relax: {
-    primary: {
-      startX: 7,
-      startY: 15.8,
-      segments: [
-        { cp1x: 18, cp1y: 15.8, cp2x: 23, cp2y: 8.8, x: 32, y: 8.8 },
-        { cp1x: 41, cp1y: 8.8, cp2x: 46, cp2y: 15.8, x: 57, y: 15.8 },
-      ],
-    },
-    secondary: {
-      startX: 10.5,
-      startY: 15.6,
-      segments: [
-        { cp1x: 21, cp1y: 18.8, cp2x: 43, cp2y: 18.8, x: 53.5, y: 15.6 },
-      ],
-    },
-  },
-  // Steady: poised symmetric 1.5-cycle sine
-  focus: {
-    primary: {
-      startX: 7,
-      startY: 14,
-      segments: [
-        { cp1x: 12, cp1y: 7.2, cp2x: 18.2, cp2y: 7.2, x: 23.6, y: 14 },
-        { cp1x: 29, cp1y: 20.8, cp2x: 35.2, cp2y: 20.8, x: 40.4, y: 14 },
-        { cp1x: 45.4, cp1y: 7.8, cp2x: 51.4, cp2y: 8.2, x: 57, y: 14 },
-      ],
-    },
-    secondary: {
-      startX: 10,
-      startY: 14,
-      segments: [
-        { cp1x: 19, cp1y: 10.2, cp2x: 27, cp2y: 17.8, x: 36, y: 14 },
-        { cp1x: 44, cp1y: 10.8, cp2x: 50, cp2y: 16.6, x: 54, y: 14 },
-      ],
-    },
-  },
-  // Pulse: kinetic double-crest peaks with brisk central valley
-  'adhd-beta': {
-    primary: {
-      startX: 7,
-      startY: 14.2,
-      segments: [
-        { cp1x: 11.2, cp1y: 14.2, cp2x: 14.4, cp2y: 6.6, x: 19.2, y: 6.6 },
-        { cp1x: 23.8, cp1y: 6.6, cp2x: 26.8, cp2y: 21.2, x: 32, y: 21.2 },
-        { cp1x: 37.2, cp1y: 21.2, cp2x: 40.2, cp2y: 6.6, x: 44.8, y: 6.6 },
-        { cp1x: 49.6, cp1y: 6.6, cp2x: 52.8, cp2y: 14.2, x: 57, y: 14.2 },
-      ],
-    },
-    secondary: {
-      startX: 10,
-      startY: 14,
-      segments: [
-        { cp1x: 16, cp1y: 9.8, cp2x: 22, cp2y: 18.2, x: 32, y: 14 },
-        { cp1x: 42, cp1y: 9.8, cp2x: 48, cp2y: 18.2, x: 54, y: 14 },
-      ],
-    },
-  },
-  // Lucid: fine, crisp high-frequency tapered harmonic ripple
-  'adhd-gamma': {
-    primary: {
-      startX: 7,
-      startY: 14,
-      segments: [
-        { cp1x: 8.8, cp1y: 11.2, cp2x: 12.2, cp2y: 11.2, x: 14.1, y: 14 },
-        { cp1x: 16.0, cp1y: 19.4, cp2x: 19.4, cp2y: 19.4, x: 21.3, y: 14 },
-        { cp1x: 23.2, cp1y: 7.2, cp2x: 26.6, cp2y: 7.2, x: 28.4, y: 14 },
-        { cp1x: 30.3, cp1y: 21.0, cp2x: 33.7, cp2y: 21.0, x: 35.6, y: 14 },
-        { cp1x: 37.5, cp1y: 7.4, cp2x: 40.9, cp2y: 7.4, x: 42.7, y: 14 },
-        { cp1x: 44.6, cp1y: 19.0, cp2x: 48.0, cp2y: 19.0, x: 49.9, y: 14 },
-        { cp1x: 51.8, cp1y: 11.4, cp2x: 55.1, cp2y: 11.4, x: 57, y: 14 },
-      ],
-    },
-    secondary: {
-      startX: 10,
-      startY: 14,
-      segments: [
-        { cp1x: 17, cp1y: 10.2, cp2x: 25, cp2y: 17.8, x: 32, y: 14 },
-        { cp1x: 39, cp1y: 10.2, cp2x: 47, cp2y: 17.8, x: 54, y: 14 },
-      ],
-    },
-  },
-};
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -266,34 +140,23 @@ function paintCelestialBeamWash(
   ctx.fillRect(0, 0, size, size);
 }
 
-function traceModeWavePath(
-  ctx: CanvasRenderingContext2D,
-  spec: ModeWaveSpec,
-): void {
-  const mapX = (sx: number) => 42 + ((sx - 7) / 50) * 428;
-  const mapY = (sy: number) => 316 + (sy - 14) * 11.5;
-
+function tracePrint(ctx: CanvasRenderingContext2D, samples: Uint8Array, offset = 0) {
   ctx.beginPath();
-  ctx.moveTo(mapX(spec.startX), mapY(spec.startY));
-  for (const seg of spec.segments) {
-    ctx.bezierCurveTo(
-      mapX(seg.cp1x),
-      mapY(seg.cp1y),
-      mapX(seg.cp2x),
-      mapY(seg.cp2y),
-      mapX(seg.x),
-      mapY(seg.y),
-    );
+  for (let i = 0; i < STROKE_POINTS; i++) {
+    const x = 42 + 428 * i / (STROKE_POINTS - 1);
+    const y = 316 + (samples[offset + i] - 128) * 0.9;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
   }
 }
 
 /**
  * Generates an iconic, slimmed-down 512x512 full-bleed cotton-paper album cover
  * for iOS Lock Screen & Dynamic Island: tactile circadian cotton rag texture +
- * "Sone" EB Garamond wordmark + large sculptural wave of the active mode.
+ * "Sone" EB Garamond wordmark + large sculptural wave of the current mix.
  */
 export function generateMediaArtworkDataUrl({
-  mode,
+  samples,
   isPlaying,
   celestial,
 }: MediaArtworkOptions): string {
@@ -381,8 +244,7 @@ export function generateMediaArtworkDataUrl({
   ctx.fillText('Sone', size * 0.5, 134);
   ctx.restore();
 
-  // 5. Large, bold, centered sculptural wave of the active mode (x: 42..470, y ~ 316)
-  const waveSpec = ARTWORK_MODE_WAVES[mode];
+  // 5. Large, bold, centered sculptural wave of the current mix (x: 42..470, y ~ 316)
   const waveColor = isPlaying ? celestial.accent : celestial.ink;
 
   ctx.save();
@@ -393,47 +255,47 @@ export function generateMediaArtworkDataUrl({
 
   if (isPlaying) {
     // Soft capillary outer & mid soak strokes
-    traceModeWavePath(ctx, waveSpec.primary);
+    tracePrint(ctx, samples);
     ctx.lineWidth = 18;
     ctx.globalAlpha = 0.08;
     ctx.stroke();
 
-    traceModeWavePath(ctx, waveSpec.primary);
+    tracePrint(ctx, samples);
     ctx.lineWidth = 12.5;
     ctx.globalAlpha = 0.14;
     ctx.stroke();
 
     // Secondary ghost twin wave
-    traceModeWavePath(ctx, waveSpec.secondary);
+    tracePrint(ctx, samples, STROKE_POINTS);
     ctx.lineWidth = 4.5;
     ctx.globalAlpha = 0.28;
     ctx.stroke();
 
     // Bold primary wave in deep forest ink
-    traceModeWavePath(ctx, waveSpec.primary);
+    tracePrint(ctx, samples);
     ctx.lineWidth = 9.5;
     ctx.globalAlpha = 0.94;
     ctx.stroke();
   } else {
     // Wider soft capillary-bled multiply soak in warm carbon ink when paused
-    traceModeWavePath(ctx, waveSpec.primary);
+    tracePrint(ctx, samples);
     ctx.lineWidth = 26;
     ctx.globalAlpha = 0.11;
     ctx.stroke();
 
-    traceModeWavePath(ctx, waveSpec.primary);
+    tracePrint(ctx, samples);
     ctx.lineWidth = 17;
     ctx.globalAlpha = 0.17;
     ctx.stroke();
 
     // Secondary ghost twin wave
-    traceModeWavePath(ctx, waveSpec.secondary);
+    tracePrint(ctx, samples, STROKE_POINTS);
     ctx.lineWidth = 5;
     ctx.globalAlpha = 0.24;
     ctx.stroke();
 
     // Softly soaked core primary wave
-    traceModeWavePath(ctx, waveSpec.primary);
+    tracePrint(ctx, samples);
     ctx.lineWidth = 8.5;
     ctx.globalAlpha = 0.72;
     ctx.stroke();

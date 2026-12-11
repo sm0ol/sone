@@ -1,3 +1,6 @@
+import { decodePrint } from '../src/lighting/printCodec';
+import { printCard } from '../src/lighting/printCard';
+
 type SkyBucket = 'dawn' | 'day' | 'golden' | 'moonlit';
 type ModeId = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
 type OgModeId = 'pure' | 'relax' | 'focus' | 'adhd-beta' | 'adhd-gamma';
@@ -682,6 +685,14 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   }
 
   const url = new URL(request.url);
+  if (url.pathname === '/mix-print.png') {
+    const samples = decodePrint(url.searchParams.get('print'));
+    const sky = url.searchParams.get('sky');
+    if (!samples || !isValidSky(sky)) return new Response(null, { status: 404 });
+    return new Response(request.method === 'HEAD' ? null : await printCard(samples, sky), {
+      headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=604800, immutable' },
+    });
+  }
   if (!isHtmlPagePath(url.pathname)) {
     return context.next();
   }
@@ -695,7 +706,9 @@ export async function onRequest(context: PagesContext): Promise<Response> {
 
   const isEmbedRoute = normalizedPath === '/embed';
   const isAboutRoute = normalizedPath === '/about';
-  const hasSharedMomentParams = parsedMinutes !== null || explicitSky !== null;
+  const print = url.searchParams.get('print');
+  const hasPrint = normalizedPath === '/' && decodePrint(print) !== null;
+  const hasSharedMomentParams = parsedMinutes !== null || explicitSky !== null || hasPrint;
 
   // Bare root URLs (no route override and no shared moment params) keep the static Four Skies card untouched
   if (!isEmbedRoute && !isAboutRoute && !seoRoute && !hasSharedMomentParams) {
@@ -777,20 +790,25 @@ export async function onRequest(context: PagesContext): Promise<Response> {
   const phaseLabel = SKY_LABELS[sky];
 
   const ogAssetMode: OgModeId = mode;
-  const ogImage = `${url.origin}/og/${sky}-${ogAssetMode}.jpg`;
-  const ogTitle =
-    parsedMinutes !== null
+  const ogImage = hasPrint
+    ? `${url.origin}/mix-print.png?sky=${sky}&print=${print}`
+    : `${url.origin}/og/${sky}-${ogAssetMode}.jpg`;
+  const modeName = { pure: 'Pure', relax: 'Drift', focus: 'Steady', 'adhd-beta': 'Pulse', 'adhd-gamma': 'Lucid' }[mode];
+  const ogTitle = hasPrint && parsedMinutes === null
+    ? `${modeName} mix — Sone`
+    : parsedMinutes !== null
       ? `Sone: ${formatMinutesHHMM(parsedMinutes)} ${phaseLabel}, Free Focus Audio & Calm`
       : `Sone: ${phaseLabel}, Free Generative Focus Audio & Calm`;
-  const ogDescription =
-    'Binaural beats, neural modulation, and generative Ambient & Lo-Fi on living circadian cotton paper. Free, offline.';
+  const ogDescription = hasPrint && parsedMinutes === null
+    ? 'Open this mix in Sone and listen at your own volume.'
+    : 'Binaural beats, neural modulation, and generative Ambient & Lo-Fi on living circadian cotton paper. Free, offline.';
   const ogImageAlt = `${ogTitle}, circadian cotton paper and capillary sine wave`;
   const ogUrl = url.toString();
 
   return new HTMLRewriter()
     .on('meta[property="og:image"]', setContent(ogImage))
     .on('meta[name="twitter:image"]', setContent(ogImage))
-    .on('meta[property="og:image:type"]', setContent('image/jpeg'))
+    .on('meta[property="og:image:type"]', setContent(hasPrint ? 'image/png' : 'image/jpeg'))
     .on('meta[property="og:image:alt"]', setContent(ogImageAlt))
     .on('meta[property="og:title"]', setContent(ogTitle))
     .on('meta[name="twitter:title"]', setContent(ogTitle))

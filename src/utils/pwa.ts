@@ -474,6 +474,7 @@ export function consumeSharedMomentParams(): SharedMomentParams | null {
       params.delete('mode');
       params.delete('m');
       params.delete('w');
+      params.delete('print');
       const nextSearch = params.toString();
       const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState(window.history.state, '', nextUrl);

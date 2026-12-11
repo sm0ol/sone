@@ -29,6 +29,22 @@ struct WidgetTimerTests {
         precondition(snapshot.playbackActionURL.host == "pause")
         precondition(snapshot.needsRefresh(comparedTo: old))
 
+        var changed = snapshot
+        var strokes = Data(repeating: 128, count: 322)
+        strokes[1] = 1
+        strokes[162] = 255
+        let code = strokes.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        changed.mixPrint = code
+        precondition(changed.isMeaningfullyDifferent(from: snapshot))
+        let decoded = try! JSONDecoder().decode(SoneWidgetSnapshot.self, from: JSONEncoder().encode(changed))
+        precondition(decoded.mixPrint == code && !decoded.isMeaningfullyDifferent(from: changed))
+        let art = SoneMixPrint(decoded.mixPrint)
+        precondition(art?.offset(1) == -1 && art?.offset(1, echo: true) == 1)
+        precondition(SoneMixPrint(nil) == nil && SoneMixPrint("bad") == nil)
+
         let state = SoneState()
         var page = SoneStatePayload(
             isPlaying: true, mode: "pure", modeName: "Pure", modeCue: "Brown noise",
@@ -39,6 +55,10 @@ struct WidgetTimerTests {
         )
         precondition(state.apply(page, nativePlaying: false, starting: true))
         precondition(!state.isPlaying)
+        let oldKey = state.paletteCacheKey
+        page.mixPrint = code
+        precondition(state.apply(page, nativePlaying: false, starting: true))
+        precondition(state.paletteCacheKey != oldKey)
         state.setPlayback(true)
         precondition(!state.isLiveStream)
         page.isPlaying = false

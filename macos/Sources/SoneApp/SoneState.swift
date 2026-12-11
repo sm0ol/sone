@@ -38,6 +38,7 @@ final class SoneState: ObservableObject {
     @Published var isBridgeReady: Bool = false
     @Published var isPlaying: Bool = false
     @Published var mode: SoneMode = .focus
+    @Published var mixPrint: String?
     @Published var modeName: String = "Steady"
     @Published var modeCue: String = "Settle into focus"
     @Published var masterVolume: Double = 0.78
@@ -137,6 +138,8 @@ final class SoneState: ObservableObject {
         if let rawMode = payload["mode"] as? String, let parsed = SoneMode(rawValue: rawMode), parsed != mode {
             mode = parsed
         }
+        let printCode = payload["mixPrint"] as? String
+        if printCode != mixPrint { mixPrint = printCode }
         if let name = payload["modeName"] as? String, name != modeName {
             modeName = name
         }

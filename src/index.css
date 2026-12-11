@@ -739,8 +739,13 @@ html[data-sky-dark="true"] .tapered-rule {
     min-height: 44px;
   }
 
-  .mode-sig-btn:active {
+  nav:not([data-sliding="true"]) .mode-sig-btn:active {
     transform: scale(0.91);
+  }
+
+  nav[data-sliding="true"] .mode-sig-btn[data-active="true"] .mode-microwave {
+    animation: none;
+    transition-duration: 80ms;
   }
 
   .mode-microwave {

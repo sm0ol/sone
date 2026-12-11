@@ -1,3 +1,4 @@
+import SoneAudioHost
 import SwiftUI
 
 private enum SonePopoverFont {
@@ -151,6 +152,7 @@ struct SonePopoverView: View {
                     } else {
                         ZStack {
                             LivingCapillaryWaveView(
+                                impression: SoneMixPrint(state.mixPrint),
                                 mode: state.mode,
                                 playing: state.isPlaying,
                                 visible: state.isPopoverVisible,
@@ -350,7 +352,7 @@ private func modeWaveCycles(_ mode: SoneMode) -> Double {
 /// - Smoothly morphs wave density when switching modes.
 @MainActor
 private final class PopoverWaveController: ObservableObject {
-    static let sampleCount = 120
+    static let sampleCount = SoneMixPrint.points
 
     var phase: Double = 1.15
     var linearSoak: Double = 1.0
@@ -461,6 +463,7 @@ private final class PopoverWaveController: ObservableObject {
 
 /// Animates the capillary wave only while the popover is visible and playback is active.
 private struct LivingCapillaryWaveView: View {
+    let impression: SoneMixPrint?
     let mode: SoneMode
     let playing: Bool
     let visible: Bool
@@ -512,7 +515,7 @@ private struct LivingCapillaryWaveView: View {
                         : 1 - pow(-2 * soakLinear + 2, 3) / 2)
                     : (1 - pow(1 - soakLinear, 3))
 
-                let primaryY = samplePrimaryY(
+                var primaryY = samplePrimaryY(
                     count: count,
                     midY: midY,
                     amp: amp,
@@ -521,7 +524,7 @@ private struct LivingCapillaryWaveView: View {
                     pureBlend: controller.currentPureBlend,
                     phase: controller.phase
                 )
-                let secondaryY = sampleSecondaryY(
+                var secondaryY = sampleSecondaryY(
                     count: count,
                     midY: midY,
                     amp: amp,
@@ -530,6 +533,14 @@ private struct LivingCapillaryWaveView: View {
                     phase: controller.phase
                 )
 
+                if let impression {
+                    // Keep the printed contour recognizable as the live carrier moves through it.
+                    let motion: CGFloat = playing ? 0.28 : 0
+                    for i in 0..<count {
+                        primaryY[i] = midY + CGFloat(impression.offset(i)) * 10 + (primaryY[i] - midY) * motion
+                        secondaryY[i] = midY + CGFloat(impression.offset(i, echo: true)) * 10 + (secondaryY[i] - midY) * motion
+                    }
+                }
                 let primaryPath = buildStrokePath(width: w, yCoords: primaryY)
                 let secondaryPath = buildStrokePath(width: w, yCoords: secondaryY)
 

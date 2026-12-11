@@ -1,7 +1,8 @@
 import {
   ATMOSPHERE_KEYS, getSoundscapeBalance, type AtmosphereKey, type AudioMixConfig,
 } from '../types/audio';
-import { mixKey } from '../storage/durability';
+import { STROKE_POINTS, encodePrint } from './printCodec';
+import { decodeMixFromHash, encodeMixToHash, mixKey } from '../storage/durability';
 import { inkContour, updateInkWeights } from './atmosphereInk';
 import { createMusicInk, musicContour, musicEcho } from './musicInk';
 
@@ -53,25 +54,54 @@ export function describeMix(mix: AudioMixConfig, full = false) {
 
 // Print a still from the same contours as the live wave. The mix chooses
 // the phase, so renaming or favoriting a slip never redraws its impression.
-export function mixImpression(mix: AudioMixConfig) {
+export function mixSamples(mix: AudioMixConfig) {
+  return samplesFromKey(mixKey(mix));
+}
+
+export function samplesFromKey(key: string) {
+  // Use the same precision as a restored link, even mid-drag.
+  const mix = decodeMixFromHash(key);
+  if (!mix) throw new Error('Invalid mix impression key');
   let seed = 2166136261;
-  for (const ch of mixKey(mix)) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+  for (const ch of key) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
   const ink = createMusicInk(mix);
   ink.phase = (seed >>> 0) / 2 ** 32 * Math.PI * 2;
   ink.swell = ink.phase * 1.7;
   ink.rhythm = ink.phase * 2.3;
   const atmosphereOnly = mix.mode === 'pure' || !mix.music.volume;
   if (atmosphereOnly) updateInkWeights(ink.layers, mix.noise, Infinity);
-  const paths = ['', ''];
-  for (let i = 0; i <= 160; i++) {
-    const u = i / 160;
+  const bytes = new Uint8ClampedArray(STROKE_POINTS * 2);
+  for (let i = 0; i < STROKE_POINTS; i++) {
+    const u = i / (STROKE_POINTS - 1);
     const taper = Math.sin(Math.PI * u) ** 0.65;
     const stroke = atmosphereOnly ? inkContour(ink.layers, u, ink.phase) : musicContour(ink, u);
     const echo = atmosphereOnly ? inkContour(ink.layers, u, ink.phase + 0.85) * 0.52 : musicEcho(ink, u);
     const scale = atmosphereOnly ? 32 : 52;
-    const move = (i ? 'L' : 'M') + i + ' ';
-    paths[0] += move + (44 - scale * stroke * taper).toFixed(1);
-    paths[1] += move + (44 - scale * echo * taper).toFixed(1);
+    bytes[i] = 128 - 127 * scale * stroke * taper / 44;
+    bytes[i + STROKE_POINTS] = 128 - 127 * scale * echo * taper / 44;
   }
-  return paths;
+  return new Uint8Array(bytes.buffer);
+}
+
+export function mixImpression(mix: AudioMixConfig) {
+  const bytes = mixSamples(mix);
+  return [0, STROKE_POINTS].map(offset => {
+    let path = '';
+    for (let i = 0; i < STROKE_POINTS; i++) {
+      const y = 44 + (bytes[offset + i] - 128) * 44 / 127;
+      path += (i ? 'L' : 'M') + i + ' ' + y.toFixed(1);
+    }
+    return path;
+  });
+}
+
+// Sharing the sky preserves the time and mode only. The Lab shares a full
+// mix in the fragment, which is never sent to the preview renderer.
+export function shareMixUrl(mix: AudioMixConfig, skyMinutes?: number) {
+  const url = new URL('https://sone.audio/');
+  url.searchParams.set('mode', mix.mode);
+  url.searchParams.set('print', encodePrint(mixSamples(mix)));
+  if (skyMinutes === undefined) url.hash = encodeMixToHash(mix);
+  else url.searchParams.set('m', String(skyMinutes));
+  return url.href;
 }
