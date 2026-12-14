@@ -2797,7 +2797,7 @@ export function App() {
     const publish = () => {
       const modes = Object.fromEntries((Object.keys(MODE_PRESETS) as MentalMode[]).map(mode => {
         const config = mode === audio.config.mode
-          ? audio.config : persistence.modeConfigs[mode] ?? MODE_PRESETS[mode];
+          ? audio.config : limitMixSounds(persistence.modeConfigs[mode] ?? MODE_PRESETS[mode]);
         return [mode, {
           config: JSON.stringify(config),
           mixPrint: encodePrint(samplesFromKey(mixKey(config))),

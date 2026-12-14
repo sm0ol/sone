@@ -118,7 +118,7 @@ public struct SoneMixConfigPayload: Decodable, Sendable {
             (cfg.hybrid_balance, cfg.music_volume, cfg.bpm, cfg.brightness, cfg.key_index) = (0.1, 0.76, 66, 0.38, 3)
             (cfg.binaural_enabled, cfg.binaural_beat_hz, cfg.binaural_carrier_hz, cfg.binaural_volume) = (1, 8, 174, 0.32)
             (cfg.neural_enabled, cfg.neural_mod_rate_hz, cfg.neural_depth, cfg.neural_spatial_motion) = (1, 6, 0.28, 1)
-            noise = (0.08, 0.12, 0.26, 0.06)
+            noise = (0.08, 0.12, 0.26, 0)
         case SONE_MODE_ADHD_BETA:
             cfg.master_volume = 0.8
             cfg.music_source = Int32(SONE_SOURCE_LOFI.rawValue)
