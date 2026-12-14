@@ -10,6 +10,7 @@ import { cloneMixConfig, type ModeConfigMap } from '../storage/db';
 import {
   MODE_META,
   MODE_PRESETS,
+  limitMixSounds,
   type AudioMixConfig,
   type AudioOutputRoute,
   type AudioTelemetry,
@@ -60,6 +61,7 @@ export interface UseAudioEngineResult {
   start: () => Promise<void>;
   stop: () => void;
   setConfig: (next: SetStateAction<AudioMixConfig>) => void;
+  previewMix: (original: AudioMixConfig | null) => void;
   applyMode: (mode: MentalMode) => void;
   resetMode: (mode: MentalMode) => void;
   nextVariation: () => void;
@@ -151,7 +153,7 @@ export function useAudioEngine(
   suppressMediaSession = false,
 ): UseAudioEngineResult {
   const [config, setConfigState] = useState<AudioMixConfig>(() =>
-    cloneMixConfig(initialConfig),
+    cloneMixConfig(limitMixSounds(initialConfig)),
   );
   const [telemetry, setTelemetry] = useState<AudioTelemetry>(() =>
     audioEngine.getTelemetry(),
@@ -222,7 +224,7 @@ export function useAudioEngine(
       return;
     }
 
-    const cloned = cloneMixConfig(initialConfig);
+    const cloned = cloneMixConfig(limitMixSounds(initialConfig));
     configRef.current = cloned;
     sessionModeCacheRef.current[cloned.mode] = cloned;
     setConfigState(cloned);
@@ -252,7 +254,7 @@ export function useAudioEngine(
   const setConfig = useCallback((next: SetStateAction<AudioMixConfig>) => {
     const resolved =
       typeof next === 'function' ? next(configRef.current) : next;
-    const cloned = cloneMixConfig(resolved);
+    const cloned = cloneMixConfig(limitMixSounds(resolved));
     configRef.current = cloned;
     resetModesRef.current.delete(cloned.mode);
     sessionModeCacheRef.current[cloned.mode] = cloned;
@@ -261,6 +263,15 @@ export function useAudioEngine(
     applyEngineConfig(cloned);
     onConfigChangeRef.current?.(cloned);
   }, [applyEngineConfig]);
+
+  // Audition only. Keep persistence, mode memory, sharing and device volume
+  // on the live edit, including when a session changes modes during a hold.
+  const previewMix = useCallback((original: AudioMixConfig | null) => {
+    const current = configRef.current;
+    audioEngine.updateConfig(original && original.mode === current.mode
+      ? { ...original, masterVolume: current.masterVolume }
+      : current);
+  }, []);
 
   const applyMode = useCallback(
     (mode: MentalMode) => {
@@ -550,6 +561,7 @@ export function useAudioEngine(
     start,
     stop,
     setConfig,
+    previewMix,
     applyMode,
     resetMode,
     nextVariation,

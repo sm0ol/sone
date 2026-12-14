@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { EmbedSlipView } from '../../src/components/EmbedSlipView';
 import { RotaryInkDial } from '../../src/components/RotaryInkDial';
 import { VerticalInkFader } from '../../src/components/VerticalInkFader';
+import { HomeSounds } from '../../src/components/HomeSounds';
 import { MiniSlipPiP } from '../../src/components/MiniSlipPiP';
 import { OpenBrainAudioEngine } from '../../src/audio/engine';
 import { restoreTimerEngine } from '../../src/hooks/useTimer';
@@ -16,13 +17,18 @@ import { followMusic } from '../../src/lighting/musicResponse';
 import { advanceMusicInk, createMusicInk, musicContour, musicEcho } from '../../src/lighting/musicInk';
 import { inkContour, updateInkWeights } from '../../src/lighting/atmosphereInk';
 import { computeCelestialState } from '../../src/lighting/celestial';
-import { ATMOSPHERE_KEYS, MODE_PRESETS } from '../../src/types/audio';
+import { buildMoonPhasePath, CelestialControl } from '../../src/components/CelestialControl';
+import { ATMOSPHERE_KEYS, ATMOSPHERE_CATALOG, MODE_PRESETS, MAX_MIX_SOUNDS, changeMixSound, getSoundscapeBalance, limitMixSounds, mixSounds, soundLevels, soundscapePatch } from '../../src/types/audio';
 import { cloneMixConfig, db } from '../../src/storage/db';
 import { inflateSync } from 'node:zlib';
 import { onRequest as renderSharedPage } from '../../functions/[[path]]';
 import { slideIndex } from '../../src/components/modeSlide';
 import { decodePrint, encodePrint, STROKE_POINTS } from '../../src/lighting/printCodec';
 import { describeMix, mixImpression, mixSamples, shareMixUrl } from '../../src/lighting/mixIdentity';
+import { LabModal } from '../../src/components/LabModal';
+import { Music } from '../../src/components/lab/Music';
+import { Depth } from '../../src/components/lab/Depth';
+import { SoundDetail, SoundPicker, sounds } from '../../src/components/lab/Atmospheres';
 import { SavedMixSlip } from '../../src/components/SavedMixSlip';
 import { LedgerSheet, SealDetail } from '../../src/components/LedgerSheet';
 import { mergeSyncSnapshots, SYNC_MAX_SESSIONS, encryptSyncSnapshot } from '../../src/storage/sync';
@@ -36,6 +42,167 @@ import {
   packEngineConfig, PACKED_CONFIG_LENGTH, PACKED_CONFIG_INDEX as I,
   SONE_DSP_ABI_VERSION, SONE_ATMOS_ORDER, SONE_CHAPTER, SONE_DELIVERY, SONE_PALETTE,
 } from '../../src/audio/wasmConfigPack';
+
+
+test('Lab opens on the sounds controlled from Home', () => {
+  const config = cloneMixConfig(MODE_PRESETS.focus);
+  const render = config => renderToStaticMarkup(createElement(LabModal, {
+    open: true, inlinePage: true, config, selectedSounds: mixSounds(config, ['fire', 'white', 'thunder']),
+    presets: [], isPlaying: false,
+  }));
+  const steady = render(config);
+  assert.deepEqual([...sounds].sort(), [...ATMOSPHERE_KEYS].sort());
+  assert.equal(steady.match(/aria-orientation="vertical"/g).length, 3);
+  for (const name of ['Rain', 'Brown noise', 'Pink noise']) {
+    assert.ok(steady.includes('aria-label="' + name + ' volume"'));
+  }
+  assert.doesNotMatch(steady, /Fire volume|Lo-Fi Controls|type="text"/);
+  const pure = render(cloneMixConfig(MODE_PRESETS.pure));
+  assert.equal(pure.match(/aria-orientation="vertical"/g).length, 1);
+  assert.doesNotMatch(pure, /lab-tabs|Music volume|Focus tone|More depth controls/);
+  const empty = cloneMixConfig(MODE_PRESETS.pure);
+  empty.noise.brown = 0;
+  assert.match(render(empty), /Add sound/);
+  assert.match(steady, /lab-tabs.*Music.*Sounds.*Depth/);
+  assert.match(steady, /Swap.*Brightness.*Motion.*Remove/);
+  assert.doesNotMatch(steady, /Edit sounds|Add sound|Music volume/);
+  assert.match(steady, /<header[^>]*>.*Saved mixes.*<\/header>/);
+  assert.doesNotMatch(steady.match(/<header.*?<\/header>/)[0], /Undo/);
+  assert.match(steady, /<footer.*Undo.*Hold to compare.*Save mix.*<\/footer>/);
+});
+
+test('Lab swaps preserve the Home slot, level and mute state through storage and sharing', () => {
+  const mix = cloneMixConfig(MODE_PRESETS.focus);
+  const order = ['rain', 'pink', 'brown'];
+  const next = changeMixSound(mix, order, 'pink', 'waves');
+  assert.equal(next.noise.waves, mix.noise.pink);
+  assert.equal(next.noise.pink, 0);
+  assert.equal(changeMixSound(mix, order, null, 'fire'), mix);
+  assert.equal(changeMixSound(mix, order, 'rain', 'brown'), mix);
+  const muted = { ...next, ...soundLevels(next, { waves: 0 }) };
+  const swapped = changeMixSound(muted, mixSounds(muted), 'waves', 'fire');
+  for (const restore of [cloneMixConfig, sanitizeAudioMixConfig, m => decodeMixFromHash(encodeMixToHash(m))]) {
+    assert.deepEqual(mixSounds(restore(next)), ['rain', 'waves', 'brown']);
+    const result = restore(swapped);
+    assert.deepEqual(mixSounds(result), ['rain', 'fire', 'brown']);
+    assert.equal(result.noise.fire, 0);
+    assert.deepEqual(result.mutedSounds, { fire: mix.noise.pink });
+  }
+  const removed = changeMixSound(swapped, mixSounds(swapped), 'fire', null);
+  assert.deepEqual(mixSounds(removed), ['rain', 'brown']);
+  assert.equal(removed.mutedSounds, undefined);
+  const added = changeMixSound(removed, mixSounds(removed), null, 'wind');
+  assert.deepEqual(mixSounds(added), ['rain', 'brown', 'wind']);
+  assert.ok(added.noise.wind > 0);
+  assert.deepEqual(sanitizeAudioMixConfig({ ...mix, soundOrder: ['rain', 'junk', 'rain', 'pink', 'brown', 'fire'] }).soundOrder, order);
+});
+
+test('all defaults fit one Home row and Drift drops Vinyl only', () => {
+  assert.equal(MAX_MIX_SOUNDS, 3);
+  for (const mix of Object.values(MODE_PRESETS)) {
+    assert.equal(limitMixSounds(mix), mix);
+    const selected = mixSounds(mix, ['white', 'fire', 'wind']);
+    assert.ok(selected.length <= MAX_MIX_SOUNDS);
+    assert.deepEqual(selected.slice().sort(), sounds.filter(key => mix.noise[key] > 0).sort());
+    const html = renderToStaticMarkup(createElement(SoundPicker, { selected, replacing: true }));
+    assert.equal(html.match(/<button/g).length, sounds.length - selected.length);
+    for (const key of sounds) assert.equal(html.includes(ATMOSPHERE_CATALOG[key].cue), !selected.includes(key));
+    assert.doesNotMatch(html, /lab-columns|Swipe|role="switch"/);
+    const home = renderToStaticMarkup(createElement(HomeSounds, { selected, config: mix }));
+    assert.equal(home.match(/role="slider"/g).length, selected.length);
+    assert.doesNotMatch(home, /Next sound|Previous sound/);
+  }
+  assert.deepEqual(mixSounds(MODE_PRESETS.relax), ['brown', 'rain', 'pink']);
+  assert.equal(MODE_PRESETS.relax.noise.vinyl, 0);
+  assert.equal(MODE_PRESETS['adhd-beta'].noise.vinyl, 0.12);
+  assert.equal(MODE_PRESETS['adhd-gamma'].noise.vinyl, 0.1);
+});
+
+test('older mixes play their three loudest layers without modifying the source', () => {
+  const drift = cloneMixConfig(MODE_PRESETS.relax);
+  const old = { ...drift, noise: { ...drift.noise, vinyl: 0.06 } };
+  const link = encodeMixToHash(old);
+  const recalled = limitMixSounds(decodeMixFromHash(link));
+  assert.deepEqual(recalled.noise, drift.noise);
+  assert.equal(mixKey(recalled), mixKey(drift));
+  assert.equal(decodeMixFromHash(link).noise.vinyl, 0.06);
+  assert.equal(old.noise.vinyl, 0.06);
+  const saved = { ...old, mutedSounds: { fire: 0.5 }, noise: { ...old.noise, wind: 0.5 } };
+  const live = limitMixSounds(saved);
+  assert.deepEqual(mixSounds(live), ['rain', 'pink', 'wind']);
+  assert.equal(live.noise.brown, 0);
+  assert.equal(live.noise.vinyl, 0);
+  assert.deepEqual(saved.mutedSounds, { fire: 0.5 });
+  assert.equal(saved.noise.brown, 0.08);
+});
+
+test('mute keeps a slider in place through save and recall while removal clears it', () => {
+  const mix = cloneMixConfig(MODE_PRESETS.focus);
+  const before = mixSounds(mix);
+  const muted = { ...mix, ...soundLevels(mix, { rain: 0 }) };
+  assert.equal(muted.noise.rain, 0);
+  for (const restored of [cloneMixConfig(muted), sanitizeAudioMixConfig(muted), decodeMixFromHash(encodeMixToHash(muted))]) {
+    assert.deepEqual(mixSounds(restored), before);
+    assert.equal(restored.mutedSounds.rain, mix.noise.rain);
+    const unmuted = { ...restored, ...soundLevels(restored, { rain: restored.mutedSounds.rain }) };
+    assert.equal(mixKey(unmuted), mixKey(mix));
+    const removed = { ...restored, ...soundLevels(restored, { rain: 0 }, 'remove') };
+    assert.deepEqual(mixSounds(removed), before.filter(k => k !== 'rain'));
+    assert.equal(removed.mutedSounds, undefined);
+  }
+  assert.deepEqual(mixSounds(MODE_PRESETS.pure), ['brown']);
+  assert.equal(sanitizeAudioMixConfig({ ...mix, mutedSounds: { rain: 0.6, fake: 1 } }).mutedSounds, undefined);
+});
+
+test('Lab keeps local sound settings and their opening values distinct from the whole mix', () => {
+  const original = cloneMixConfig(MODE_PRESETS.focus);
+  const mix = cloneMixConfig(original);
+  mix.noiseTone.warmth = 0.12;
+  mix.noiseTone.perSound.rain = { tone: 0.38, motion: 0.22 };
+  mix.noise.rain = 0.32;
+  const detail = renderToStaticMarkup(createElement(SoundDetail, { mix, original, sound: 'rain' }));
+  assert.match(detail, /Rain against glass.*Swap.*Remove Rain/);
+  assert.doesNotMatch(detail, /aria-label="Volume"/);
+  assert.match(detail, /aria-label="Brightness" aria-valuetext="38%"/);
+  assert.match(detail, /aria-label="Motion" aria-valuetext="22%"/);
+  assert.doesNotMatch(detail, /12%/);
+});
+
+test('Lab surfaces relevant music settings and keeps the same soundscape endpoints as Home', () => {
+  const original = cloneMixConfig(MODE_PRESETS.focus);
+  const mix = cloneMixConfig(original);
+  const render = () => renderToStaticMarkup(createElement(Music, { original, mix }));
+  assert.match(render(), /Instruments.*Auto.*Tide.*Felt.*Hearth.*Lattice.*Ember.*Halo.*Nocturne.*Music volume.*Soundscape/);
+  assert.equal(render().match(/aria-pressed="true"/g).length, 1);
+  assert.match(render(), /<details.*More music controls.*aria-label="Tempo"/);
+  for (const [position, expected] of [[0.04, 0], [0.05, 0.05], [0.95, 0.95], [0.96, 1]]) {
+    Object.assign(mix.music, soundscapePatch(position));
+    assert.equal(getSoundscapeBalance(mix), expected);
+    assert.equal(render().split('<details')[0].includes('Drums'), expected > 0);
+    assert.equal(render().includes('Ambient texture'), expected < 1);
+    assert.equal(render().includes('Drum pattern'), expected > 0);
+  }
+  mix.music.drumsEnabled = false;
+  assert.doesNotMatch(render(), /Drum pattern/);
+  assert.doesNotMatch(render().split('<details')[0], /type="range".*aria-label="Tempo"/);
+});
+
+test('Depth explains the Home dial and gates controls for muted effects', () => {
+  const original = cloneMixConfig(MODE_PRESETS.focus);
+  const mix = cloneMixConfig(original);
+  const render = advanced => {
+    const html = renderToStaticMarkup(createElement(Depth, { mix, original, telemetry: {} }));
+    return advanced ? html : html.split('<details')[0];
+  };
+  assert.match(render(false), /Tone delivery.*Auto.*Headphones.*Speakers/);
+  assert.match(render(false), /Depth dial on Home/);
+  assert.doesNotMatch(render(false), /aria-label="Beat rate"/);
+  assert.match(render(true), /aria-label="Beat rate"/);
+  mix.binaural.enabled = false;
+  mix.music.volume = 0;
+  assert.doesNotMatch(render(true), /Beat rate|Pulse speed|Stereo sway/);
+  assert.doesNotMatch(render(false), /Tone delivery|aria-label="Music pulse"/);
+});
 
 test('saved and shared mixes preserve all selectable sound settings', () => {
   for (const preset of Object.values(MODE_PRESETS)) {
@@ -410,6 +577,18 @@ test('changing a Pure mix blends the ink by level, independently of frame rate',
   assert.ok(Math.abs(inkContour(weights, 0.31, 2) - (0.75 * brown + 0.25 * rain)) < 1e-12);
   updateInkWeights(weights, silent, Infinity);
   assert.deepEqual(weights, silent);
+});
+
+test('both header triggers start at the left crescent throughout the night', () => {
+  for (const minute of [21 * 60 + 11, 0, 4 * 60]) {
+    const celestial = computeCelestialState(minute, new Date(2026, 11, 11));
+    assert.equal(celestial.body, 'moon');
+    for (const compact of [false, true]) {
+      const html = renderToStaticMarkup(createElement(CelestialControl, { celestial, compact }));
+      assert.ok(html.includes(`d="${buildMoonPhasePath(0)}"`), `minute ${minute}, compact ${compact}`);
+      assert.ok(html.includes('transform="rotate(-18.00 8 8)"'));
+    }
+  }
 });
 
 test('label pigments stay legible against base paper through the solar cycle', () => {

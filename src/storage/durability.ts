@@ -1,6 +1,7 @@
 import {
   ATMOSPHERE_KEYS,
   DEFAULT_NOISE_TONE,
+  MAX_MIX_SOUNDS,
   MODE_PRESETS,
   type AmbientChapterSetting,
   type AtmosphereKey,
@@ -13,6 +14,7 @@ import {
   type LofiGrooveSetting,
   type LofiTimbreSetting,
   type MentalMode,
+  type NoiseMixerConfig,
   type NoiseToneConfig,
   type SavedPreset,
   type SoundSourceMode,
@@ -234,6 +236,17 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
     return null;
   }
 
+  const soundOrder = Array.isArray(raw.soundOrder)
+    ? [...new Set(raw.soundOrder.filter((k): k is AtmosphereKey => ATMOSPHERE_KEYS.includes(k)))].slice(0, MAX_MIX_SOUNDS)
+    : undefined;
+  const mutedSounds: Partial<NoiseMixerConfig> = {};
+  if (isRecord(raw.mutedSounds)) {
+    for (const key of ATMOSPHERE_KEYS) {
+      const level = roundTo(readClampedNumber(raw.mutedSounds[key], 0, 1, 0), 3);
+      if (level > 0 && noiseRaw[key] === 0) mutedSounds[key] = level;
+    }
+  }
+
   const source = isSoundSource(musicRaw.source)
     ? musicRaw.source
     : base.music.source;
@@ -370,6 +383,8 @@ export function sanitizeAudioMixConfig(raw: unknown): AudioMixConfig | null {
         3,
       ),
     },
+    ...(soundOrder && { soundOrder }),
+    ...(Object.keys(mutedSounds).length > 0 && { mutedSounds }),
     noiseTone: sanitizeNoiseTone(
       raw.noiseTone,
       base.noiseTone ?? DEFAULT_NOISE_TONE,
@@ -745,6 +760,8 @@ interface CompactMixPayload {
     number?,
   ];
   nt?: CompactNoiseTone;
+  muted?: Partial<NoiseMixerConfig>;
+  order?: AtmosphereKey[];
 }
 
 function encodeCompactNoiseTone(
@@ -852,6 +869,8 @@ function toCompactPayload(config: AudioMixConfig): CompactMixPayload {
       roundTo(clamp(config.noise.bowl, 0, 1), 3),
     ],
     nt,
+    muted: config.mutedSounds,
+    order: config.soundOrder,
   };
 }
 
@@ -888,6 +907,8 @@ function fromCompactPayload(raw: unknown): AudioMixConfig | null {
 
   return sanitizeAudioMixConfig({
     mode: raw.m,
+    mutedSounds: raw.muted,
+    soundOrder: raw.order,
     masterVolume: raw.mv,
     music: {
       source: mu[0],

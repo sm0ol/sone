@@ -1,11 +1,8 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
 import { RotateCcw, SkipForward } from 'lucide-react';
 import type { TimerState } from '../hooks/useTimer';
 import {
-  ATMOSPHERE_CATALOG,
-  ATMOSPHERE_KEYS,
   DEFAULT_NOISE_TONE,
-  DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   getContinuousDepth,
   getSoundscapeBalance,
@@ -23,6 +20,7 @@ import { ConcentricPlaySeal } from './ConcentricPlaySeal';
 import { TaperedRule } from './CottonPaperCanvas';
 import { InkStamp } from './InkStamp';
 import { RotaryInkDial } from './RotaryInkDial';
+import { HomeSounds } from './HomeSounds';
 import { VerticalInkFader } from './VerticalInkFader';
 
 interface SanctuaryViewProps {
@@ -38,7 +36,7 @@ interface SanctuaryViewProps {
   onNoiseMotionChange: (motion: number) => void;
   onIntensityChange?: (level: IntensityLevel) => void;
   onNoiseChange: (patch: Partial<NoiseMixerConfig>) => void;
-  pinnedAtmospheres?: readonly AtmosphereKey[];
+  selectedSounds: readonly AtmosphereKey[];
   onMasterVolumeChange: (volume: number) => void;
   timerState: TimerState;
   timerHeld?: boolean;
@@ -182,7 +180,7 @@ export function SanctuaryView({
   onNoiseWarmthChange,
   onNoiseMotionChange,
   onNoiseChange,
-  pinnedAtmospheres = DEFAULT_PINNED_ATMOSPHERES,
+  selectedSounds,
   onMasterVolumeChange,
   timerState,
   timerHeld = false,
@@ -242,75 +240,13 @@ export function SanctuaryView({
   const captionMode = preview ?? config.mode;
   const isHoverPreview = preview !== null && preview !== config.mode;
 
-  // Remember all 10 atmosphere layers' and master volume's last non-zero level across off/on toggles
-  const lastAtmoLevelsRef = useRef<Record<AtmosphereKey, number>>({
-    brown:
-      config.noise.brown > 0.005
-        ? config.noise.brown
-        : ATMOSPHERE_CATALOG.brown.defaultLevel,
-    pink:
-      config.noise.pink > 0.005
-        ? config.noise.pink
-        : ATMOSPHERE_CATALOG.pink.defaultLevel,
-    white:
-      config.noise.white > 0.005
-        ? config.noise.white
-        : ATMOSPHERE_CATALOG.white.defaultLevel,
-    rain:
-      config.noise.rain > 0.005
-        ? config.noise.rain
-        : ATMOSPHERE_CATALOG.rain.defaultLevel,
-    vinyl:
-      config.noise.vinyl > 0.005
-        ? config.noise.vinyl
-        : ATMOSPHERE_CATALOG.vinyl.defaultLevel,
-    fire:
-      config.noise.fire > 0.005
-        ? config.noise.fire
-        : ATMOSPHERE_CATALOG.fire.defaultLevel,
-    wind:
-      config.noise.wind > 0.005
-        ? config.noise.wind
-        : ATMOSPHERE_CATALOG.wind.defaultLevel,
-    waves:
-      config.noise.waves > 0.005
-        ? config.noise.waves
-        : ATMOSPHERE_CATALOG.waves.defaultLevel,
-    thunder:
-      config.noise.thunder > 0.005
-        ? config.noise.thunder
-        : ATMOSPHERE_CATALOG.thunder.defaultLevel,
-    bowl:
-      config.noise.bowl > 0.005
-        ? config.noise.bowl
-        : ATMOSPHERE_CATALOG.bowl.defaultLevel,
-  });
   const lastVolumeRef = useRef<number>(
     config.masterVolume > 0.005 ? config.masterVolume : 0.78,
   );
 
-  for (const key of ATMOSPHERE_KEYS) {
-    const level = config.noise[key] ?? 0;
-    if (level > 0.005) {
-      lastAtmoLevelsRef.current[key] = level;
-    }
-  }
   if (config.masterVolume > 0.005) {
     lastVolumeRef.current = config.masterVolume;
   }
-
-  const pinnedAtmosphereItems = pinnedAtmospheres
-    .slice(0, 3)
-    .map((key) => ATMOSPHERE_CATALOG[key]);
-
-  const faderBankMobileLayoutClass =
-    pinnedAtmosphereItems.length === 3
-      ? 'grid grid-cols-[1fr_1fr_1fr_1px_1fr] max-w-[360px]'
-      : pinnedAtmosphereItems.length === 2
-        ? 'grid grid-cols-[1fr_1fr_1px_1fr] max-w-[290px]'
-        : pinnedAtmosphereItems.length === 1
-          ? 'grid grid-cols-[1fr_1px_1fr] max-w-[210px]'
-          : 'flex items-center justify-center gap-5 max-w-[280px]';
 
   const handleTimerChip = (val: TimerChipId) => {
     if (val === 'infinite') {
@@ -321,28 +257,6 @@ export function SanctuaryView({
     if (!Number.isFinite(mins)) return;
     if (isPureMode && isPomodoro) onTimerModeChange('countdown');
     onDurationChange(mins);
-  };
-
-  const toggleAtmosphere = (key: AtmosphereKey, fallbackLevel: number) => {
-    const current = config.noise[key];
-    if (current > 0.005) {
-      lastAtmoLevelsRef.current[key] = current;
-      onNoiseChange({ [key]: 0 });
-    } else {
-      const restore = Math.max(
-        0.04,
-        lastAtmoLevelsRef.current[key] || fallbackLevel,
-      );
-      onNoiseChange({ [key]: restore });
-    }
-  };
-
-  const handleAtmosphereLevel = (key: AtmosphereKey, nextLevel: number) => {
-    const clamped = Math.max(0, Math.min(1, nextLevel));
-    if (clamped > 0.005) {
-      lastAtmoLevelsRef.current[key] = clamped;
-    }
-    onNoiseChange({ [key]: clamped });
   };
 
   const toggleMasterVolume = () => {
@@ -893,43 +807,9 @@ export function SanctuaryView({
             }}
           />
 
-          {/* Vertical Ink Fader Bank: 0..3 Pinned Atmospheres | Volume */}
-          <div
-            aria-label="Atmosphere and Volume Faders"
-            className={`${faderBankMobileLayoutClass} items-center justify-items-center w-full mx-auto md:flex md:items-center md:gap-3.5 lg:gap-5 md:w-auto md:max-w-none md:mx-0`}
-          >
-            {pinnedAtmosphereItems.length === 0 ? (
-              <button
-                type="button"
-                onClick={onOpenLab}
-                className="appearance-none bg-transparent border-0 px-1 py-2 font-mono-tech text-xs text-[var(--ink-faint)] hover:text-[var(--ink)] cursor-pointer underline-offset-4 hover:underline transition-colors text-center max-w-[110px] leading-snug"
-              >
-                Pin sounds in The Lab
-              </button>
-            ) : (
-              pinnedAtmosphereItems.map((item) => (
-                <VerticalInkFader
-                  key={item.key}
-                  label={item.shortLabel}
-                  value={config.noise[item.key] ?? 0}
-                  onChange={(next) => handleAtmosphereLevel(item.key, next)}
-                  onToggle={() => toggleAtmosphere(item.key, item.defaultLevel)}
-                  tone="accent"
-                  ariaLabel={`${item.label} atmosphere level`}
-                />
-              ))
-            )}
-
-            {/* Fading Vertical Hairline Divider: [Atmosphere] | [Volume] */}
-            <div
-              aria-hidden="true"
-              className="w-px h-[112px] md:h-[126px] shrink-0 ink-multiply"
-              style={{
-                backgroundImage:
-                  'linear-gradient(180deg, transparent, var(--rule) 14%, var(--rule) 86%, transparent)',
-              }}
-            />
-
+          <div className="home-faders" style={{ '--columns': selectedSounds.length } as CSSProperties}>
+            <HomeSounds config={config} selected={selectedSounds} onChange={onNoiseChange} />
+            <div aria-hidden="true" className="home-divider ink-multiply" />
             <VerticalInkFader
               label="Volume"
               value={config.masterVolume}

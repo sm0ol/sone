@@ -346,7 +346,65 @@ export interface AudioMixConfig {
   binaural: BinauralConfig;
   neural: NeuralDspConfig;
   noise: NoiseMixerConfig;
+  // Zero-volume sounds kept in the mix, with the level to restore on unmute.
+  mutedSounds?: Partial<NoiseMixerConfig>;
+  soundOrder?: AtmosphereKey[];
   noiseTone?: NoiseToneConfig;
+}
+
+export const MAX_MIX_SOUNDS = 3;
+
+// Existing Home preferences only influence order. Never hide an audible layer.
+export function mixSounds(mix: AudioMixConfig, order: readonly AtmosphereKey[] = DEFAULT_PINNED_ATMOSPHERES) {
+  return [...new Set([...(mix.soundOrder ?? []), ...order, ...ATMOSPHERE_KEYS])]
+    .filter(key => mix.noise[key] > 0 || !!mix.mutedSounds?.[key]);
+}
+
+export function soundLevels(
+  mix: AudioMixConfig,
+  patch: Partial<NoiseMixerConfig>,
+  atZero: 'mute' | 'remove' = 'mute',
+) {
+  const noise = { ...mix.noise, ...patch };
+  const mutedSounds = { ...mix.mutedSounds };
+  for (const key of ATMOSPHERE_KEYS) {
+    if (patch[key] === undefined) continue;
+    if (atZero === 'remove' || noise[key] > 0) delete mutedSounds[key];
+    else if (mix.noise[key] > 0) mutedSounds[key] = mix.noise[key];
+  }
+  return { noise, mutedSounds: Object.keys(mutedSounds).length ? mutedSounds : undefined };
+}
+
+// Swap in place, including the restore level of a muted fader. Older mixes
+// acquire a local order only when their sound selection is edited.
+export function changeMixSound(
+  mix: AudioMixConfig, selected: readonly AtmosphereKey[],
+  outgoing: AtmosphereKey | null, incoming: AtmosphereKey | null,
+): AudioMixConfig {
+  if ((!outgoing && !incoming) || (outgoing && !selected.includes(outgoing)) ||
+      (incoming && selected.includes(incoming)) || (!outgoing && selected.length >= MAX_MIX_SOUNDS)) return mix;
+  const soundOrder = [...selected];
+  const index = outgoing ? selected.indexOf(outgoing) : selected.length;
+  soundOrder.splice(index, outgoing ? 1 : 0, ...(incoming ? [incoming] : []));
+  const patch: Partial<NoiseMixerConfig> = {};
+  if (outgoing) patch[outgoing] = 0;
+  if (incoming) patch[incoming] = outgoing ? mix.noise[outgoing] : ATMOSPHERE_CATALOG[incoming].defaultLevel;
+  const levels = soundLevels(mix, patch, 'remove');
+  if (incoming && outgoing && mix.mutedSounds?.[outgoing]) {
+    levels.mutedSounds = { ...levels.mutedSounds, [incoming]: mix.mutedSounds[outgoing] };
+  }
+  return { ...mix, ...levels, soundOrder };
+}
+
+// Apply the limit to the live mix only. Older presets and shared links retain
+// their original layers. A muted slider occupies a slot after audible sounds.
+export function limitMixSounds(mix: AudioMixConfig): AudioMixConfig {
+  const selected = mixSounds(mix);
+  if (selected.length <= MAX_MIX_SOUNDS) return mix;
+  const removed: Partial<NoiseMixerConfig> = {};
+  selected.sort((a, b) => mix.noise[b] - mix.noise[a]);
+  for (const key of selected.slice(MAX_MIX_SOUNDS)) removed[key] = 0;
+  return { ...mix, ...soundLevels(mix, removed, 'remove') };
 }
 
 export interface SavedPreset {
@@ -614,7 +672,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       pink: 0.12,
       white: 0,
       rain: 0.26,
-      vinyl: 0.06,
+      vinyl: 0,
       fire: 0,
       wind: 0,
       waves: 0,
@@ -648,6 +706,13 @@ export function getContinuousDepth(config: AudioMixConfig): number {
     Math.max(0, Math.min(1, (combined - cBalanced) / (cStrong - cBalanced))) *
       0.5
   );
+}
+
+// The Lab fader and the Home dial share the same endpoint detents.
+export function soundscapePatch(balance: number): Pick<MusicConfig, 'source' | 'hybridBalance'> {
+  if (balance <= 0.04) return { source: 'ambient', hybridBalance: 0 };
+  if (balance >= 0.96) return { source: 'lofi', hybridBalance: 1 };
+  return { source: 'hybrid', hybridBalance: balance };
 }
 
 export function getSoundscapeBalance(config: AudioMixConfig): number {

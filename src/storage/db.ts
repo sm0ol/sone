@@ -152,6 +152,8 @@ export function cloneMixConfig(config: AudioMixConfig): AudioMixConfig {
       thunder: config.noise.thunder ?? 0,
       bowl: config.noise.bowl ?? 0,
     },
+    ...(config.soundOrder && { soundOrder: [...config.soundOrder] }),
+    ...(config.mutedSounds && { mutedSounds: { ...config.mutedSounds } }),
     noiseTone: cloneNoiseTone(config.noiseTone),
   };
 }

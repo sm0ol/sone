@@ -79,19 +79,16 @@ import {
 import {
   ATMOSPHERE_KEYS,
   DEFAULT_NOISE_TONE,
-  DEFAULT_PINNED_ATMOSPHERES,
   MODE_META,
   MODE_PRESETS,
-  type AtmosphereKey,
-  type AtmosphereVoiceSculpt,
+  soundscapePatch,
+  limitMixSounds,
+  mixSounds,
+  soundLevels,
   type AudioMixConfig,
   type AudioOutputRoute,
-  type BinauralConfig,
   type MentalMode,
-  type MusicConfig,
-  type NeuralDspConfig,
   type NoiseMixerConfig,
-  type SoundSourceMode,
   type TimerMode,
   type UiFoleyKind,
 } from './types/audio';
@@ -441,20 +438,6 @@ export function App() {
     () => (isNative ? null : findSeoRoute(pathname)),
     [isNative, pathname],
   );
-  const displayedPinnedAtmospheres = useMemo((): readonly AtmosphereKey[] => {
-    const routeAtm = activeSeoRoute?.preset.atmospheres;
-    if (!routeAtm) return persistence.pinnedAtmospheres;
-    const activeKeys = ATMOSPHERE_KEYS.filter((k) => (routeAtm[k] ?? 0) > 0).sort(
-      (a, b) => (routeAtm[b] ?? 0) - (routeAtm[a] ?? 0),
-    );
-    if (activeKeys.length === 0) return persistence.pinnedAtmospheres;
-    const merged: AtmosphereKey[] = [...activeKeys];
-    for (const k of persistence.pinnedAtmospheres) {
-      if (merged.length >= 3) break;
-      if (!merged.includes(k)) merged.push(k);
-    }
-    return merged.slice(0, 3);
-  }, [activeSeoRoute, persistence.pinnedAtmospheres]);
   const [notifPermission, setNotifPermission] = useState<
     NotificationPermission | 'unsupported'
   >(() => (isNative ? 'default' : getNotificationPermission()));
@@ -1071,10 +1054,7 @@ export function App() {
       const atmPatch = preset.atmospheres;
       setAudioConfig((prev) => ({
         ...prev,
-        noise: {
-          ...prev.noise,
-          ...atmPatch,
-        },
+        ...soundLevels(prev, atmPatch, 'remove'),
       }));
     }
     if (preset.timerMode) {
@@ -2134,7 +2114,7 @@ export function App() {
         return;
       }
 
-      if (labOpen) return;
+      if (labOpen || (isIOSNative && iosTabRef.current === 'lab')) return;
 
       const modeFromDigit = MODE_SHORTCUTS[event.key];
       if (modeFromDigit && !event.repeat) {
@@ -2188,45 +2168,6 @@ export function App() {
     settingsOpen,
   ]);
 
-  const handleBinauralChange = useCallback(
-    (patch: Partial<BinauralConfig>) => {
-      audio.setConfig((prev) => ({
-        ...prev,
-        binaural: { ...prev.binaural, ...patch },
-      }));
-    },
-    [audio.setConfig],
-  );
-
-  const handleMusicChange = useCallback(
-    (patch: Partial<MusicConfig>) => {
-      const prevMusic = configRef.current.music;
-      if (
-        (typeof patch.drumsEnabled === 'boolean' &&
-          patch.drumsEnabled !== prevMusic.drumsEnabled) ||
-        (typeof patch.melodyEnabled === 'boolean' &&
-          patch.melodyEnabled !== prevMusic.melodyEnabled)
-      ) {
-        triggerUiFoley('toggle');
-      }
-      audio.setConfig((prev) => ({
-        ...prev,
-        music: { ...prev.music, ...patch },
-      }));
-    },
-    [audio.setConfig, triggerUiFoley],
-  );
-
-  const handleNeuralChange = useCallback(
-    (patch: Partial<NeuralDspConfig>) => {
-      audio.setConfig((prev) => ({
-        ...prev,
-        neural: { ...prev.neural, ...patch },
-      }));
-    },
-    [audio.setConfig],
-  );
-
   const handleNoiseChange = useCallback(
     (patch: Partial<NoiseMixerConfig>) => {
       const prevNoise = configRef.current.noise;
@@ -2247,14 +2188,11 @@ export function App() {
       }
       audio.setConfig((prev) => ({
         ...prev,
-        noise: { ...prev.noise, ...patch },
+        ...soundLevels(prev, patch),
       }));
     },
     [audio.setConfig, triggerUiFoley],
   );
-
-  const pinnedAtmospheresRef = useRef(persistence.pinnedAtmospheres);
-  pinnedAtmospheresRef.current = persistence.pinnedAtmospheres;
 
   const lastPureWarmthAnchorRef = useRef<number | null>(null);
   const lastPureMotionAnchorRef = useRef<number | null>(null);
@@ -2313,77 +2251,6 @@ export function App() {
     [audio.setConfig, triggerUiFoley],
   );
 
-  const handleNoiseMeanderChange = useCallback(
-    (meander: boolean) => {
-      audio.setConfig((prev) => {
-        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
-        return {
-          ...prev,
-          noiseTone: {
-            warmth: cur.warmth,
-            motion: cur.motion,
-            meander,
-            perSound: cur.perSound,
-          },
-        };
-      });
-    },
-    [audio.setConfig],
-  );
-
-  const handlePerSoundSculptChange = useCallback(
-    (key: AtmosphereKey, patch: Partial<AtmosphereVoiceSculpt>) => {
-      audio.setConfig((prev) => {
-        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
-        const existing = cur.perSound?.[key] ?? {};
-        const nextEntry: Partial<AtmosphereVoiceSculpt> = { ...existing };
-        if (typeof patch.tone === 'number' && Number.isFinite(patch.tone)) {
-          nextEntry.tone = Math.round(Math.max(0, Math.min(1, patch.tone)) * 1000) / 1000;
-        }
-        if (typeof patch.motion === 'number' && Number.isFinite(patch.motion)) {
-          nextEntry.motion =
-            Math.round(Math.max(0, Math.min(1, patch.motion)) * 1000) / 1000;
-        }
-        return {
-          ...prev,
-          noiseTone: {
-            warmth: cur.warmth,
-            motion: cur.motion,
-            meander: cur.meander,
-            perSound: {
-              ...cur.perSound,
-              [key]: nextEntry,
-            },
-          },
-        };
-      });
-    },
-    [audio.setConfig],
-  );
-
-  const handleResetPerSoundSculpt = useCallback(
-    (key: AtmosphereKey) => {
-      audio.setConfig((prev) => {
-        const cur = prev.noiseTone ?? DEFAULT_NOISE_TONE;
-        if (!cur.perSound || !(key in cur.perSound)) {
-          return prev;
-        }
-        const nextPerSound = { ...cur.perSound };
-        delete nextPerSound[key];
-        return {
-          ...prev,
-          noiseTone: {
-            warmth: cur.warmth,
-            motion: cur.motion,
-            meander: cur.meander,
-            perSound: nextPerSound,
-          },
-        };
-      });
-    },
-    [audio.setConfig],
-  );
-
   const handleSelectMode = useCallback(
     (mode: MentalMode, silent = false) => {
       if (silent !== true) {
@@ -2392,29 +2259,9 @@ export function App() {
           triggerUiFoley('mode');
         }
       }
-      if (mode === 'pure') {
-        audio.applyMode('pure');
-        audio.setConfig((prev) => {
-          if (prev.mode !== 'pure') return prev;
-          const hasAnyNoise = ATMOSPHERE_KEYS.some(
-            (k) => (prev.noise[k] ?? 0) > 0.005,
-          );
-          if (hasAnyNoise) return prev;
-          const preferredKey: AtmosphereKey =
-            pinnedAtmospheresRef.current[0] ?? 'brown';
-          return {
-            ...prev,
-            noise: {
-              ...prev.noise,
-              [preferredKey]: 0.42,
-            },
-          };
-        });
-        return;
-      }
       audio.applyMode(mode);
     },
-    [audio.applyMode, audio.setConfig, triggerUiFoley],
+    [audio.applyMode, triggerUiFoley],
   );
 
   const resetModeConfig = persistence.resetModeConfig;
@@ -2486,13 +2333,10 @@ export function App() {
   const handleSoundscapeBalanceChange = useCallback(
     (rawBalance: number) => {
       const clamped = Math.max(0, Math.min(1, rawBalance));
-      const nextSource: SoundSourceMode =
-        clamped <= 0.04 ? 'ambient' : clamped >= 0.96 ? 'lofi' : 'hybrid';
-      const nextHybridBalance =
-        nextSource === 'ambient' ? 0 : nextSource === 'lofi' ? 1 : clamped;
+      const patch = soundscapePatch(clamped);
 
       const atCenter = Math.abs(clamped - 0.5) <= 0.005;
-      if (nextSource !== configRef.current.music.source) {
+      if (patch.source !== configRef.current.music.source) {
         triggerUiFoley('toggle');
       } else if (atCenter && !lastSoundscapeCenterRef.current) {
         triggerUiFoley('toggle');
@@ -2503,8 +2347,7 @@ export function App() {
         ...prev,
         music: {
           ...prev.music,
-          source: nextSource,
-          hybridBalance: nextHybridBalance,
+          ...patch,
         },
       }));
     },
@@ -2711,7 +2554,8 @@ export function App() {
 
     const prevScrollY = window.scrollY;
     tabScrollYRef.current[prevTab] = prevScrollY;
-    const nextScrollY = tabScrollYRef.current[nextTab] ?? 0;
+    // Lab always reopens on the mix, even if we left a longer detail screen.
+    const nextScrollY = nextTab === 'lab' ? 0 : tabScrollYRef.current[nextTab] ?? 0;
 
     const prevIdx = IOS_TAB_ORDER.indexOf(prevTab);
     const nextIdx = IOS_TAB_ORDER.indexOf(nextTab);
@@ -2790,8 +2634,10 @@ export function App() {
   }
 
   function loadMix(config: AudioMixConfig, name?: string) {
-    audio.setConfig(prev => atCurrentVolume(config, prev));
-    setLoadedMix({ key: mixKey(config), name });
+    const live = limitMixSounds(config);
+    audio.setConfig(prev => atCurrentVolume(live, prev));
+    setLoadedMix({ key: mixKey(live), name });
+    if (live !== config) showToast('Loaded the three loudest sounds from this mix.');
     if (isIOSNative) {
       tabScrollYRef.current.home = 0;
       postNativeOpenHome();
@@ -3067,15 +2913,10 @@ export function App() {
         }
       }
     }
-    const pins = persistence.pinnedAtmospheres;
-    if (
-      pins.length !== DEFAULT_PINNED_ATMOSPHERES.length ||
-      DEFAULT_PINNED_ATMOSPHERES.some((k, idx) => pins[idx] !== k)
-    ) {
-      count += 1;
-    }
     return count;
-  }, [audio.config, persistence.pinnedAtmospheres]);
+  }, [audio.config]);
+
+  const selectedSounds = mixSounds(audio.config, persistence.pinnedAtmospheres);
 
   // Lazy dialogs mount on first open, then stay mounted to keep their state.
   const hasOpenedLabRef = useRef(false);
@@ -3158,7 +2999,7 @@ export function App() {
       <CottonPaperCanvas celestial={celestial} />
 
       <div data-listening={listening.settled} className="pwa-safe-frame relative z-10 min-h-svh flex flex-col">
-        <SoneHeader
+        {!(isIOSNative && iosTab === 'lab') && <SoneHeader
           isPlaying={audio.isPlaying}
           onOpenLab={handleToggleLab}
           hideLabTrigger={isIOSNative}
@@ -3177,7 +3018,7 @@ export function App() {
           onShareMoment={handleHeaderShareMoment}
           momentCopied={momentCopied}
           use24HourClock={use24HourClock}
-        />
+        />}
 
       {isIOSNative && iosTab === 'lab' ? (
         <LazySlot chunk={LabChunk} key="ios-lab" onError={handleIosPageLoadFailure}>
@@ -3189,20 +3030,10 @@ export function App() {
             telemetry={audio.telemetry}
             isPlaying={audio.isPlaying}
             onTogglePlay={handleTogglePlay}
-            onSelectMode={handleSelectMode}
+            onMixChange={audio.setConfig}
+            onCompare={audio.previewMix}
             onResetCurrentMode={handleResetCurrentMode}
-            onNoiseChange={handleNoiseChange}
-            onNoiseWarmthChange={handleNoiseWarmthChange}
-            onNoiseMotionChange={handleNoiseMotionChange}
-            onNoiseMeanderChange={handleNoiseMeanderChange}
-            onPerSoundSculptChange={handlePerSoundSculptChange}
-            onResetPerSoundSculpt={handleResetPerSoundSculpt}
-            onMusicChange={handleMusicChange}
-            onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
-            onBinauralChange={handleBinauralChange}
-            onNeuralChange={handleNeuralChange}
-            pinnedAtmospheres={persistence.pinnedAtmospheres}
-            onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
+            selectedSounds={selectedSounds}
             presets={persistence.presets}
             onLoadPreset={loadMix}
             onSavePreset={saveMix}
@@ -3284,7 +3115,7 @@ export function App() {
             onNoiseMotionChange={handleNoiseMotionChange}
             onIntensityChange={handleIntensityChange}
             onNoiseChange={handleNoiseChange}
-            pinnedAtmospheres={displayedPinnedAtmospheres}
+            selectedSounds={selectedSounds}
             onMasterVolumeChange={handleMasterVolumeChange}
             timerState={timer.state}
             timerHeld={timerHeld}
@@ -3367,20 +3198,10 @@ export function App() {
                     telemetry={audio.telemetry}
                     isPlaying={audio.isPlaying}
                     onTogglePlay={handleTogglePlay}
-                    onSelectMode={handleSelectMode}
+                    onMixChange={audio.setConfig}
+                    onCompare={audio.previewMix}
                     onResetCurrentMode={handleResetCurrentMode}
-                    onNoiseChange={handleNoiseChange}
-                    onNoiseWarmthChange={handleNoiseWarmthChange}
-                    onNoiseMotionChange={handleNoiseMotionChange}
-                    onNoiseMeanderChange={handleNoiseMeanderChange}
-                    onPerSoundSculptChange={handlePerSoundSculptChange}
-                    onResetPerSoundSculpt={handleResetPerSoundSculpt}
-                    onMusicChange={handleMusicChange}
-                    onSoundscapeBalanceChange={handleSoundscapeBalanceChange}
-                    onBinauralChange={handleBinauralChange}
-                    onNeuralChange={handleNeuralChange}
-                    pinnedAtmospheres={persistence.pinnedAtmospheres}
-                    onPinnedAtmospheresChange={persistence.setPinnedAtmospheres}
+                    selectedSounds={selectedSounds}
                     presets={persistence.presets}
                     onLoadPreset={loadMix}
                     onSavePreset={saveMix}

@@ -572,7 +572,7 @@ export function CelestialControl({
         celestial.sunsetMin,
       ) * 100,
     ) / 100;
-  const moonPhase =
+  const scrubberMoonPhase =
     Math.round(
       computeMoonNightPhase(
         celestial.minutesOfDay,
@@ -607,7 +607,8 @@ export function CelestialControl({
         {celestial.body === 'sun' ? (
           <SunGlyph sunAltitude={sunAltitude} />
         ) : (
-          <MoonGlyph phase={moonPhase} />
+          // Match the left crescent at the start and end of the scroll animation.
+          <MoonGlyph phase={0} />
         )}
       </span>
     </span>
@@ -728,7 +729,7 @@ export function CelestialControl({
                     className="!w-[22px] !h-[22px] rounded-full !border !border-[var(--ink)] !bg-[var(--paper-elevated)] hover:!bg-[var(--paper-elevated)] hover:!border-[var(--accent)] text-[var(--ink)] hover:text-[var(--accent)] flex items-center justify-center cursor-grab active:cursor-grabbing"
                   >
                     {celestial.body === 'moon' ? (
-                      <MoonGlyph className="h-3.5 w-3.5" phase={moonPhase} />
+                      <MoonGlyph className="h-3.5 w-3.5" phase={scrubberMoonPhase} />
                     ) : (
                       <SunGlyph
                         className="h-3.5 w-3.5"
