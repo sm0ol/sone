@@ -21,11 +21,10 @@ interface RangeProps {
   unit?: 'Hz' | 'BPM' | '%';
   hint?: string;
   ends?: [string, string];
-  vertical?: boolean;
 }
 
 export function Fader({ label, value, original, onChange, min = 0, max = 1, step = 0.01,
-  unit = '%', hint, ends, vertical }: RangeProps) {
+  unit = '%', hint, ends }: RangeProps) {
   const gesture = useRef<'start' | 'moving' | null>(null);
   const finish = () => { gesture.current = null; };
   const format = (v: number) => unit === '%' ? Math.round(v * 100) + '%' : v + ' ' + unit;
@@ -37,7 +36,7 @@ export function Fader({ label, value, original, onChange, min = 0, max = 1, step
   const input = (
     <div className="lab-rail">
       {ends && changed && <i aria-hidden="true" style={{ left: fill(original) }} />}
-      <input className="lab-ink-range" type="range" aria-orientation={vertical ? 'vertical' : undefined} aria-label={label} aria-valuetext={format(value)}
+      <input className="lab-ink-range" type="range" aria-label={label} aria-valuetext={format(value)}
         value={value} min={min} max={max} step={step}
         style={{ '--lab-fill': fill(value) } as CSSProperties}
         // Let the native range capture the drag. Explicit capture breaks WebKit's thumb.
@@ -58,7 +57,6 @@ export function Fader({ label, value, original, onChange, min = 0, max = 1, step
       />
     </div>
   );
-  if (vertical) return <>{input}{readout}</>;
   return (
     <div className="lab-range">
       <div className="lab-line">{label}{readout}</div>

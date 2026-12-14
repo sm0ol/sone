@@ -52,13 +52,15 @@ test('Lab opens on the sounds controlled from Home', () => {
   }));
   const steady = render(config);
   assert.deepEqual([...sounds].sort(), [...ATMOSPHERE_KEYS].sort());
-  assert.equal(steady.match(/aria-orientation="vertical"/g).length, 3);
+  assert.equal(steady.match(/role="slider"[^>]*aria-orientation="vertical"/g).length, 3);
+  const bank = steady.slice(steady.indexOf('class="lab-bank"'), steady.indexOf('class="lab-line lab-detail"'));
+  assert.doesNotMatch(bank, /lab-ink-range|sone-readout/);
   for (const name of ['Rain', 'Brown noise', 'Pink noise']) {
     assert.ok(steady.includes('aria-label="' + name + ' volume"'));
   }
   assert.doesNotMatch(steady, /Fire volume|Lo-Fi Controls|type="text"/);
   const pure = render(cloneMixConfig(MODE_PRESETS.pure));
-  assert.equal(pure.match(/aria-orientation="vertical"/g).length, 1);
+  assert.equal(pure.match(/role="slider"[^>]*aria-orientation="vertical"/g).length, 1);
   assert.doesNotMatch(pure, /lab-tabs|Music volume|Focus tone|More depth controls/);
   const empty = cloneMixConfig(MODE_PRESETS.pure);
   empty.noise.brown = 0;

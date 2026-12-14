@@ -3,6 +3,7 @@ import {
   ATMOSPHERE_CATALOG, DEFAULT_NOISE_TONE, MAX_MIX_SOUNDS, soundLevels,
   type AtmosphereKey, type NoiseToneConfig,
 } from '../../types/audio';
+import { VerticalInkFader } from '../VerticalInkFader';
 import { AtmosphereIcon } from './AtmosphereIcon';
 import { Fader, MoreControls, Toggle, type Editor } from './Controls';
 
@@ -96,11 +97,18 @@ export function Sounds({ selected, current, select, pick, remove, ...editor }: E
           <button type="button" aria-pressed={key === current} onClick={() => select(key)}>
             <AtmosphereIcon kind={key} active={key === current} />{soundName(key)}
           </button>
-          <Fader vertical label={soundName(key) + ' volume'} value={mix.noise[key]}
+          <VerticalInkFader
+            value={mix.noise[key]}
+            tone="accent"
+            showReadout={false}
+            ariaLabel={soundName(key) + ' volume'}
+            className="lab-fader"
             onChange={(v, drag) => {
               select(key);
               edit(soundLevels(mix, { [key]: v }), drag);
-            }} />
+            }}
+          />
+          <span className="lab-number">{Math.round(mix.noise[key] * 100)}%</span>
         </div>
       ))}
       {selected.length < MAX_MIX_SOUNDS &&

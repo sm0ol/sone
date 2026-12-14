@@ -9,16 +9,18 @@ import { useControlReadout } from '../hooks/useControlReadout';
 import { postNativeHaptic } from '../native/macBridge';
 
 export interface VerticalInkFaderProps {
-  label: string;
+  label?: string;
   /** Normalized level in [0, 1] */
   value: number;
-  onChange: (next: number) => void;
+  onChange: (next: number, continuing: boolean) => void;
   /** Optional click handler on bottom label (e.g. toggle channel on/off or mute/restore) */
   onToggle?: () => void;
   /** 'accent' = forest ink (Atmosphere), 'ink' = carbon ink (Master Volume) */
   tone?: 'accent' | 'ink';
   /** Show the 5.5px status pip beside the bottom label (defaults true for accent channels with onToggle) */
   showPip?: boolean;
+  /** Show the temporary floating percentage readout above the track while adjusting */
+  showReadout?: boolean;
   ariaLabel?: string;
   className?: string;
 }
@@ -50,6 +52,7 @@ export function VerticalInkFader({
   onToggle,
   tone = 'accent',
   showPip,
+  showReadout = true,
   ariaLabel,
   className = '',
 }: VerticalInkFaderProps) {
@@ -59,9 +62,11 @@ export function VerticalInkFader({
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const targetValRef = useRef<number>(clampedValue);
+  const lastEmittedValRef = useRef<number>(clampedValue);
   const displayValRef = useRef<number>(clampedValue);
   const grabOffsetRef = useRef(0);
   const isDraggingRef = useRef<boolean>(false);
+  const hasEmittedDragChangeRef = useRef<boolean>(false);
   const touchArmedRef = useRef<boolean>(false);
   const rafIdRef = useRef<number>(0);
   const lastFrameMsRef = useRef<number>(0);
@@ -81,6 +86,7 @@ export function VerticalInkFader({
   );
 
   targetValRef.current = clampedValue;
+  lastEmittedValRef.current = clampedValue;
 
   // Lightweight interruptible rAF interpolator (0% idle CPU once settled)
   useEffect(() => {
@@ -182,6 +188,7 @@ export function VerticalInkFader({
     // Clean snap to mute when dragging all the way to the bottom stop
     if (next < 0.015) next = 0;
     if (next > 0.985) next = 1;
+    if (Math.abs(next - lastEmittedValRef.current) < 1e-6) return;
     const landmark: 'mute' | 'max' | null =
       next === 0 ? 'mute' : next === 1 ? 'max' : null;
     const detent = Math.round(next * 20);
@@ -198,7 +205,10 @@ export function VerticalInkFader({
         postNativeHaptic('tick');
       }
     }
-    onChangeRef.current(next);
+    const continuing = isDraggingRef.current && hasEmittedDragChangeRef.current;
+    if (isDraggingRef.current) hasEmittedDragChangeRef.current = true;
+    lastEmittedValRef.current = next;
+    onChangeRef.current(next, continuing);
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -211,6 +221,7 @@ export function VerticalInkFader({
     const offset = event.clientY - capY;
     const grabbedCap = Math.abs(offset) <= (event.pointerType === 'touch' ? CAP_GRAB_RADIUS_PX : 7);
     grabOffsetRef.current = grabbedCap ? offset : 0;
+    hasEmittedDragChangeRef.current = false;
     lastHapticDetentRef.current = Math.round(clampedValue * 20);
     lastLandmarkRef.current =
       clampedValue <= 0.005 ? 'mute' : clampedValue >= 0.99 ? 'max' : null;
@@ -315,6 +326,7 @@ export function VerticalInkFader({
     if (activePointerIdRef.current !== event.pointerId) return;
     activePointerIdRef.current = null;
     isDraggingRef.current = false;
+    hasEmittedDragChangeRef.current = false;
     touchArmedRef.current = false;
     grab(false);
     try {
@@ -339,9 +351,11 @@ export function VerticalInkFader({
     if (next !== null) {
       event.preventDefault();
       if (next < 0.015) next = 0;
-      postNativeHaptic(next === 0 || next === 1 ? 'detent' : 'tick');
       flashValue();
-      onChange(next);
+      if (Math.abs(next - clampedValue) < 1e-6) return;
+      postNativeHaptic(next === 0 || next === 1 ? 'detent' : 'tick');
+      lastEmittedValRef.current = next;
+      onChange(next, event.repeat);
     }
   };
 
@@ -353,28 +367,32 @@ export function VerticalInkFader({
 
   return (
     <div className={`flex flex-col items-center select-none ${className}`}>
-      {/* Vertical Fader Track (112px tall, generous 44px touch target) */}
+      {/* Vertical Fader Track (112px tall by default, generous 44px touch target) */}
       <div
         ref={trackRef}
         role="slider"
         tabIndex={0}
         aria-orientation="vertical"
-        aria-label={ariaLabel ?? `${label} level`}
+        aria-label={ariaLabel ?? (label ? `${label} level` : 'Volume')}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(clampedValue * 100)}
+        aria-valuetext={`${Math.round(clampedValue * 100)}%`}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerEnd}
         onPointerCancel={handlePointerEnd}
+        onLostPointerCapture={handlePointerEnd}
         onKeyDown={handleKeyDown}
         style={{ touchAction: 'pan-y' }}
-        className="relative w-[44px] h-[112px] cursor-ns-resize outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
+        className="relative w-[44px] h-[var(--fader-height,112px)] cursor-ns-resize outline-none focus:outline-none focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ink)] focus-visible:outline-offset-2 rounded-[2px]"
       >
-        <span aria-hidden="true" data-visible={showValue}
-          className="sone-readout font-mono-tech absolute inset-x-0 bottom-full mb-1 text-center text-xs font-bold text-[var(--ink)]">
-          {Math.round(clampedValue * 100)}%
-        </span>
+        {showReadout ? (
+          <span aria-hidden="true" data-visible={showValue}
+            className="sone-readout font-mono-tech absolute inset-x-0 bottom-full mb-1 text-center text-xs font-bold text-[var(--ink)]">
+            {Math.round(clampedValue * 100)}%
+          </span>
+        ) : null}
         {/* 9 Horizontal Graduation Ticks (0%..100%) */}
         <div
           aria-hidden="true"
@@ -455,46 +473,48 @@ export function VerticalInkFader({
       </div>
 
       {/* Bottom Channel Label (baseline-aligned across all 4 faders) */}
-      <div className="mt-2.5 h-4 flex items-center justify-center">
-        {onToggle ? (
-          <button
-            type="button"
-            aria-pressed={isActive}
-            onClick={() => {
-              postNativeHaptic('tap');
-              flashValue();
-              onToggle();
-            }}
-            className="sone-tactile appearance-none group inline-flex items-center justify-center bg-transparent border-0 p-0 cursor-pointer"
-          >
-            <span
-              className={`relative font-mono-tech text-xs leading-none transition-colors ${
-                isActive
-                  ? 'text-[var(--ink)]'
-                  : 'text-[var(--ink-faint)] group-hover:text-[var(--ink)]'
-              }`}
+      {label ? (
+        <div className="mt-2.5 h-4 flex items-center justify-center">
+          {onToggle ? (
+            <button
+              type="button"
+              aria-pressed={isActive}
+              onClick={() => {
+                postNativeHaptic('tap');
+                flashValue();
+                onToggle();
+              }}
+              className="sone-tactile appearance-none group inline-flex items-center justify-center bg-transparent border-0 p-0 cursor-pointer"
             >
-              {shouldShowPip ? (
-                <span
-                  aria-hidden="true"
-                  className={`absolute -left-2.5 top-1/2 -translate-y-[62%] w-[5px] h-[5px] rounded-full border shrink-0 transition-colors ${
-                    isActive
-                      ? tone === 'accent'
-                        ? 'border-[var(--accent)] bg-[var(--accent)]'
-                        : 'border-[var(--ink)] bg-[var(--ink)]'
-                      : 'border-[var(--ink-faint)] bg-transparent group-hover:border-[var(--ink)]'
-                  }`}
-                />
-              ) : null}
+              <span
+                className={`relative font-mono-tech text-xs leading-none transition-colors ${
+                  isActive
+                    ? 'text-[var(--ink)]'
+                    : 'text-[var(--ink-faint)] group-hover:text-[var(--ink)]'
+                }`}
+              >
+                {shouldShowPip ? (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -left-2.5 top-1/2 -translate-y-[62%] w-[5px] h-[5px] rounded-full border shrink-0 transition-colors ${
+                      isActive
+                        ? tone === 'accent'
+                          ? 'border-[var(--accent)] bg-[var(--accent)]'
+                          : 'border-[var(--ink)] bg-[var(--ink)]'
+                        : 'border-[var(--ink-faint)] bg-transparent group-hover:border-[var(--ink)]'
+                    }`}
+                  />
+                ) : null}
+                {label}
+              </span>
+            </button>
+          ) : (
+            <span className="font-mono-tech text-xs leading-none text-[var(--ink)]">
               {label}
             </span>
-          </button>
-        ) : (
-          <span className="font-mono-tech text-xs leading-none text-[var(--ink)]">
-            {label}
-          </span>
-        )}
-      </div>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }
