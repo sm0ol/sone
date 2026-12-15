@@ -748,7 +748,7 @@ export function SanctuaryView({
         {/* 4. Unified Analog Studio Strip (Rotary Ink Dials + Vertical Ink Faders) */}
         <section
           aria-label="Soundscape Controls"
-          className="sone-secondary flex flex-col md:flex-row md:items-center md:justify-center gap-7 md:gap-5 lg:gap-7 py-1"
+          className="sone-secondary flex flex-col md:flex-row md:items-center md:justify-center gap-7 md:gap-6 py-1"
         >
           {/* Rotary Ink Dials (Pure Bedside Warmth & Motion OR Focus Soundscape & Depth) */}
           <div className="grid grid-cols-2 gap-2 sm:gap-10 md:gap-3 lg:gap-5 items-start justify-items-center max-w-[560px] md:max-w-none w-full md:w-auto mx-auto md:mx-0">
@@ -797,28 +797,32 @@ export function SanctuaryView({
             )}
           </div>
 
-          {/* Fading Vertical Hairline Divider: [Dials] | [Faders] (Desktop md+) */}
-          <div
-            aria-hidden="true"
-            className="hidden md:block w-px h-[126px] shrink-0 ink-multiply"
-            style={{
-              backgroundImage:
-                'linear-gradient(180deg, transparent, var(--rule) 14%, var(--rule) 86%, transparent)',
-            }}
-          />
-
-          <div className="home-faders" style={{ '--columns': selectedSounds.length } as CSSProperties}>
-            <HomeSounds config={config} selected={selectedSounds} onChange={onNoiseChange} />
-            <div aria-hidden="true" className="home-divider ink-multiply" />
-            <VerticalInkFader
-              label="Volume"
-              value={config.masterVolume}
-              onChange={onMasterVolumeChange}
-              onToggle={toggleMasterVolume}
-              tone="ink"
-              showPip={false}
-              ariaLabel="Master volume"
+          <div className="w-full md:w-auto flex items-center justify-center">
+            {/* Fading Vertical Hairline Divider: [Dials] | [Faders] (Desktop md+) */}
+            <div
+              aria-hidden="true"
+              className="hidden md:block home-divider shrink-0 ink-multiply"
             />
+
+            <div
+              className="home-faders"
+              data-empty={selectedSounds.length === 0 || undefined}
+              style={{ '--columns': selectedSounds.length } as CSSProperties}
+            >
+              <HomeSounds config={config} selected={selectedSounds} onChange={onNoiseChange} />
+              {selectedSounds.length > 0 ? (
+                <div aria-hidden="true" className="home-divider ink-multiply" />
+              ) : null}
+              <VerticalInkFader
+                label="Volume"
+                value={config.masterVolume}
+                onChange={onMasterVolumeChange}
+                onToggle={toggleMasterVolume}
+                tone="ink"
+                showPip={false}
+                ariaLabel="Master volume"
+              />
+            </div>
           </div>
         </section>
       </div>

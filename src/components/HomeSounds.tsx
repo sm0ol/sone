@@ -8,9 +8,7 @@ interface HomeSoundsProps {
 }
 
 export function HomeSounds({ config, selected, onChange }: HomeSoundsProps) {
-  if (!selected.length) {
-    return <p className="font-display text-center italic text-[var(--ink-muted)]">Add sounds in the Lab</p>;
-  }
+  if (!selected.length) return null;
   return (
     <div className="home-sounds" role="group" aria-label="Sound levels">
       {selected.map(key => {

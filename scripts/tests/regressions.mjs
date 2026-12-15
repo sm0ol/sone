@@ -7,6 +7,7 @@ import { EmbedSlipView } from '../../src/components/EmbedSlipView';
 import { RotaryInkDial } from '../../src/components/RotaryInkDial';
 import { VerticalInkFader } from '../../src/components/VerticalInkFader';
 import { HomeSounds } from '../../src/components/HomeSounds';
+import { SanctuaryView } from '../../src/components/SanctuaryView';
 import { MiniSlipPiP } from '../../src/components/MiniSlipPiP';
 import { OpenBrainAudioEngine } from '../../src/audio/engine';
 import { restoreTimerEngine } from '../../src/hooks/useTimer';
@@ -118,6 +119,35 @@ test('all defaults fit one Home row and Drift drops Vinyl only', () => {
   assert.equal(MODE_PRESETS.relax.noise.vinyl, 0);
   assert.equal(MODE_PRESETS['adhd-beta'].noise.vinyl, 0.12);
   assert.equal(MODE_PRESETS['adhd-gamma'].noise.vinyl, 0.1);
+  assert.equal(renderToStaticMarkup(createElement(HomeSounds, { selected: [], config: MODE_PRESETS.pure })), '');
+  const baseProps = {
+    config: MODE_PRESETS.pure,
+    telemetry: {
+      isPlaying: false, leftEarHz: 0, rightEarHz: 0, activeCarrierHz: 174, activeBeatHz: 0,
+      activeDeliveryMode: 'binaural', audioOutputRoute: 'headphones', musicalRootHz: 174,
+      currentChordName: '', sampleKitLoaded: false, macroPhaseLabel: '',
+      sessionArc: { active: false, phase: 'steady', phaseLabel: '', currentBeatHz: 0, targetBeatHz: 0, progress: 0 },
+      leftAnalyser: null, rightAnalyser: null, masterAnalyser: null,
+    },
+    isPlaying: false,
+    timerState: {
+      mode: 'infinite', phase: 'work', isRunning: false, durationMinutes: 25, breakMinutes: 5,
+      totalSec: 0, remainingSec: 0, elapsedSec: 0, progress: 0, completedCycles: 0, formattedTime: '25:00',
+    },
+    completedSessions: [],
+    completedPomodoros: 0,
+    onTogglePlay() {}, onSelectMode() {}, onNextVariation() {}, onSoundscapeBalanceChange() {},
+    onDepthChange() {}, onNoiseWarmthChange() {}, onNoiseMotionChange() {}, onNoiseChange() {},
+    onMasterVolumeChange() {}, onTimerModeChange() {}, onDurationChange() {}, onTimerToggle() {},
+    onTimerReset() {}, onSkipPhase() {}, onOpenLab() {}, onOpenLedger() {},
+  };
+  const noSounds = renderToStaticMarkup(createElement(SanctuaryView, { ...baseProps, selectedSounds: [] }));
+  assert.doesNotMatch(noSounds, /Add sounds in the Lab/);
+  assert.match(noSounds, /class="home-faders" data-empty="true"/);
+  assert.equal(noSounds.match(/home-divider/g).length, 1);
+  const oneSound = renderToStaticMarkup(createElement(SanctuaryView, { ...baseProps, selectedSounds: ['brown'] }));
+  assert.doesNotMatch(oneSound, /data-empty="true"/);
+  assert.equal(oneSound.match(/home-divider/g).length, 2);
 });
 
 test('older mixes play their three loudest layers without modifying the source', () => {
