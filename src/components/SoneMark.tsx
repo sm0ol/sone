@@ -47,16 +47,15 @@ export function SoneMark({
         }}
       />
 
-      {/* Inner dotted alignment ring */}
+      {/* Delicate solid inner contour (matches Play Seal & Woodblock Stamps, zero dashes) */}
       <circle
         cx="18"
         cy="18"
         r="12.2"
         stroke={isPlaying ? 'var(--accent)' : 'var(--ink)'}
-        strokeWidth="0.65"
-        strokeDasharray="1.15 2.25"
+        strokeWidth="0.55"
         style={{
-          opacity: isPlaying ? 0.34 : 0.22,
+          opacity: isPlaying ? 0.24 : 0.14,
           transition: 'stroke 420ms ease, opacity 480ms ease',
         }}
       />

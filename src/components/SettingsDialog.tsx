@@ -766,7 +766,7 @@ export function SettingsDialog({
           <h2 className="ink-multiply font-display text-[26px] font-normal text-[var(--ink)] leading-none m-0">
             Settings
           </h2>
-          <p className="font-display italic text-[14px] text-[var(--ink-muted)] m-0">
+          <p className="font-display text-[14px] text-[var(--ink-muted)] m-0">
             Audio comfort, alerts, clock, and device sync.
           </p>
         </header>
@@ -816,7 +816,7 @@ export function SettingsDialog({
             <DialogTitle className="ink-multiply font-display text-[23px] font-normal text-[var(--ink)] leading-tight m-0">
               Settings
             </DialogTitle>
-            <DialogDescription className="font-display italic text-[14px] text-[var(--ink-muted)] mt-0">
+            <DialogDescription className="font-display text-[14px] text-[var(--ink-muted)] mt-0">
               Audio comfort, alerts, clock, and device sync.
             </DialogDescription>
           </div>

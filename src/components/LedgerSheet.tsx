@@ -169,7 +169,7 @@ export function SealDetail({
           {sealKind(session)} · {formatDurationCompact(session.durationSec / 60)}{session.mixName ? ` · ${mode}` : ''}
         </span>
         <h3 className="m-0 font-display font-normal text-[30px] leading-tight max-w-full [overflow-wrap:anywhere]">{title}</h3>
-        <p className="m-0 max-w-sm font-display italic text-lg leading-snug text-[var(--ink-muted)]">
+        <p className="m-0 max-w-sm font-display text-lg leading-snug text-[var(--ink-muted)]">
           {mix ? describeMix(mix, true) : oldSource + (session.binauralHz ? `, ${session.binauralHz} Hz` : '')}
         </p>
         <span className="font-mono-tech text-xs text-[var(--ink-muted)]">Sealed {date}</span>
@@ -182,13 +182,13 @@ export function SealDetail({
               className="sone-tactile inline-flex gap-2.5 items-center min-h-12 px-6 rounded-[2px] bg-[var(--accent)] text-[var(--paper)] border-0 cursor-pointer font-display text-xl">
               <Play size={15} fill="currentColor" aria-hidden="true" /> Listen again
             </button>
-            <p className="m-0 font-display italic text-[15px] leading-snug text-[var(--ink-muted)] max-w-xs">
+            <p className="m-0 font-display text-[15px] leading-snug text-[var(--ink-muted)] max-w-xs">
               Hear the mix as it was when sealed, at your current volume.
               {mix.mode !== 'pure' && mix.music.volume > 0 ? ' The music plays anew each time.' : ''}
             </p>
           </>
         ) : (
-          <p className="m-0 font-display italic text-[16px] text-[var(--ink-muted)]">
+          <p className="m-0 font-display text-[16px] text-[var(--ink-muted)]">
             This seal has no saved mix. New seals will keep their mix for replay.
           </p>
         )}
@@ -339,7 +339,7 @@ export function LedgerSheet({
           </span>
 
           {isSpecimenMode ? (
-            <span className="font-display italic text-[13px] text-[var(--ink-faint)]">
+            <span className="font-mono-tech text-[11px] text-[var(--ink-faint)]">
               Pine for focus blocks, vermilion for Pomodoros
             </span>
           ) : (
@@ -426,7 +426,7 @@ export function LedgerSheet({
                 );
               })}
             </div>
-            <p className="m-0 border-t border-b border-[var(--rule)] py-4 text-center font-display italic text-[14px] text-[var(--ink-muted)] leading-relaxed">
+            <p className="m-0 border-t border-b border-[var(--rule)] py-4 text-center font-display text-[14px] text-[var(--ink-muted)] leading-relaxed">
               Every 25 minutes of open listening presses a pine seal (Tier I to Tier III). Every completed Pomodoro presses a vermilion seal etched with that session&apos;s wave.
             </p>
           </>
@@ -678,7 +678,7 @@ export function LedgerSheet({
           <h2 className="ink-multiply font-display text-[26px] font-normal text-[var(--ink)] leading-none m-0">
             Session Ledger
           </h2>
-          <p className="font-display italic text-[14px] text-[var(--ink-muted)] m-0">
+          <p className="font-display text-[14px] text-[var(--ink-muted)] m-0">
             {isSpecimenMode ? 'Collected acoustic seals and listening archive.' : 'Open a seal to revisit its session.'}
           </p>
         </header>
@@ -701,7 +701,7 @@ export function LedgerSheet({
             <DialogTitle className="ink-multiply font-display text-[24px] font-normal text-[var(--ink)] leading-tight m-0">
               Session Ledger
             </DialogTitle>
-            <DialogDescription className="font-display italic text-[14px] text-[var(--ink-muted)] mt-0">
+            <DialogDescription className="font-display text-[14px] text-[var(--ink-muted)] mt-0">
               {isSpecimenMode ? 'Collected acoustic seals and listening archive.' : 'Open a seal to revisit its session.'}
             </DialogDescription>
           </div>

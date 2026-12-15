@@ -92,6 +92,8 @@ function SoneHeaderView({
 
   const celestialBodyRef = useRef(celestial.body);
   celestialBodyRef.current = celestial.body;
+  const phaseLabelRef = useRef(celestial.phaseLabel);
+  phaseLabelRef.current = celestial.phaseLabel;
   const sunProgress = computeSunProgress(
     celestial.minutesOfDay,
     celestial.sunriseMin,
@@ -280,6 +282,7 @@ function SoneHeaderView({
           reducedMotion,
           alt,
           prog,
+          phaseLabelRef.current,
         );
       }
     };
@@ -379,6 +382,7 @@ function SoneHeaderView({
         reducedMotionQuery.matches,
         sunAltitudeRef.current,
         sunProgressRef.current,
+        phaseLabelRef.current,
       );
     };
 

@@ -379,7 +379,7 @@ export function SanctuaryView({
             >
               —
             </span>
-            <span className="font-display italic text-[14px] leading-snug text-[var(--ink-muted)] truncate">
+            <span className="font-mono-tech text-[12px] leading-snug text-[var(--ink-muted)] truncate">
               {(!isHoverPreview && loadedMix?.name) || MODE_META[captionMode].cue}
             </span>
           </p>
@@ -947,7 +947,7 @@ export function SanctuaryView({
               onClick={onOpenLab}
               className="text-[var(--ink-muted)] hover:text-[var(--ink)] bg-transparent border-0 p-0 cursor-pointer underline-offset-4 hover:underline"
             >
-              Open Audio Lab [L]
+              Tune mix [L]
             </button>
           ) : null}
         </div>

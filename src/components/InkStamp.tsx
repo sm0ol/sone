@@ -171,31 +171,54 @@ export function InkStamp({
       ringSegments.push(buildSmoothSvgPath(currentSeg));
     }
 
-    // Inner woodblock echo (square hairline echo for Pomodoro; progressive concentric rings for Standard!)
+    // Inner carved woodblock echo (solid dry-ink segments, zero dashes or mechanical notches)
     const innerStart = Math.floor(rand() * ringCount);
-    const innerSpan = isPomodoro ? 16 : tier >= 2 ? 32 : 14;
-    const innerPts: { x: number; y: number }[] = [];
-    for (let k = 0; k < innerSpan; k++) {
-      const theta = ((innerStart + k) / ringCount) * Math.PI * 2;
-      if (isPomodoro) {
-        innerPts.push(superellipsePoint(theta, cx, cy, 20.8, 4.8));
-      } else {
-        const r = 21.6 + 0.32 * Math.sin(3 * theta + p3);
-        innerPts.push({
-          x: cx + Math.cos(theta) * r,
-          y: cy + Math.sin(theta) * r,
-        });
+    const innerSegments: string[] = [];
+    if (isPomodoro) {
+      const segA: { x: number; y: number }[] = [];
+      const segB: { x: number; y: number }[] = [];
+      for (let k = 0; k < 17; k++) {
+        const theta = ((innerStart + k) / ringCount) * Math.PI * 2;
+        const perturb = 0.28 * Math.cos(2 * theta + p2);
+        segA.push(superellipsePoint(theta, cx, cy, 20.6 + perturb, 4.8));
       }
+      for (let k = 0; k < 14; k++) {
+        const theta = ((innerStart + 21 + k) / ringCount) * Math.PI * 2;
+        const perturb = 0.24 * Math.sin(3 * theta + p3);
+        segB.push(superellipsePoint(theta, cx, cy, 20.6 + perturb, 4.8));
+      }
+      innerSegments.push(buildSmoothSvgPath(segA), buildSmoothSvgPath(segB));
+    } else if (tier >= 2) {
+      const segA: { x: number; y: number }[] = [];
+      const segB: { x: number; y: number }[] = [];
+      for (let k = 0; k < 21; k++) {
+        const theta = ((innerStart + k) / ringCount) * Math.PI * 2;
+        const r = 21.4 + 0.36 * Math.sin(3 * theta + p3);
+        segA.push({ x: cx + Math.cos(theta) * r, y: cy + Math.sin(theta) * r });
+      }
+      for (let k = 0; k < 13; k++) {
+        const theta = ((innerStart + 24 + k) / ringCount) * Math.PI * 2;
+        const r = 21.4 + 0.32 * Math.cos(2 * theta + p2);
+        segB.push({ x: cx + Math.cos(theta) * r, y: cy + Math.sin(theta) * r });
+      }
+      innerSegments.push(buildSmoothSvgPath(segA), buildSmoothSvgPath(segB));
+    } else {
+      const segA: { x: number; y: number }[] = [];
+      for (let k = 0; k < 19; k++) {
+        const theta = ((innerStart + k) / ringCount) * Math.PI * 2;
+        const r = 21.4 + 0.32 * Math.sin(3 * theta + p3);
+        segA.push({ x: cx + Math.cos(theta) * r, y: cy + Math.sin(theta) * r });
+      }
+      innerSegments.push(buildSmoothSvgPath(segA));
     }
-    const innerEchoPath = buildSmoothSvgPath(innerPts);
 
-    // Tier 3 Standard Seals gain a third delicate inner harmonic ring
+    // Tier 3 Standard Seals gain a third delicate solid inner harmonic ring
     let tier3InnerPath = '';
     if (!isPomodoro && tier === 3) {
       const t3Pts: { x: number; y: number }[] = [];
-      for (let k = 0; k <= 28; k++) {
-        const theta = ((innerStart + 5 + k) / ringCount) * Math.PI * 2;
-        const r = 18.2 + 0.22 * Math.cos(4 * theta + p2);
+      for (let k = 0; k <= 25; k++) {
+        const theta = ((innerStart + 6 + k) / ringCount) * Math.PI * 2;
+        const r = 17.9 + 0.26 * Math.cos(4 * theta + p2);
         t3Pts.push({
           x: cx + Math.cos(theta) * r,
           y: cy + Math.sin(theta) * r,
@@ -230,7 +253,7 @@ export function InkStamp({
 
     return {
       ringSegments,
-      innerEchoPath,
+      innerSegments,
       tier3InnerPath,
       wavePath: buildSmoothSvgPath(wavePts),
       ghostWavePath: buildSmoothSvgPath(ghostPts),
@@ -286,70 +309,27 @@ export function InkStamp({
           />
         ))}
 
-        {/* Inner woodblock echo (grows into full concentric ring on Tier II / III Standard seals) */}
-        <path
-          d={geometry.innerEchoPath}
-          stroke="currentColor"
-          strokeWidth={isPomodoro ? '0.9' : tier >= 2 ? '1.05' : '0.85'}
-          strokeLinecap="round"
-          strokeDasharray={!isPomodoro && tier === 2 ? '2.2 2.6' : undefined}
-          opacity={tier >= 2 && !isPomodoro ? '0.46' : '0.3'}
-        />
+        {/* Solid dry-ink carved inner woodblock echo (grows across Standard tiers & Pomodoro) */}
+        {geometry.innerSegments.map((seg, i) => (
+          <path
+            key={`inner-${i}`}
+            d={seg}
+            stroke="currentColor"
+            strokeWidth={isPomodoro ? '0.95' : tier >= 2 ? '1.1' : '0.95'}
+            strokeLinecap="round"
+            opacity={isPomodoro ? (i === 0 ? '0.38' : '0.32') : tier >= 2 ? (i === 0 ? '0.50' : '0.44') : '0.34'}
+          />
+        ))}
 
-        {/* Tier III Standard Seal: third inner harmonic crest + 4 cardinal compass ticks */}
+        {/* Tier III Standard Seal: third solid inner carved ring */}
         {!isPomodoro && tier === 3 ? (
-          <>
-            <path
-              d={geometry.tier3InnerPath}
-              stroke="currentColor"
-              strokeWidth="0.75"
-              strokeLinecap="round"
-              strokeDasharray="1.5 2.4"
-              opacity="0.34"
-            />
-            {[0, 90, 180, 270].map((deg) => {
-              const rad = ((deg - 90) * Math.PI) / 180;
-              const x1 = 32 + Math.cos(rad) * 23.0;
-              const y1 = 32 + Math.sin(rad) * 23.0;
-              const x2 = 32 + Math.cos(rad) * 27.4;
-              const y2 = 32 + Math.sin(rad) * 27.4;
-              return (
-                <line
-                  key={deg}
-                  x1={x1.toFixed(2)}
-                  y1={y1.toFixed(2)}
-                  x2={x2.toFixed(2)}
-                  y2={y2.toFixed(2)}
-                  stroke="currentColor"
-                  strokeWidth="1.05"
-                  strokeLinecap="round"
-                  opacity="0.58"
-                />
-              );
-            })}
-          </>
-        ) : null}
-
-        {/* Pomodoro corner accent ticks (classic carved vermilion cadence notches) */}
-        {isPomodoro ? (
-          <>
-            <path
-              d="M 13.5 17.5 L 13.5 13.5 L 17.5 13.5"
-              stroke="currentColor"
-              strokeWidth="0.95"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity="0.48"
-            />
-            <path
-              d="M 50.5 46.5 L 50.5 50.5 L 46.5 50.5"
-              stroke="currentColor"
-              strokeWidth="0.95"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity="0.48"
-            />
-          </>
+          <path
+            d={geometry.tier3InnerPath}
+            stroke="currentColor"
+            strokeWidth="0.85"
+            strokeLinecap="round"
+            opacity="0.32"
+          />
         ) : null}
 
         {/* Faint harmonic ghost wave */}

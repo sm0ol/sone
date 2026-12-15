@@ -27,9 +27,12 @@ import { slideIndex } from '../../src/components/modeSlide';
 import { decodePrint, encodePrint, STROKE_POINTS } from '../../src/lighting/printCodec';
 import { describeMix, mixImpression, mixSamples, shareMixUrl } from '../../src/lighting/mixIdentity';
 import { LabModal } from '../../src/components/LabModal';
+import { ExploreView } from '../../src/components/ExploreView';
+import { EXPLORE_STYLES } from '../../src/audio/styleCatalog';
 import { Music } from '../../src/components/lab/Music';
 import { Depth } from '../../src/components/lab/Depth';
 import { SoundDetail, SoundPicker, sounds } from '../../src/components/lab/Atmospheres';
+import { ConcentricPlaySeal } from '../../src/components/ConcentricPlaySeal';
 import { SavedMixSlip } from '../../src/components/SavedMixSlip';
 import { LedgerSheet, SealDetail } from '../../src/components/LedgerSheet';
 import { mergeSyncSnapshots, SYNC_MAX_SESSIONS, encryptSyncSnapshot } from '../../src/storage/sync';
@@ -45,33 +48,61 @@ import {
 } from '../../src/audio/wasmConfigPack';
 
 
-test('Lab opens on the sounds controlled from Home', () => {
+test('Tune opens on progressive-disclosure sound list with inline volume and Adjust All at top', () => {
   const config = cloneMixConfig(MODE_PRESETS.focus);
-  const render = config => renderToStaticMarkup(createElement(LabModal, {
-    open: true, inlinePage: true, config, selectedSounds: mixSounds(config, ['fire', 'white', 'thunder']),
-    presets: [], isPlaying: false,
+  const render = (cfg, extra = {}) => renderToStaticMarkup(createElement(LabModal, {
+    open: true, inlinePage: true, config: cfg, selectedSounds: mixSounds(cfg, ['fire', 'white', 'thunder']),
+    presets: [], isPlaying: false, onOpenExplore() {}, ...extra,
   }));
   const steady = render(config);
   assert.deepEqual([...sounds].sort(), [...ATMOSPHERE_KEYS].sort());
-  assert.equal(steady.match(/role="slider"[^>]*aria-orientation="vertical"/g).length, 3);
-  const bank = steady.slice(steady.indexOf('class="lab-bank"'), steady.indexOf('class="lab-line lab-detail"'));
-  assert.doesNotMatch(bank, /lab-ink-range|sone-readout/);
+  assert.match(steady, /Tune/);
+  assert.match(steady, /Change style/);
+  assert.match(steady, /Adjust All Sounds/);
+  assert.ok(steady.indexOf('Adjust All Sounds') < steady.indexOf('class="lab-sound-list"'));
   for (const name of ['Rain', 'Brown noise', 'Pink noise']) {
     assert.ok(steady.includes('aria-label="' + name + ' volume"'));
   }
   assert.doesNotMatch(steady, /Fire volume|Lo-Fi Controls|type="text"/);
   const pure = render(cloneMixConfig(MODE_PRESETS.pure));
-  assert.equal(pure.match(/role="slider"[^>]*aria-orientation="vertical"/g).length, 1);
+  assert.ok(pure.includes('aria-label="Brown noise volume"'));
   assert.doesNotMatch(pure, /lab-tabs|Music volume|Focus tone|More depth controls/);
   const empty = cloneMixConfig(MODE_PRESETS.pure);
   empty.noise.brown = 0;
   assert.match(render(empty), /Add sound/);
-  assert.match(steady, /lab-tabs.*Music.*Sounds.*Depth/);
-  assert.match(steady, /Swap.*Brightness.*Motion.*Remove/);
+  assert.match(steady, /lab-tabs.*Sounds.*Music.*Depth/);
+  assert.match(steady, /Swap Rain.*Rain settings.*Remove Rain/);
+  assert.match(steady, /Brightness.*Motion/);
+  assert.match(steady, /I don&#x27;t know what I&#x27;m doing/);
   assert.doesNotMatch(steady, /Edit sounds|Add sound|Music volume/);
   assert.match(steady, /<header[^>]*>.*Saved mixes.*<\/header>/);
   assert.doesNotMatch(steady.match(/<header.*?<\/header>/)[0], /Undo/);
   assert.match(steady, /<footer.*Undo.*Hold to compare.*Save mix.*<\/footer>/);
+});
+
+test('Explore style catalog produces valid 5-mode packs with noise-only Pure and <= 3 layers', () => {
+  assert.equal(EXPLORE_STYLES.length, 5);
+  const modes = ['pure', 'relax', 'focus', 'adhd-beta', 'adhd-gamma'];
+  for (const style of EXPLORE_STYLES) {
+    assert.ok(style.choices.length >= 4);
+    for (const choice of style.choices) {
+      const pack = choice.buildPack();
+      for (const mode of modes) {
+        const cfg = pack[mode];
+        assert.equal(cfg.mode, mode);
+        assert.ok(mixSounds(cfg).length <= MAX_MIX_SOUNDS, `${choice.id}/${mode} exceeds 3 sounds`);
+        assert.ok(mixSounds(cfg).length >= 1, `${choice.id}/${mode} has no sound`);
+      }
+      assert.equal(pack.pure.binaural.enabled, false);
+      assert.equal(pack.pure.neural.enabled, false);
+    }
+  }
+  const exploreHtml = renderToStaticMarkup(createElement(ExploreView, {
+    onSelectChoice() {}, onDismiss() {}, canDismiss: true,
+  }));
+  assert.match(exploreHtml, /What do you want to hear\?/);
+  assert.match(exploreHtml, /Lo-Fi Beats.*Ambient &amp; Calm.*Piano &amp; Acoustic.*Rain &amp; Nature.*White &amp; Brown Noise/);
+  assert.doesNotMatch(exploreHtml, /Rhodes|Boom-bap|SMR/i);
 });
 
 test('Lab swaps preserve the Home slot, level and mute state through storage and sharing', () => {
@@ -192,7 +223,7 @@ test('Lab keeps local sound settings and their opening values distinct from the 
   mix.noiseTone.warmth = 0.12;
   mix.noiseTone.perSound.rain = { tone: 0.38, motion: 0.22 };
   mix.noise.rain = 0.32;
-  const detail = renderToStaticMarkup(createElement(SoundDetail, { mix, original, sound: 'rain' }));
+  const detail = renderToStaticMarkup(createElement(SoundDetail, { mix, original, sound: 'rain', swap() {}, remove() {} }));
   assert.match(detail, /Rain against glass.*Swap.*Remove Rain/);
   assert.doesNotMatch(detail, /aria-label="Volume"/);
   assert.match(detail, /aria-label="Brightness" aria-valuetext="38%"/);
@@ -666,6 +697,31 @@ test('Dawn and Golden Hour render distinct palettes, beams, and woodblock sky gl
   }
 });
 
+test('sun glyph never double-exposes zenith and horizon silhouettes at any minute of the day', () => {
+  for (const date of [new Date(2026, 5, 21), new Date(2026, 11, 15)]) {
+    for (let minute = 0; minute < 1440; minute += 5) {
+      const celestial = computeCelestialState(minute, date);
+      if (celestial.body !== 'sun') continue;
+      const html = renderToStaticMarkup(createElement(CelestialControl, { celestial, compact: false }));
+      const opacities = [
+        html.match(/data-sun-zenith="" opacity="([^"]+)"/)?.[1],
+        html.match(/data-sun-dawn="" opacity="([^"]+)"/)?.[1],
+        html.match(/data-sun-golden="" opacity="([^"]+)"/)?.[1],
+      ];
+      assert.equal(
+        opacities.filter((v) => v === '1.000').length,
+        1,
+        `expected exactly one visible sun silhouette at ${minute} (${celestial.phaseLabel}), got ${opacities.join('/')}`,
+      );
+      assert.equal(
+        opacities.filter((v) => v === '0.000').length,
+        2,
+        `expected two hidden sun silhouettes at ${minute} (${celestial.phaseLabel}), got ${opacities.join('/')}`,
+      );
+    }
+  }
+});
+
 test('music waves stay smooth through abrupt volume changes at 30 fps', () => {
   for (const mode of ['relax', 'focus', 'adhd-beta', 'adhd-gamma']) {
     const ink = createMusicInk(MODE_PRESETS[mode]);
@@ -1063,5 +1119,29 @@ test('shared links serve a raster card with the actual imprint, old links keep s
   } finally {
     if (prev === undefined) delete globalThis.HTMLRewriter;
     else globalThis.HTMLRewriter = prev;
+  }
+});
+
+test('mounting ConcentricPlaySeal in an active timed session does not replay the bezel write-on animation', () => {
+  for (const timerMode of ['countdown', 'pomodoro']) {
+    for (const progress of [0, 0.35]) {
+      const html = renderToStaticMarkup(
+        createElement(ConcentricPlaySeal, {
+          isPlaying: true,
+          mode: 'focus',
+          timerMode,
+          timerPhase: 'work',
+          timerRunning: true,
+          timerHeld: false,
+          progress,
+          onTogglePlay: () => {},
+        }),
+      );
+      assert.ok(html.includes('data-chrono-bezel'), `${timerMode} should render bezel`);
+      assert.ok(!html.includes('sone-bezel-write'), `${timerMode} should not replay sone-bezel-write on mount`);
+      assert.ok(!html.includes('sone-bezel-nib-trail'), `${timerMode} should not replay sone-bezel-nib-trail on mount`);
+      assert.ok(!html.includes('sone-bezel-tick-bloom'), `${timerMode} should not replay sone-bezel-tick-bloom on mount`);
+      assert.ok(!html.includes('sone-bezel-origin-dot'), `${timerMode} should not replay sone-bezel-origin-dot on mount`);
+    }
   }
 });

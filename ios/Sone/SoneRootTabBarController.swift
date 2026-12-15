@@ -59,76 +59,75 @@ private enum SoneTabIcons {
 
     static func lab(selected: Bool) -> UIImage {
         render { ctx in
-            let strokeW: CGFloat = selected ? 1.75 : 1.45
+            let dialStrokeW: CGFloat = selected ? 1.7 : 1.4
+            let arcStrokeW: CGFloat = selected ? 1.45 : 1.15
+            let center = CGPoint(x: 12.5, y: 12.5)
+            let outerR: CGFloat = 9.7
+
             ctx.setStrokeColor(UIColor.black.cgColor)
             ctx.setFillColor(UIColor.black.cgColor)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
 
-            // Conical Erlenmeyer flask body (matching LabFlaskGlyph)
-            let body = UIBezierPath()
-            body.move(to: CGPoint(x: 10.3, y: 3.4))
-            body.addLine(to: CGPoint(x: 10.3, y: 8.7))
-            body.addLine(to: CGPoint(x: 4.9, y: 18.7))
-            body.addQuadCurve(to: CGPoint(x: 6.7, y: 21.4), controlPoint: CGPoint(x: 4.1, y: 20.8))
-            body.addLine(to: CGPoint(x: 18.3, y: 21.4))
-            body.addQuadCurve(to: CGPoint(x: 20.1, y: 18.7), controlPoint: CGPoint(x: 20.9, y: 20.8))
-            body.addLine(to: CGPoint(x: 14.7, y: 8.7))
-            body.addLine(to: CGPoint(x: 14.7, y: 3.4))
+            // Open 270° broken attenuator arc (matching Home & Seals' broken-ring grammar)
+            let arcLeft = UIBezierPath(
+                arcCenter: center,
+                radius: outerR,
+                startAngle: .pi * 0.74,
+                endAngle: -.pi * 0.36,
+                clockwise: true
+            )
+            arcLeft.lineWidth = arcStrokeW
+            arcLeft.lineCapStyle = .round
+            arcLeft.stroke()
 
+            let arcRight = UIBezierPath(
+                arcCenter: center,
+                radius: outerR,
+                startAngle: -.pi * 0.12,
+                endAngle: .pi * 0.26,
+                clockwise: true
+            )
+            arcRight.lineWidth = arcStrokeW
+            arcRight.lineCapStyle = .round
+            arcRight.stroke()
+
+            // Orbiting marker bead seated in the 1:30 arc gap
+            let beadAngle: CGFloat = -.pi * 0.24
+            let beadCenter = CGPoint(
+                x: center.x + outerR * cos(beadAngle),
+                y: center.y + outerR * sin(beadAngle)
+            )
+            let beadR: CGFloat = selected ? 1.6 : 1.25
+            ctx.fillEllipse(in: CGRect(
+                x: beadCenter.x - beadR,
+                y: beadCenter.y - beadR,
+                width: beadR * 2,
+                height: beadR * 2
+            ))
+
+            // Concentric recessed inner dial
+            let innerDial = UIBezierPath(
+                arcCenter: center,
+                radius: 5.1,
+                startAngle: 0,
+                endAngle: .pi * 2,
+                clockwise: true
+            )
             if selected {
-                // Soft interior liquid meniscus wash when selected
-                ctx.saveGState()
-                body.addClip()
-                let fillWave = UIBezierPath()
-                fillWave.move(to: CGPoint(x: 3.5, y: 15.2))
-                fillWave.addCurve(
-                    to: CGPoint(x: 12.5, y: 15.2),
-                    controlPoint1: CGPoint(x: 6.5, y: 13.4),
-                    controlPoint2: CGPoint(x: 9.5, y: 17.0)
-                )
-                fillWave.addCurve(
-                    to: CGPoint(x: 21.5, y: 15.2),
-                    controlPoint1: CGPoint(x: 15.5, y: 13.4),
-                    controlPoint2: CGPoint(x: 18.5, y: 16.4)
-                )
-                fillWave.addLine(to: CGPoint(x: 22.0, y: 22.5))
-                fillWave.addLine(to: CGPoint(x: 3.0, y: 22.5))
-                fillWave.close()
-                UIColor.black.withAlphaComponent(0.28).setFill()
-                fillWave.fill()
-                ctx.restoreGState()
+                UIColor.black.withAlphaComponent(0.14).setFill()
+                innerDial.fill()
             }
+            innerDial.lineWidth = dialStrokeW
+            innerDial.stroke()
 
-            // Sine liquid meniscus inside bulb
-            let meniscus = UIBezierPath()
-            meniscus.move(to: CGPoint(x: 7.3, y: 15.3))
-            meniscus.addCurve(
-                to: CGPoint(x: 12.5, y: 15.3),
-                controlPoint1: CGPoint(x: 9.0, y: 13.7),
-                controlPoint2: CGPoint(x: 10.8, y: 16.9)
-            )
-            meniscus.addCurve(
-                to: CGPoint(x: 17.7, y: 15.3),
-                controlPoint1: CGPoint(x: 14.2, y: 13.7),
-                controlPoint2: CGPoint(x: 16.0, y: 16.6)
-            )
-            meniscus.lineWidth = selected ? 1.5 : 1.25
-            meniscus.lineCapStyle = .round
-            meniscus.stroke()
-
-            // Flared lip
-            let lip = UIBezierPath()
-            lip.move(to: CGPoint(x: 8.8, y: 3.4))
-            lip.addLine(to: CGPoint(x: 16.2, y: 3.4))
-            lip.lineWidth = strokeW
-            lip.lineCapStyle = .round
-            lip.stroke()
-
-            body.lineWidth = strokeW
-            body.lineCapStyle = .round
-            body.lineJoinStyle = .round
-            body.stroke()
+            // Clean index notch pointing toward the orbiting bead
+            let notch = UIBezierPath()
+            notch.move(to: CGPoint(x: 12.7, y: 12.3))
+            notch.addLine(to: CGPoint(x: 15.1, y: 9.9))
+            notch.lineWidth = selected ? 1.75 : 1.45
+            notch.lineCapStyle = .round
+            notch.stroke()
         }
     }
 
@@ -295,7 +294,7 @@ final class SoneRootTabBarController: UITabBarController, UITabBarControllerDele
     )
     private let labVC = SoneTabHostViewController(
         tabSlug: "lab",
-        title: "Lab",
+        title: "Tune",
         image: SoneTabIcons.lab(selected: false),
         selectedImage: SoneTabIcons.lab(selected: true)
     )

@@ -63,6 +63,10 @@ export interface UseAudioEngineResult {
   setConfig: (next: SetStateAction<AudioMixConfig>) => void;
   previewMix: (original: AudioMixConfig | null) => void;
   applyMode: (mode: MentalMode) => void;
+  applyModePack: (
+    configs: Record<MentalMode, AudioMixConfig>,
+    activeMode: MentalMode,
+  ) => void;
   resetMode: (mode: MentalMode) => void;
   nextVariation: () => void;
   triggerChime: (kind?: 'focus-end' | 'break-end') => void;
@@ -289,6 +293,30 @@ export function useAudioEngine(
       setConfig(next);
     },
     [setConfig],
+  );
+
+  const applyModePack = useCallback(
+    (configs: Record<MentalMode, AudioMixConfig>, activeMode: MentalMode) => {
+      const currentVol = configRef.current.masterVolume;
+      const nextCache: Partial<Record<MentalMode, AudioMixConfig>> = {};
+      for (const mode of MODE_CYCLE_ORDER) {
+        const entry = configs[mode];
+        if (entry) {
+          const cloned = cloneMixConfig(limitMixSounds(entry));
+          cloned.masterVolume = currentVol;
+          nextCache[mode] = cloned;
+        }
+      }
+      sessionModeCacheRef.current = nextCache;
+      resetModesRef.current.clear();
+      const target = nextCache[activeMode] ?? cloneMixConfig(MODE_PRESETS[activeMode]);
+      target.masterVolume = currentVol;
+      configRef.current = target;
+      lastInitialJsonRef.current = JSON.stringify(target);
+      setConfigState(target);
+      applyEngineConfig(target);
+    },
+    [applyEngineConfig],
   );
 
   const resetMode = useCallback(
@@ -563,6 +591,7 @@ export function useAudioEngine(
     setConfig,
     previewMix,
     applyMode,
+    applyModePack,
     resetMode,
     nextVariation,
     triggerChime,

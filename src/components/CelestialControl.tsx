@@ -118,15 +118,28 @@ export function getSunBaseRayOuter(sunAltitude: number): number {
   return 5.95 + 0.7 * alt;
 }
 
-export function getSunHorizonMix(sunAltitude: number): number {
-  if (sunAltitude >= 0.44) return 0;
-  // Hold full crisp woodblock Dawn/Golden silhouettes across all seasons (<= 0.34),
-  // crossfading smoothly into the 8-ray zenith sun across 0.34 -> 0.44.
-  return Math.max(0, Math.min(1, (0.44 - sunAltitude) / 0.1));
+export function getSunHorizonMix(
+  sunAltitude: number,
+  phaseLabel?: string,
+): number {
+  if (phaseLabel) {
+    return phaseLabel === 'Pre-Dawn' ||
+      phaseLabel === 'Dawn' ||
+      phaseLabel === 'Golden Hour' ||
+      phaseLabel === 'Dusk'
+      ? 1
+      : 0;
+  }
+  // Snap cleanly between the woodblock Dawn/Golden horizon silhouettes and the
+  // 8-ray zenith sun so two sun icons never double-expose on top of each other.
+  return sunAltitude < 0.39 ? 1 : 0;
 }
 
-export function getSunHorizonOpacity(sunAltitude: number): number {
-  return getSunHorizonMix(sunAltitude);
+export function getSunHorizonOpacity(
+  sunAltitude: number,
+  phaseLabel?: string,
+): number {
+  return getSunHorizonMix(sunAltitude, phaseLabel);
 }
 
 export interface CelestialFlightTargets {
@@ -234,6 +247,7 @@ export function applyCelestialFlightFrame(
   reducedMotion: boolean,
   sunAltitude = 0.65,
   sunProgress = 0.5,
+  phaseLabel?: string,
 ): void {
   if (!targetOrRoot) return;
   const targets =
@@ -256,7 +270,7 @@ export function applyCelestialFlightFrame(
   const env = reducedMotion ? 0 : Math.sin(t * Math.PI);
   const haloEnv = env > 0 ? Math.pow(env, 0.85) : 0;
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const horizonMix = getSunHorizonMix(sunAltitude);
+  const horizonMix = getSunHorizonMix(sunAltitude, phaseLabel);
   const isEvening = sunProgress > 0.5;
   const dawnOp = isEvening ? 0 : horizonMix;
   const goldenOp = isEvening ? horizonMix : 0;
@@ -375,13 +389,15 @@ const SunGlyph = memo(function SunGlyph({
   className = 'h-3.5 w-3.5',
   sunAltitude = 0.65,
   sunProgress = 0.5,
+  phaseLabel,
 }: {
   className?: string;
   sunAltitude?: number;
   sunProgress?: number;
+  phaseLabel?: string;
 }) {
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const horizonMix = getSunHorizonMix(sunAltitude);
+  const horizonMix = getSunHorizonMix(sunAltitude, phaseLabel);
   const isEvening = sunProgress > 0.5;
   const dawnOpacity = isEvening ? 0 : horizonMix;
   const goldenOpacity = isEvening ? horizonMix : 0;
@@ -670,7 +686,11 @@ export function CelestialControl({
     <span className={`inline-flex items-center justify-center w-3.5 h-3.5 ${tapPulseClass}`}>
       <span className={`inline-flex items-center justify-center w-3.5 h-3.5 ${livingSunClass}`}>
         {celestial.body === 'sun' ? (
-          <SunGlyph sunAltitude={sunAltitude} sunProgress={sunProgress} />
+          <SunGlyph
+            sunAltitude={sunAltitude}
+            sunProgress={sunProgress}
+            phaseLabel={celestial.phaseLabel}
+          />
         ) : (
           // Match the left crescent at the start and end of the scroll animation.
           <MoonGlyph phase={0} />
@@ -800,6 +820,7 @@ export function CelestialControl({
                         className="h-3.5 w-3.5"
                         sunAltitude={sunAltitude}
                         sunProgress={sunProgress}
+                        phaseLabel={celestial.phaseLabel}
                       />
                     )}
                   </SliderThumb>

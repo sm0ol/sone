@@ -333,8 +333,13 @@ const DEFAULT_STORAGE_STATUS: StorageStatus = {
 
 export interface UsePersistenceResult {
   ready: boolean;
+  hasSavedSession: boolean;
   lastConfig: AudioMixConfig;
   saveLastConfig: (config: AudioMixConfig) => void;
+  saveModePack: (
+    configs: Record<MentalMode, AudioMixConfig>,
+    activeMode: MentalMode,
+  ) => void;
   modeConfigs: ModeConfigMap;
   resetModeConfig: (mode: MentalMode) => void;
   viewMode: ViewMode;
@@ -379,6 +384,7 @@ export function usePersistence(): UsePersistenceResult {
   }
 
   const [ready, setReady] = useState(false);
+  const [hasSavedSession, setHasSavedSession] = useState(false);
   const [lastConfig, setLastConfig] = useState<AudioMixConfig>(
     () => startupHashRef.current
       ? { ...startupHashRef.current, masterVolume: MODE_PRESETS.focus.masterVolume }
@@ -537,6 +543,7 @@ export function usePersistence(): UsePersistenceResult {
 
         // URL #mix= hash has higher priority than saved lastConfig
         if (validStored) {
+          setHasSavedSession(true);
           const shared = startupHashRef.current;
           setLastConfig(shared ? { ...shared, masterVolume: validStored.masterVolume } : validStored);
         }
@@ -619,6 +626,47 @@ export function usePersistence(): UsePersistenceResult {
       }
     }, 250);
   }, []);
+
+  const saveModePack = useCallback(
+    (configs: Record<MentalMode, AudioMixConfig>, activeMode: MentalMode) => {
+      const nextModes: ModeConfigMap = {};
+      for (const mode of ALL_MODES) {
+        const entry = configs[mode];
+        if (entry) {
+          nextModes[mode] = cloneMixConfig(entry);
+          touchedModesRef.current.add(mode);
+        }
+      }
+      const active = nextModes[activeMode] ?? cloneMixConfig(MODE_PRESETS[activeMode]);
+      setLastConfig(active);
+      pendingConfigRef.current = active;
+      modeConfigsRef.current = nextModes;
+      setModeConfigsState(nextModes);
+      pendingModeConfigsRef.current = nextModes;
+
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      syncMetaRef.current = {
+        ...syncMetaRef.current,
+        modeConfigsUpdatedAt: Date.now(),
+      };
+      setPassiveSyncRevision((r) => r + 1);
+      setHasSavedSession(true);
+
+      void ensureDatabaseReady()
+        .then(async () => {
+          await setKv(LAST_CONFIG_KEY, active);
+          await persistModeConfigs(nextModes);
+          await persistSyncMeta(syncMetaRef.current);
+        })
+        .catch(() => {
+          // Ignore transient IndexedDB write errors.
+        });
+    },
+    [],
+  );
 
   const resetModeConfig = useCallback((mode: MentalMode) => {
     const nextModes: ModeConfigMap = { ...modeConfigsRef.current };
@@ -1039,8 +1087,10 @@ export function usePersistence(): UsePersistenceResult {
 
   return {
     ready,
+    hasSavedSession,
     lastConfig,
     saveLastConfig,
+    saveModePack,
     modeConfigs,
     resetModeConfig,
     viewMode,

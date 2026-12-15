@@ -32,7 +32,7 @@ export function SavedMixSlip({ preset, onLoad, onFavorite, onDelete }: SavedMixS
         </span>
         <span className="min-w-0 flex flex-col gap-1">
           <span className="font-display text-[21px] text-[var(--ink)] leading-tight [overflow-wrap:anywhere] group-hover:text-[var(--accent)]">{name}</span>
-          <span className="font-display italic text-[15px] leading-tight text-[var(--ink-muted)]">{describeMix(config)}</span>
+          <span className="font-display text-[15px] leading-tight text-[var(--ink-muted)]">{describeMix(config)}</span>
           <span className="flex flex-wrap gap-x-3 font-mono-tech uppercase tracking-[0.08em] text-[11px] text-[var(--ink-faint)]">
             <span>{MODE_META[config.mode].name}</span><span>{date}</span>
           </span>

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from '@ui-sdk/react/dialog';
 import {
-  Bookmark, Check, Ellipsis, Pause, Play, RotateCcw, Share2, Undo2, X,
+  Bookmark, Check, ChevronRight, Ellipsis, Pause, Play, RotateCcw, Share2, Undo2, X,
 } from 'lucide-react';
 import { describeMix } from '../lighting/mixIdentity';
 import { postNativeHaptic } from '../native/macBridge';
@@ -10,7 +10,7 @@ import {
   MODE_META, changeMixSound, type AtmosphereKey, type AudioMixConfig,
   type AudioTelemetry, type SavedPreset, type UiFoleyKind,
 } from '../types/audio';
-import { LabFlaskGlyph } from './LabTriggerIcon';
+import { TuneDialGlyph } from './LabTriggerIcon';
 import { SavedMixSlip } from './SavedMixSlip';
 import { Sounds, SoundPicker, soundName } from './lab/Atmospheres';
 import { Compare, type Edit } from './lab/Controls';
@@ -22,6 +22,7 @@ import './lab/lab.css';
 interface LabModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onOpenExplore?: () => void;
   inlinePage?: boolean;
   config: AudioMixConfig;
   telemetry: AudioTelemetry;
@@ -43,12 +44,12 @@ interface LabModalProps {
 }
 
 const undoLimit = 50;
-const sections = ['Music', 'Sounds', 'Depth'] as const;
+const sections = ['Sounds', 'Music', 'Depth'] as const;
 type Section = typeof sections[number];
 const titles = { more: 'Mix options', saved: 'Saved mixes', save: 'Save this mix', reset: 'Reset mode', pick: 'Add a sound' };
 
-function CloseLab() {
-  return <DialogClose className="lab-icon" aria-label="Close The Lab" title="Close (Esc)"><X /></DialogClose>;
+function CloseTune() {
+  return <DialogClose className="lab-icon" aria-label="Close Tune" title="Close (Esc)"><X /></DialogClose>;
 }
 
 function SaveMix({ config, onSavePreset, onTriggerFoley, onNotify, onSaved }: LabModalProps & { onSaved: () => void }) {
@@ -84,7 +85,8 @@ function SaveMix({ config, onSavePreset, onTriggerFoley, onNotify, onSaved }: La
 
 function LabSession(props: LabModalProps) {
   const {
-    config: mix, telemetry, inlinePage, isPlaying, onTogglePlay, onMixChange, onCompare, onResetCurrentMode,
+    config: mix, telemetry, inlinePage, isPlaying, onTogglePlay, onOpenExplore,
+    onMixChange, onCompare, onResetCurrentMode,
     selectedSounds, onShareUrl, shareCopied, presets, onLoadPreset,
     onToggleFavorite, onDeletePreset, onNotify, onTriggerFoley,
   } = props;
@@ -92,10 +94,11 @@ function LabSession(props: LabModalProps) {
   const [history, setHistory] = useState<{ mix: AudioMixConfig; sound?: AtmosphereKey }[]>([]);
   const [section, setSection] = useState<Section>('Sounds');
   const [sheet, setSheet] = useState<keyof typeof titles | null>(null);
-  const [selected, setSelected] = useState<AtmosphereKey>();
+  const [selected, setSelected] = useState<AtmosphereKey | undefined>(selectedSounds[0]);
   const [outgoing, setOutgoing] = useState<AtmosphereKey | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
-  const current = selected && selectedSounds.includes(selected) ? selected : selectedSounds[0];
+  const current = selected && selectedSounds.includes(selected) ? selected : undefined;
   const mode = MODE_META[mix.mode].name;
   const pure = mix.mode === 'pure';
   const changed = useMemo(() => mixKey(mix) !== mixKey(original), [mix, original]);
@@ -135,15 +138,23 @@ function LabSession(props: LabModalProps) {
   return (
     <div className="lab-sheet" data-playing={isPlaying}>
       <header className="lab-head">
-        <span className="lab-brand"><LabFlaskGlyph active isPlaying={isPlaying} size={21} />The Lab</span>
+        <span className="lab-brand"><TuneDialGlyph active isPlaying={isPlaying} size={20} />Tune</span>
         <button className="lab-link lab-saved" type="button" onClick={() => setSheet('saved')}>
           <Bookmark />Saved mixes
         </button>
         <button className="lab-icon" type="button" aria-label="Mix options" title="Share or reset mix" onClick={() => setSheet('more')}><Ellipsis /></button>
-        {!inlinePage && <CloseLab />}
+        {!inlinePage && <CloseTune />}
       </header>
       <div className="lab-hero">
-        <h2>{mode}</h2><LabWave kind="mix" />
+        <div className="lab-hero-id">
+          <h2>{mode}</h2>
+          {onOpenExplore && (
+            <button type="button" className="lab-explore-btn" onClick={onOpenExplore}>
+              Change style<ChevronRight aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <LabWave kind="mix" />
         {!inlinePage && <button type="button" className="lab-seal"
           aria-label={isPlaying ? 'Pause live audio' : 'Play live audio'} onClick={onTogglePlay}>
           {isPlaying ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
@@ -163,6 +174,41 @@ function LabSession(props: LabModalProps) {
           {section === 'Sounds' && <Sounds {...editor} selected={selectedSounds} current={current} select={setSelected}
             pick={key => { setOutgoing(key); setSheet('pick'); }} remove={key => changeSound(key, null)} />}
           {section === 'Depth' && <Depth {...editor} telemetry={telemetry} />}
+
+          <div className="lab-help-wrap">
+            <button
+              type="button"
+              className="lab-help-bar"
+              aria-expanded={helpOpen}
+              onClick={() => setHelpOpen(v => !v)}
+            >
+              <span>I don&apos;t know what I&apos;m doing</span>
+              <span className="lab-help-tag">{helpOpen ? 'Close' : 'Help'}</span>
+            </button>
+            {helpOpen && (
+              <div className="lab-help-card">
+                <p>
+                  <strong>Quick guide:</strong> Slide a sound&apos;s bar to change its volume, or tap a row to adjust Brightness (deeper or crisper) and Motion (steady blanket or gentle waves).
+                </p>
+                <div className="lab-help-actions">
+                  {onOpenExplore && (
+                    <button type="button" className="lab-help-pill" onClick={onOpenExplore}>
+                      Pick a new style
+                    </button>
+                  )}
+                  <button type="button" className="lab-help-pill" onClick={() => setSheet('reset')}>
+                    Reset {mode}
+                  </button>
+                  <a
+                    href="mailto:hello@sone.audio?subject=Sone%20feedback"
+                    className="lab-help-pill"
+                  >
+                    Send feedback
+                  </a>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
       <footer className="lab-foot">
@@ -182,8 +228,8 @@ function LabSession(props: LabModalProps) {
             </div>
             {sheet === 'pick' && <>
               <p className="lab-note">{outgoing
-                ? mix.noise[outgoing] ? `The new sound keeps this slider at ${Math.round(mix.noise[outgoing] * 100)}% on Home.` : 'The new sound stays muted on Home.'
-                : 'Choose a sound for your mix and Home.'}</p>
+                ? mix.noise[outgoing] ? `The new sound keeps this slider at ${Math.round(mix.noise[outgoing] * 100)}% on the player.` : 'The new sound stays muted on the player.'
+                : 'Choose a sound for your mix.'}</p>
               <SoundPicker selected={selectedSounds} replacing={!!outgoing} choose={key => changeSound(outgoing, key)} />
             </>}
             {sheet === 'more' && <>
@@ -222,12 +268,12 @@ function LabSession(props: LabModalProps) {
 
 export function LabModal(props: LabModalProps) {
   const content = props.open ? <LabSession key={props.config.mode} {...props} /> : null;
-  if (props.inlinePage) return <main className="lab-inline" aria-label="The Lab">{content}</main>;
+  if (props.inlinePage) return <main className="lab-inline" aria-label="Tune">{content}</main>;
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogBackdrop />
-      <DialogContent aria-label="The Lab" initialFocus="content" className="lab-dialog">
-        <DialogTitle className="sr-only">The Lab</DialogTitle>
+      <DialogContent aria-label="Tune" initialFocus="content" className="lab-dialog">
+        <DialogTitle className="sr-only">Tune</DialogTitle>
         {content}
       </DialogContent>
     </Dialog>

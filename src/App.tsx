@@ -17,6 +17,7 @@ import { audioEngine } from './audio/engine';
 import { sleepEnvelope } from './audio/sleepEnvelope';
 import { completionAction, followsPlayback, STANDARD_SEAL_GOAL_SEC } from './audio/sessionPolicy';
 import { CottonPaperCanvas } from './components/CottonPaperCanvas';
+import { ExploreView } from './components/ExploreView';
 import { FieldNoteFooter } from './components/FieldNoteFooter';
 import {
   SanctuaryView,
@@ -381,6 +382,26 @@ function parseEmbedQueryParams(): {
 const DEFAULT_DOCUMENT_TITLE =
   'Sone: Free Generative Focus Audio & Binaural Calm';
 
+const ONBOARDED_STORAGE_KEY = 'sone:onboarded';
+
+function readOnboarded(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(ONBOARDED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeOnboarded(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(ONBOARDED_STORAGE_KEY, '1');
+    }
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
 export function App() {
   const persistence = usePersistence();
   const pip = useDocumentPiP();
@@ -405,6 +426,12 @@ export function App() {
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [labOpen, setLabOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exploreOpen, setExploreOpen] = useState(false);
+  const [exploreCanDismiss, setExploreCanDismiss] = useState(false);
+  const onboardingCheckedRef = useRef(false);
+  const startupHasHashRef = useRef<boolean>(
+    typeof window !== 'undefined' && Boolean(decodeMixFromHash(window.location.hash)),
+  );
   const [iosTab, setIosTab] = useState<NativeIOSTab>('home');
   const iosTabRef = useRef<NativeIOSTab>('home');
   const tabScrollYRef = useRef<Record<NativeIOSTab, number>>({
@@ -1002,6 +1029,29 @@ export function App() {
       timerSetDuration(embedTimer);
     }
   }, [persistence.ready, applyMode, showToast, timerSetMode, timerSetDuration]);
+
+  // First-time visitors on the root player start on the 2-step Explore flow;
+  // returning listeners and direct SEO/YouTube/shared links skip straight to the player.
+  useEffect(() => {
+    if (!persistence.ready || onboardingCheckedRef.current) return;
+    onboardingCheckedRef.current = true;
+    if (
+      isEmbedRoute ||
+      isAboutRoute ||
+      activeSeoRoute ||
+      startupHasHashRef.current ||
+      sharedMomentRef.current?.mode ||
+      readOnboarded()
+    ) {
+      return;
+    }
+    if (persistence.hasSavedSession) {
+      writeOnboarded();
+      return;
+    }
+    setExploreCanDismiss(false);
+    setExploreOpen(true);
+  }, [persistence.ready, persistence.hasSavedSession, isEmbedRoute, isAboutRoute, activeSeoRoute]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || isNative) return;
@@ -2264,6 +2314,45 @@ export function App() {
     [audio.applyMode, triggerUiFoley],
   );
 
+  const handleOpenExplore = useCallback(() => {
+    setLabOpen(false);
+    setExploreCanDismiss(true);
+    setExploreOpen(true);
+  }, []);
+
+  const handleDismissExplore = useCallback(() => {
+    writeOnboarded();
+    setExploreOpen(false);
+  }, []);
+
+  const saveModePack = persistence.saveModePack;
+  const applyModePack = audio.applyModePack;
+  const startAudio = audio.start;
+  const handleSelectExploreChoice = useCallback(
+    (modeConfigs: Record<MentalMode, AudioMixConfig>, initialMode: MentalMode) => {
+      postNativeHaptic('tap');
+      writeOnboarded();
+      const currentVol = configRef.current.masterVolume;
+      const scaled: Record<MentalMode, AudioMixConfig> = {
+        pure: { ...modeConfigs.pure, masterVolume: currentVol },
+        relax: { ...modeConfigs.relax, masterVolume: currentVol },
+        focus: { ...modeConfigs.focus, masterVolume: currentVol },
+        'adhd-beta': { ...modeConfigs['adhd-beta'], masterVolume: currentVol },
+        'adhd-gamma': { ...modeConfigs['adhd-gamma'], masterVolume: currentVol },
+      };
+      setLoadedMix(null);
+      saveModePack(scaled, initialMode);
+      applyModePack(scaled, initialMode);
+      setExploreOpen(false);
+      if (isIOSNative) {
+        setIosTab('home');
+        postNativeOpenHome();
+      }
+      void startAudio();
+    },
+    [saveModePack, applyModePack, startAudio, isIOSNative],
+  );
+
   const resetModeConfig = persistence.resetModeConfig;
   const audioResetMode = audio.resetMode;
   const handleResetCurrentMode = useCallback(() => {
@@ -2608,6 +2697,7 @@ export function App() {
   const requestedIosTabRef = useRef<NativeIOSTab>('home');
   const transitionToIosTab = useCallback(
     (nextTab: NativeIOSTab) => {
+      setExploreOpen(false);
       requestedIosTabRef.current = nextTab;
       const chunk = IOS_TAB_CHUNKS[nextTab];
       if (!chunk || chunk.isLoaded()) {
@@ -2947,9 +3037,9 @@ export function App() {
     reportLoadFailure();
     transitionToIosTab('home');
   };
-  const mainViewOccluded = !isIOSNative && (labOpen || settingsOpen || ledgerOpen);
+  const mainViewOccluded = !isIOSNative && (labOpen || settingsOpen || ledgerOpen || exploreOpen);
   const listening = useListeningView(
-    audio.isPlaying && !mainViewOccluded && !isAboutRoute && !isEmbedRoute &&
+    audio.isPlaying && !mainViewOccluded && !exploreOpen && !isAboutRoute && !isEmbedRoute &&
     (!isIOSNative || iosTab === 'home'),
   );
 
@@ -2999,7 +3089,7 @@ export function App() {
       <CottonPaperCanvas celestial={celestial} />
 
       <div data-listening={listening.settled} className="pwa-safe-frame relative z-10 min-h-svh flex flex-col">
-        {!(isIOSNative && iosTab === 'lab') && <SoneHeader
+        {!(isIOSNative && iosTab === 'lab' && !exploreOpen) && <SoneHeader
           isPlaying={audio.isPlaying}
           onOpenLab={handleToggleLab}
           hideLabTrigger={isIOSNative}
@@ -3020,12 +3110,19 @@ export function App() {
           use24HourClock={use24HourClock}
         />}
 
-      {isIOSNative && iosTab === 'lab' ? (
+      {exploreOpen ? (
+        <ExploreView
+          onSelectChoice={handleSelectExploreChoice}
+          onDismiss={handleDismissExplore}
+          canDismiss={exploreCanDismiss}
+        />
+      ) : isIOSNative && iosTab === 'lab' ? (
         <LazySlot chunk={LabChunk} key="ios-lab" onError={handleIosPageLoadFailure}>
           <LabChunk.View
             open={true}
             inlinePage={true}
             onOpenChange={() => transitionToIosTab('home')}
+            onOpenExplore={handleOpenExplore}
             config={audio.config}
             telemetry={audio.telemetry}
             isPlaying={audio.isPlaying}
@@ -3194,6 +3291,7 @@ export function App() {
                   <LabChunk.View
                     open={open}
                     onOpenChange={setLabOpen}
+                    onOpenExplore={handleOpenExplore}
                     config={audio.config}
                     telemetry={audio.telemetry}
                     isPlaying={audio.isPlaying}

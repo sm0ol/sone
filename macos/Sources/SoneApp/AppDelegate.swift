@@ -230,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         appMenu.addItem(settingsItem)
 
-        let labItem = NSMenuItem(title: "Open The Lab", action: #selector(menuOpenLab), keyEquivalent: "l")
+        let labItem = NSMenuItem(title: "Open Tune", action: #selector(menuOpenLab), keyEquivalent: "l")
         labItem.target = self
         appMenu.addItem(labItem)
 

@@ -406,7 +406,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         openItem.target = self
         menu.addItem(openItem)
 
-        let labItem = NSMenuItem(title: "Open The Lab", action: #selector(menuOpenLab), keyEquivalent: "")
+        let labItem = NSMenuItem(title: "Open Tune", action: #selector(menuOpenLab), keyEquivalent: "")
         labItem.target = self
         menu.addItem(labItem)
 
