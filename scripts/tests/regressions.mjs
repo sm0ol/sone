@@ -16,7 +16,7 @@ import { DspScopeBank } from '../../src/audio/scopeAdapter';
 import { followMusic } from '../../src/lighting/musicResponse';
 import { advanceMusicInk, createMusicInk, musicContour, musicEcho } from '../../src/lighting/musicInk';
 import { inkContour, updateInkWeights } from '../../src/lighting/atmosphereInk';
-import { computeCelestialState } from '../../src/lighting/celestial';
+import { computeCelestialState, getCelestialPresets, computeLocalSolarWindow } from '../../src/lighting/celestial';
 import { buildMoonPhasePath, CelestialControl } from '../../src/components/CelestialControl';
 import { ATMOSPHERE_KEYS, ATMOSPHERE_CATALOG, MODE_PRESETS, MAX_MIX_SOUNDS, changeMixSound, getSoundscapeBalance, limitMixSounds, mixSounds, soundLevels, soundscapePatch } from '../../src/types/audio';
 import { cloneMixConfig, db } from '../../src/storage/db';
@@ -608,6 +608,31 @@ test('label pigments stay legible against base paper through the solar cycle', (
       const contrast = (luminance(sky.paperBase) + 0.05) / (luminance(sky[key]) + 0.05);
       assert.ok(contrast >= 4.5, `${key} at minute ${minute}: ${contrast} on ${sky.paperBase}`);
     }
+  }
+});
+
+test('Dawn and Golden Hour render distinct palettes, beams, and woodblock sky glyphs across seasons', () => {
+  for (const date of [new Date(2026, 5, 21), new Date(2026, 11, 21)]) {
+    const solar = computeLocalSolarWindow(date);
+    const presets = Object.fromEntries(getCelestialPresets(solar).map(p => [p.id, p.minutes]));
+    const dawn = computeCelestialState(presets.dawn, date);
+    const noon = computeCelestialState(presets.noon, date);
+    const golden = computeCelestialState(presets.golden, date);
+
+    assert.equal(dawn.paperBase, '#e8dfe2');
+    assert.equal(golden.paperBase, '#e6cfa8');
+    assert.notEqual(dawn.sunBeam.glowRgba, golden.sunBeam.glowRgba);
+    assert.notEqual(dawn.sunBeam.penumbraRgba, golden.sunBeam.penumbraRgba);
+
+    const dawnHtml = renderToStaticMarkup(createElement(CelestialControl, { celestial: dawn, compact: false }));
+    const noonHtml = renderToStaticMarkup(createElement(CelestialControl, { celestial: noon, compact: false }));
+    const goldenHtml = renderToStaticMarkup(createElement(CelestialControl, { celestial: golden, compact: false }));
+
+    assert.match(dawnHtml, /data-sun-dawn="" opacity="1\.000"/);
+    assert.match(dawnHtml, /data-sun-golden="" opacity="0\.000"/);
+    assert.match(noonHtml, /data-sun-zenith="" opacity="1\.000"/);
+    assert.match(goldenHtml, /data-sun-golden="" opacity="1\.000"/);
+    assert.match(goldenHtml, /data-sun-dawn="" opacity="0\.000"/);
   }
 });
 

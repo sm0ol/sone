@@ -338,14 +338,14 @@ const MOONLIT_PAPER: Omit<PaperKeyframe, 'minutes'> = {
 function buildPaperKeyframes(solar: SolarWindow): PaperKeyframe[] {
   const { sunriseMin, sunsetMin, solarNoonMin } = solar;
   const lateNightMin = Math.max(30, Math.round(sunriseMin - 75));
-  const dawnCrossMin = Math.max(lateNightMin + 15, Math.round(sunriseMin - 22));
-  const dawnWarmMin = Math.max(dawnCrossMin + 15, Math.round(sunriseMin + 25));
+  const dawnCrossMin = Math.max(lateNightMin + 15, Math.round(sunriseMin - 25));
+  const dawnWarmMin = Math.max(dawnCrossMin + 15, Math.round(sunriseMin + 15));
   const morningMin = Math.max(
     dawnWarmMin + 20,
     Math.round(lerp(dawnWarmMin, solarNoonMin, 0.38)),
   );
   const middayMin = Math.max(morningMin + 20, Math.round(solarNoonMin));
-  const goldenMin = Math.max(middayMin + 30, Math.round(sunsetMin - 40));
+  const goldenMin = Math.max(middayMin + 30, Math.round(sunsetMin - 35));
   const afternoonMin = Math.max(
     middayMin + 15,
     Math.min(goldenMin - 15, Math.round(lerp(middayMin, goldenMin, 0.62))),
@@ -371,48 +371,48 @@ function buildPaperKeyframes(solar: SolarWindow): PaperKeyframe[] {
     },
     {
       minutes: dawnCrossMin,
-      paperBase: hex('#BCB9B6'),
-      paperDeep: hex('#AEA9A4'),
-      paperElevated: hex('#C7C3BF'),
-      ink: hex('#1D1E20'),
-      inkMuted: hex('#43423F'),
-      inkFaint: hex('#4A4742'),
+      paperBase: hex('#B8B4BD'),
+      paperDeep: hex('#AAA5B0'),
+      paperElevated: hex('#C4C0C9'),
+      ink: hex('#1C1B21'),
+      inkMuted: hex('#3D3B45'),
+      inkFaint: hex('#43404B'),
       ruleAlpha: 0.24,
-      accent: hex('#214233'),
+      accent: hex('#204336'),
       accentWashAlpha: 0.1,
-      rust: hex('#792D18'),
-      lightTint: { r: 242, g: 216, b: 186 },
-      fiberShadow: { r: 78, g: 76, b: 82 },
+      rust: hex('#70291B'),
+      lightTint: { r: 238, g: 206, b: 208 },
+      fiberShadow: { r: 74, g: 72, b: 92 },
     },
     {
       minutes: dawnWarmMin,
-      paperBase: hex('#E9D8BE'),
-      paperDeep: hex('#DEC9A9'),
-      paperElevated: hex('#F1E3CC'),
-      ink: hex('#26231F'),
-      inkMuted: hex('#5B554C'),
-      inkFaint: hex('#625B50'),
+      paperBase: hex('#E8DFE2'),
+      paperDeep: hex('#DDD2D6'),
+      paperElevated: hex('#F1EAEB'),
+      ink: hex('#252226'),
+      inkMuted: hex('#504952'),
+      inkFaint: hex('#5F5861'),
       ruleAlpha: 0.23,
-      accent: hex('#2A4B3A'),
+      accent: hex('#264B3E'),
       accentWashAlpha: 0.09,
-      rust: hex('#9E4428'),
-      lightTint: { r: 252, g: 214, b: 148 },
-      fiberShadow: { r: 118, g: 94, b: 64 },
+      rust: hex('#9E402E'),
+      lightTint: { r: 248, g: 206, b: 204 },
+      fiberShadow: { r: 96, g: 90, b: 112 },
     },
     {
       minutes: morningMin,
-      paperBase: hex('#EFEAE0'),
-      paperDeep: hex('#E4DEC9'),
-      paperElevated: hex('#F6F2E9'),
-      ink: hex('#262420'),
-      inkMuted: hex('#5E5A52'),
-      inkFaint: hex('#6A655B'),
+      paperBase: hex('#EEE9E5'),
+      paperDeep: hex('#E3DDD7'),
+      paperElevated: hex('#F5F1ED'),
+      ink: hex('#262421'),
+      inkMuted: hex('#5A5651'),
+      inkFaint: hex('#68635C'),
       ruleAlpha: 0.22,
-      accent: hex('#2A4B3A'),
+      accent: hex('#284B3B'),
       accentWashAlpha: 0.08,
-      rust: hex('#9E4428'),
-      lightTint: { r: 252, g: 244, b: 224 },
-      fiberShadow: { r: 150, g: 140, b: 122 },
+      rust: hex('#9E4329'),
+      lightTint: { r: 252, g: 242, b: 234 },
+      fiberShadow: { r: 144, g: 138, b: 134 },
     },
     {
       minutes: middayMin,
@@ -431,48 +431,48 @@ function buildPaperKeyframes(solar: SolarWindow): PaperKeyframe[] {
     },
     {
       minutes: afternoonMin,
-      paperBase: hex('#EFE9DD'),
-      paperDeep: hex('#E4DCCB'),
-      paperElevated: hex('#F5F0E6'),
-      ink: hex('#262420'),
-      inkMuted: hex('#5E5A52'),
-      inkFaint: hex('#6A655B'),
+      paperBase: hex('#EDE4D3'),
+      paperDeep: hex('#E1D5BE'),
+      paperElevated: hex('#F4ECE0'),
+      ink: hex('#27231E'),
+      inkMuted: hex('#5D5549'),
+      inkFaint: hex('#685F52'),
       ruleAlpha: 0.22,
-      accent: hex('#2A4B3A'),
+      accent: hex('#294A38'),
       accentWashAlpha: 0.08,
-      rust: hex('#9E4428'),
-      lightTint: { r: 252, g: 238, b: 208 },
-      fiberShadow: { r: 146, g: 134, b: 112 },
+      rust: hex('#963C21'),
+      lightTint: { r: 252, g: 228, b: 186 },
+      fiberShadow: { r: 138, g: 120, b: 92 },
     },
     {
       minutes: goldenMin,
-      paperBase: hex('#EBDAC1'),
-      paperDeep: hex('#DEC9A9'),
-      paperElevated: hex('#F1E3CC'),
-      ink: hex('#26231F'),
-      inkMuted: hex('#5B544A'),
-      inkFaint: hex('#625B50'),
+      paperBase: hex('#E6CFA8'),
+      paperDeep: hex('#D8BC90'),
+      paperElevated: hex('#EEDBC0'),
+      ink: hex('#28211A'),
+      inkMuted: hex('#574736'),
+      inkFaint: hex('#635240'),
       ruleAlpha: 0.23,
-      accent: hex('#2A4B3A'),
+      accent: hex('#284A35'),
       accentWashAlpha: 0.09,
-      rust: hex('#9E4428'),
-      lightTint: { r: 252, g: 210, b: 142 },
-      fiberShadow: { r: 114, g: 88, b: 58 },
+      rust: hex('#8F351A'),
+      lightTint: { r: 252, g: 196, b: 118 },
+      fiberShadow: { r: 108, g: 76, b: 44 },
     },
     {
       minutes: duskCrossMin,
-      paperBase: hex('#BEB9B4'),
-      paperDeep: hex('#AFA9A4'),
-      paperElevated: hex('#C9C4BF'),
-      ink: hex('#1C1D20'),
-      inkMuted: hex('#414246'),
-      inkFaint: hex('#46474B'),
+      paperBase: hex('#B8AFA9'),
+      paperDeep: hex('#AAA09A'),
+      paperElevated: hex('#C4BCB6'),
+      ink: hex('#1D1C1F'),
+      inkMuted: hex('#3E3B40'),
+      inkFaint: hex('#444046'),
       ruleAlpha: 0.25,
-      accent: hex('#204133'),
+      accent: hex('#1F4032'),
       accentWashAlpha: 0.11,
-      rust: hex('#792D18'),
-      lightTint: { r: 226, g: 218, b: 220 },
-      fiberShadow: { r: 68, g: 68, b: 78 },
+      rust: hex('#702614'),
+      lightTint: { r: 228, g: 208, b: 204 },
+      fiberShadow: { r: 68, g: 64, b: 74 },
     },
     {
       minutes: moonSettledMin,
@@ -486,14 +486,24 @@ function buildPaperKeyframes(solar: SolarWindow): PaperKeyframe[] {
   ];
 }
 
-// Dedicated warm solar colors (interpolated by solar elevation so Sun is ALWAYS warm golden/ivory, never silver!)
-const SOLAR_HORIZON_GLOW: RgbaTuple = { r: 248, g: 186, b: 92, a: 0.38 };
+// Dedicated directional solar colors:
+// East horizon (Dawn) = cool rose-pearl skylight + slate-lavender penumbra
+// Zenith (Midday) = soft neutral ivory daylight
+// West horizon (Golden Hour) = molten amber sun + deep umber-sepia penumbra
+const SOLAR_DAWN_GLOW: RgbaTuple = { r: 246, g: 198, b: 196, a: 0.36 };
+const SOLAR_GOLDEN_GLOW: RgbaTuple = { r: 246, g: 168, b: 68, a: 0.42 };
 const SOLAR_ZENITH_GLOW: RgbaTuple = { r: 252, g: 248, b: 236, a: 0.25 };
-const SOLAR_HORIZON_SEC: RgbaTuple = { r: 244, g: 202, b: 130, a: 0.17 };
+
+const SOLAR_DAWN_SEC: RgbaTuple = { r: 234, g: 196, b: 206, a: 0.17 };
+const SOLAR_GOLDEN_SEC: RgbaTuple = { r: 238, g: 184, b: 104, a: 0.19 };
 const SOLAR_ZENITH_SEC: RgbaTuple = { r: 248, g: 244, b: 232, a: 0.1 };
-const SOLAR_HORIZON_DIAG: RgbaTuple = { r: 248, g: 194, b: 108, a: 0.22 };
+
+const SOLAR_DAWN_DIAG: RgbaTuple = { r: 244, g: 202, b: 204, a: 0.2 };
+const SOLAR_GOLDEN_DIAG: RgbaTuple = { r: 246, g: 176, b: 84, a: 0.24 };
 const SOLAR_ZENITH_DIAG: RgbaTuple = { r: 252, g: 248, b: 238, a: 0.1 };
-const SOLAR_HORIZON_PENUMBRA: RgbaTuple = { r: 104, g: 82, b: 58, a: 0.22 };
+
+const SOLAR_DAWN_PENUMBRA: RgbaTuple = { r: 84, g: 82, b: 108, a: 0.22 };
+const SOLAR_GOLDEN_PENUMBRA: RgbaTuple = { r: 108, g: 72, b: 40, a: 0.24 };
 const SOLAR_ZENITH_PENUMBRA: RgbaTuple = { r: 138, g: 130, b: 114, a: 0.08 };
 
 // Dedicated cool silvery full-moon colors (ALWAYS cool silver-blue moonlight, never golden at 05:55!)
@@ -607,16 +617,21 @@ export function computeCelestialState(
   }
   const sunKin = computeArcKinematics(sunU);
 
-  // Warm solar palette interpolated purely by solar arcHeight (golden at horizon, soft ivory at zenith)
+  // Directional solar palette: east horizon (rose-pearl Dawn) -> ivory Zenith -> west horizon (molten amber Golden)
   const solarElev = Math.pow(sunKin.arcHeight, 0.72);
-  const sunGlowBase = lerpRgba(SOLAR_HORIZON_GLOW, SOLAR_ZENITH_GLOW, solarElev);
-  const sunSecBase = lerpRgba(SOLAR_HORIZON_SEC, SOLAR_ZENITH_SEC, solarElev);
-  const sunDiagBase = lerpRgba(SOLAR_HORIZON_DIAG, SOLAR_ZENITH_DIAG, solarElev);
-  const sunPenBase = lerpRgba(
-    SOLAR_HORIZON_PENUMBRA,
-    SOLAR_ZENITH_PENUMBRA,
-    solarElev,
+  const westness = smoothCosine(sunKin.arcProgress);
+  const horizonGlow = lerpRgba(SOLAR_DAWN_GLOW, SOLAR_GOLDEN_GLOW, westness);
+  const horizonSec = lerpRgba(SOLAR_DAWN_SEC, SOLAR_GOLDEN_SEC, westness);
+  const horizonDiag = lerpRgba(SOLAR_DAWN_DIAG, SOLAR_GOLDEN_DIAG, westness);
+  const horizonPen = lerpRgba(
+    SOLAR_DAWN_PENUMBRA,
+    SOLAR_GOLDEN_PENUMBRA,
+    westness,
   );
+  const sunGlowBase = lerpRgba(horizonGlow, SOLAR_ZENITH_GLOW, solarElev);
+  const sunSecBase = lerpRgba(horizonSec, SOLAR_ZENITH_SEC, solarElev);
+  const sunDiagBase = lerpRgba(horizonDiag, SOLAR_ZENITH_DIAG, solarElev);
+  const sunPenBase = lerpRgba(horizonPen, SOLAR_ZENITH_PENUMBRA, solarElev);
   const sunProx = 0.96 + 0.36 * sunKin.grazing;
 
   const sunBeam: CelestialBeam = {

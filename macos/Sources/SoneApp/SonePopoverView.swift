@@ -863,9 +863,13 @@ private struct SoneCircadianGlyph: View {
     let skyPhase: String
     let color: Color
 
-    private var isHorizonPhase: Bool {
+    private var isDawnPhase: Bool {
+        skyPhase.lowercased().contains("dawn")
+    }
+
+    private var isGoldenPhase: Bool {
         let lower = skyPhase.lowercased()
-        return lower.contains("dawn") || lower.contains("golden") || lower.contains("dusk")
+        return lower.contains("golden") || lower.contains("dusk")
     }
 
     var body: some View {
@@ -874,6 +878,10 @@ private struct SoneCircadianGlyph: View {
             let cx = size.width * 0.5
             let cy = size.height * 0.5
             let strokeStyle = StrokeStyle(lineWidth: max(0.9, s * 0.078), lineCap: .round, lineJoin: .round)
+            let horizonStyle = StrokeStyle(lineWidth: max(1.0, s * 0.084), lineCap: .round, lineJoin: .round)
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: cx + ((x - 8.0) / 16.0) * s, y: cy + ((y - 8.0) / 16.0) * s)
+            }
 
             if isDarkSky {
                 let r = s * 0.34
@@ -895,31 +903,60 @@ private struct SoneCircadianGlyph: View {
                         .translatedBy(x: -cx, y: -cy)
                 )
                 ctx.stroke(rotated, with: .color(color), style: strokeStyle)
-            } else if isHorizonPhase {
-                let sunCy = cy - s * 0.04
-                let coreR = s * 0.17
-                let coreRect = CGRect(x: cx - coreR, y: sunCy - coreR, width: coreR * 2, height: coreR * 2)
-                ctx.stroke(Path(ellipseIn: coreRect), with: .color(color), style: strokeStyle)
+            } else if isDawnPhase {
+                var horizon = Path()
+                horizon.move(to: pt(1.5, 12.1))
+                horizon.addLine(to: pt(14.5, 12.1))
+                ctx.stroke(horizon, with: .color(color), style: horizonStyle)
 
-                let rIn = s * 0.29
-                let rOut = s * 0.40
-                for idx in 0..<8 {
-                    if idx == 1 || idx == 2 || idx == 3 { continue }
-                    let ang = Double(idx) * (.pi / 4.0)
+                var dome = Path()
+                dome.addArc(
+                    center: pt(8.0, 12.1),
+                    radius: (3.1 / 16.0) * s,
+                    startAngle: .degrees(180),
+                    endAngle: .degrees(0),
+                    clockwise: false
+                )
+                ctx.stroke(dome, with: .color(color), style: strokeStyle)
+
+                let rays: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+                    (8.0, 7.0, 8.0, 3.9),
+                    (5.0, 8.1, 3.3, 5.8),
+                    (11.0, 8.1, 12.7, 5.8),
+                    (3.3, 10.2, 1.7, 9.4),
+                    (12.7, 10.2, 14.3, 9.4),
+                ]
+                for (x1, y1, x2, y2) in rays {
                     var ray = Path()
-                    ray.move(to: CGPoint(x: cx + CGFloat(cos(ang)) * rIn, y: sunCy + CGFloat(sin(ang)) * rIn))
-                    ray.addLine(to: CGPoint(x: cx + CGFloat(cos(ang)) * rOut, y: sunCy + CGFloat(sin(ang)) * rOut))
+                    ray.move(to: pt(x1, y1))
+                    ray.addLine(to: pt(x2, y2))
                     ctx.stroke(ray, with: .color(color), style: strokeStyle)
                 }
-
-                var horizon = Path()
-                let hY = cy + s * 0.28
-                horizon.move(to: CGPoint(x: cx - s * 0.42, y: hY))
-                horizon.addQuadCurve(
-                    to: CGPoint(x: cx + s * 0.42, y: hY),
-                    control: CGPoint(x: cx, y: hY - s * 0.14)
+            } else if isGoldenPhase {
+                var orb = Path()
+                orb.addArc(
+                    center: pt(8.0, 8.15),
+                    radius: (4.0 / 16.0) * s,
+                    startAngle: .degrees(161.8),
+                    endAngle: .degrees(18.2),
+                    clockwise: false
                 )
-                ctx.stroke(horizon, with: .color(color), style: strokeStyle)
+                ctx.stroke(orb, with: .color(color), style: strokeStyle)
+
+                var band1 = Path()
+                band1.move(to: pt(1.5, 9.4))
+                band1.addLine(to: pt(14.5, 9.4))
+                ctx.stroke(band1, with: .color(color), style: horizonStyle)
+
+                var band2 = Path()
+                band2.move(to: pt(3.1, 11.8))
+                band2.addLine(to: pt(12.9, 11.8))
+                ctx.stroke(band2, with: .color(color.opacity(0.82)), style: strokeStyle)
+
+                var band3 = Path()
+                band3.move(to: pt(5.0, 14.1))
+                band3.addLine(to: pt(11.0, 14.1))
+                ctx.stroke(band3, with: .color(color.opacity(0.58)), style: strokeStyle)
             } else {
                 let coreR = s * 0.18
                 let coreRect = CGRect(x: cx - coreR, y: cy - coreR, width: coreR * 2, height: coreR * 2)

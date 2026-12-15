@@ -134,27 +134,27 @@ private struct SoneCircadianPalette {
             return SoneCircadianPalette(
                 label: "Dawn",
                 isDark: false,
-                paper: Color(soneHex: "#E9D8BE"),
-                ink: Color(soneHex: "#262420"),
-                accent: Color(soneHex: "#2A4B3A"),
-                rust: Color(soneHex: "#9E4428"),
-                beamLight: Color(red: 1.0, green: 0.839, blue: 0.682).opacity(0.42),
-                beamShade: Color(red: 0.690, green: 0.525, blue: 0.400).opacity(0.20),
-                fiberDark: Color(red: 0.361, green: 0.267, blue: 0.188).opacity(0.06),
-                fiberLight: Color(red: 1.0, green: 0.949, blue: 0.878).opacity(0.22)
+                paper: Color(soneHex: "#E8DFE2"),
+                ink: Color(soneHex: "#252226"),
+                accent: Color(soneHex: "#264B3E"),
+                rust: Color(soneHex: "#9E402E"),
+                beamLight: Color(red: 0.965, green: 0.776, blue: 0.769).opacity(0.42),
+                beamShade: Color(red: 0.329, green: 0.322, blue: 0.424).opacity(0.22),
+                fiberDark: Color(red: 0.376, green: 0.353, blue: 0.439).opacity(0.06),
+                fiberLight: Color(red: 0.973, green: 0.875, blue: 0.878).opacity(0.22)
             )
         } else if hour >= 17 && hour < 20 {
             return SoneCircadianPalette(
                 label: "Golden",
                 isDark: false,
-                paper: Color(soneHex: "#EBDAC1"),
-                ink: Color(soneHex: "#262420"),
-                accent: Color(soneHex: "#2A4B3A"),
-                rust: Color(soneHex: "#9E4428"),
-                beamLight: Color(red: 1.0, green: 0.871, blue: 0.635).opacity(0.46),
-                beamShade: Color(red: 0.643, green: 0.494, blue: 0.322).opacity(0.22),
-                fiberDark: Color(red: 0.361, green: 0.275, blue: 0.173).opacity(0.06),
-                fiberLight: Color(red: 1.0, green: 0.957, blue: 0.863).opacity(0.22)
+                paper: Color(soneHex: "#E6CFA8"),
+                ink: Color(soneHex: "#28211A"),
+                accent: Color(soneHex: "#284A35"),
+                rust: Color(soneHex: "#8F351A"),
+                beamLight: Color(red: 0.965, green: 0.659, blue: 0.267).opacity(0.46),
+                beamShade: Color(red: 0.424, green: 0.282, blue: 0.157).opacity(0.24),
+                fiberDark: Color(red: 0.424, green: 0.298, blue: 0.173).opacity(0.06),
+                fiberLight: Color(red: 0.988, green: 0.882, blue: 0.714).opacity(0.22)
             )
         } else {
             return SoneCircadianPalette(

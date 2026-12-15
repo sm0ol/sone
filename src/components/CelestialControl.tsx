@@ -36,21 +36,32 @@ const SUN_BASE_CORE_R = 2.8;
 const SUN_BASE_RAY_INNER = 4.8;
 
 /**
- * Solar altitude scalar in [0, 1] across today's real local daytime arc
- * (sunriseMin - 25 -> sunsetMin + 25). Drives ray reach & dawn/dusk horizon line.
+ * Normalized daytime solar arc progress in [0, 1] across today's real daytime arc
+ * (sunriseMin - 25 -> sunsetMin + 25): 0 = rising east (Dawn), 0.5 = Noon, 1 = setting west (Golden).
  */
-export function computeSunAltitude(
+export function computeSunProgress(
   minutesOfDay: number,
   sunriseMin = 360,
   sunsetMin = 1160,
 ): number {
   const start = sunriseMin - 25;
   const end = sunsetMin + 25;
-  const norm = Math.max(
+  return Math.max(
     0,
     Math.min(1, (minutesOfDay - start) / Math.max(1, end - start)),
   );
-  return Math.sin(norm * Math.PI);
+}
+
+/**
+ * Solar altitude scalar in [0, 1] across today's real local daytime arc
+ * (sunriseMin - 25 -> sunsetMin + 25). Drives ray reach & woodblock Dawn/Golden silhouettes.
+ */
+export function computeSunAltitude(
+  minutesOfDay: number,
+  sunriseMin = 360,
+  sunsetMin = 1160,
+): number {
+  return Math.sin(computeSunProgress(minutesOfDay, sunriseMin, sunsetMin) * Math.PI);
 }
 
 /**
@@ -108,31 +119,24 @@ export function getSunBaseRayOuter(sunAltitude: number): number {
 }
 
 export function getSunHorizonMix(sunAltitude: number): number {
-  if (sunAltitude >= 0.34) return 0;
-  // Full crisp horizon across Dawn (05:35-06:50) & Dusk (18:30-19:45), fading cleanly out 0.26 -> 0.34
-  return Math.max(0, Math.min(1, (0.34 - sunAltitude) / 0.08));
+  if (sunAltitude >= 0.44) return 0;
+  // Hold full crisp woodblock Dawn/Golden silhouettes across all seasons (<= 0.34),
+  // crossfading smoothly into the 8-ray zenith sun across 0.34 -> 0.44.
+  return Math.max(0, Math.min(1, (0.44 - sunAltitude) / 0.1));
 }
 
 export function getSunHorizonOpacity(sunAltitude: number): number {
-  return getSunHorizonMix(sunAltitude) * 0.94;
-}
-
-function getSunRayOpacity(rayIdx: number, sunAltitude: number): number {
-  if (rayIdx === 1 || rayIdx === 2 || rayIdx === 3) {
-    // Non-overlapping handoff: bottom 3 rays are 100% gone whenever the horizon is visible (<= 0.34),
-    // smoothly emerging only once the sun clears the horizon (0.34 -> 0.44).
-    if (sunAltitude <= 0.34) return 0;
-    return Math.max(0, Math.min(1, (sunAltitude - 0.34) / 0.1));
-  }
-  return 1;
+  return getSunHorizonMix(sunAltitude);
 }
 
 export interface CelestialFlightTargets {
   glyphEl: HTMLElement | null;
   moonPathEl: SVGPathElement | null;
+  sunZenithEl: SVGGElement | null;
+  sunDawnEl: SVGGElement | null;
+  sunGoldenEl: SVGGElement | null;
   sunCoreEl: SVGCircleElement | null;
   sunRaysEl: SVGGElement | null;
-  sunHorizonEl: SVGPathElement | null;
   sunRayEls: (SVGLineElement | null)[];
   sunHaloOuterEl: SVGCircleElement | null;
   sunHaloInnerEl: SVGCircleElement | null;
@@ -153,9 +157,11 @@ export function resolveCelestialFlightTargets(
     return {
       glyphEl: null,
       moonPathEl: null,
+      sunZenithEl: null,
+      sunDawnEl: null,
+      sunGoldenEl: null,
       sunCoreEl: null,
       sunRaysEl: null,
-      sunHorizonEl: null,
       sunRayEls: [],
       sunHaloOuterEl: null,
       sunHaloInnerEl: null,
@@ -172,9 +178,11 @@ export function resolveCelestialFlightTargets(
   return {
     glyphEl: root.querySelector<HTMLElement>('[data-floating-celestial-glyph]'),
     moonPathEl: root.querySelector<SVGPathElement>('[data-moon-phase]'),
+    sunZenithEl: root.querySelector<SVGGElement>('[data-sun-zenith]'),
+    sunDawnEl: root.querySelector<SVGGElement>('[data-sun-dawn]'),
+    sunGoldenEl: root.querySelector<SVGGElement>('[data-sun-golden]'),
     sunCoreEl: root.querySelector<SVGCircleElement>('[data-sun-core]'),
     sunRaysEl: root.querySelector<SVGGElement>('[data-sun-rays]'),
-    sunHorizonEl: root.querySelector<SVGPathElement>('[data-sun-horizon]'),
     sunRayEls,
     sunHaloOuterEl: root.querySelector<SVGCircleElement>('[data-sun-halo-outer]'),
     sunHaloInnerEl: root.querySelector<SVGCircleElement>('[data-sun-halo-inner]'),
@@ -225,6 +233,7 @@ export function applyCelestialFlightFrame(
   progress: number,
   reducedMotion: boolean,
   sunAltitude = 0.65,
+  sunProgress = 0.5,
 ): void {
   if (!targetOrRoot) return;
   const targets =
@@ -247,14 +256,35 @@ export function applyCelestialFlightFrame(
   const env = reducedMotion ? 0 : Math.sin(t * Math.PI);
   const haloEnv = env > 0 ? Math.pow(env, 0.85) : 0;
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const baseHorizonOp = getSunHorizonOpacity(sunAltitude);
-  // Whenever lower rays are clipped (sunAltitude < 0.44), use a gentle ±8deg rock so hidden bottom
-  // rays never rotate to top; during full-ray daytime, do the full 45deg 8-fold symmetric quarter-turn.
-  const rotDeg = reducedMotion
-    ? 0
-    : sunAltitude < 0.44
-      ? Math.sin(t * Math.PI * 2) * 8 * env
-      : t * 45;
+  const horizonMix = getSunHorizonMix(sunAltitude);
+  const isEvening = sunProgress > 0.5;
+  const dawnOp = isEvening ? 0 : horizonMix;
+  const goldenOp = isEvening ? horizonMix : 0;
+  const zenithOp = 1 - horizonMix;
+  const rotDeg = reducedMotion ? 0 : t * 45;
+
+  if (targets.sunZenithEl) {
+    targets.sunZenithEl.setAttribute('opacity', zenithOp.toFixed(3));
+  }
+
+  if (targets.sunDawnEl) {
+    targets.sunDawnEl.setAttribute('opacity', dawnOp.toFixed(3));
+    const liftY = -0.65 * env;
+    const rockDeg = Math.sin(t * Math.PI * 2) * 5.5 * env;
+    targets.sunDawnEl.setAttribute(
+      'transform',
+      `translate(0 ${liftY.toFixed(3)}) rotate(${rockDeg.toFixed(2)} 8 10)`,
+    );
+  }
+
+  if (targets.sunGoldenEl) {
+    targets.sunGoldenEl.setAttribute('opacity', goldenOp.toFixed(3));
+    const liftY = -0.55 * env;
+    targets.sunGoldenEl.setAttribute(
+      'transform',
+      `translate(0 ${liftY.toFixed(3)})`,
+    );
+  }
 
   if (targets.sunCoreEl) {
     targets.sunCoreEl.setAttribute('r', (SUN_BASE_CORE_R + 0.28 * env).toFixed(3));
@@ -262,12 +292,6 @@ export function applyCelestialFlightFrame(
 
   if (targets.sunRaysEl) {
     targets.sunRaysEl.setAttribute('transform', `rotate(${rotDeg.toFixed(2)} 8 8)`);
-  }
-
-  if (targets.sunHorizonEl) {
-    // Lift off the curved horizon during mid-flight and settle back onto it at t=0 & t=1
-    const liveHorizonOp = baseHorizonOp * (1 - env);
-    targets.sunHorizonEl.setAttribute('opacity', liveHorizonOp.toFixed(3));
   }
 
   // Sun-Dog 22° Atmospheric Halo + Inner Dotted Refraction Ring + Vermilion 3 & 9 o'clock Parhelia
@@ -344,19 +368,24 @@ export function applyCelestialFlightFrame(
     ray.setAttribute('y1', (8 + sin * rInner).toFixed(3));
     ray.setAttribute('x2', (8 + cos * rOuter).toFixed(3));
     ray.setAttribute('y2', (8 + sin * rOuter).toFixed(3));
-    ray.setAttribute('opacity', getSunRayOpacity(i, sunAltitude).toFixed(3));
   }
 }
 
 const SunGlyph = memo(function SunGlyph({
   className = 'h-3.5 w-3.5',
   sunAltitude = 0.65,
+  sunProgress = 0.5,
 }: {
   className?: string;
   sunAltitude?: number;
+  sunProgress?: number;
 }) {
   const baseOuter = getSunBaseRayOuter(sunAltitude);
-  const horizonOpacity = getSunHorizonOpacity(sunAltitude);
+  const horizonMix = getSunHorizonMix(sunAltitude);
+  const isEvening = sunProgress > 0.5;
+  const dawnOpacity = isEvening ? 0 : horizonMix;
+  const goldenOpacity = isEvening ? horizonMix : 0;
+  const zenithOpacity = 1 - horizonMix;
 
   return (
     <svg
@@ -431,32 +460,60 @@ const SunGlyph = memo(function SunGlyph({
         opacity="0"
       />
 
-      <circle data-sun-core="" cx="8" cy="8" r={SUN_BASE_CORE_R} />
-      <g data-sun-rays="">
-        {SUN_RAY_ANGLES.map((deg, idx) => {
-          const rad = (deg * Math.PI) / 180;
-          const cos = Math.cos(rad);
-          const sin = Math.sin(rad);
-          return (
-            <line
-              key={deg}
-              data-sun-ray={idx}
-              x1={(8 + cos * SUN_BASE_RAY_INNER).toFixed(3)}
-              y1={(8 + sin * SUN_BASE_RAY_INNER).toFixed(3)}
-              x2={(8 + cos * baseOuter).toFixed(3)}
-              y2={(8 + sin * baseOuter).toFixed(3)}
-              opacity={getSunRayOpacity(idx, sunAltitude).toFixed(3)}
-            />
-          );
-        })}
+      {/* Midday / Zenith: crisp 8-ray radiant sun */}
+      <g data-sun-zenith="" opacity={zenithOpacity.toFixed(3)}>
+        <circle data-sun-core="" cx="8" cy="8" r={SUN_BASE_CORE_R} />
+        <g data-sun-rays="">
+          {SUN_RAY_ANGLES.map((deg, idx) => {
+            const rad = (deg * Math.PI) / 180;
+            const cos = Math.cos(rad);
+            const sin = Math.sin(rad);
+            return (
+              <line
+                key={deg}
+                data-sun-ray={idx}
+                x1={(8 + cos * SUN_BASE_RAY_INNER).toFixed(3)}
+                y1={(8 + sin * SUN_BASE_RAY_INNER).toFixed(3)}
+                x2={(8 + cos * baseOuter).toFixed(3)}
+                y2={(8 + sin * baseOuter).toFixed(3)}
+              />
+            );
+          })}
+        </g>
       </g>
-      <path
-        data-sun-horizon=""
-        d="M 1.2 12.1 Q 8 9.9 14.8 12.1"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        opacity={horizonOpacity.toFixed(3)}
-      />
+
+      {/* Dawn (Woodblock): rising 5-ray morning burst above a crisp single horizon */}
+      <g data-sun-dawn="" opacity={dawnOpacity.toFixed(3)}>
+        <line x1="1.5" y1="12.1" x2="14.5" y2="12.1" strokeWidth="1.25" />
+        <path d="M 4.9 12.1 A 3.1 3.1 0 0 1 11.1 12.1" strokeWidth="1.1" />
+        <line x1="8" y1="7.0" x2="8" y2="3.9" strokeWidth="1.1" />
+        <line x1="5.0" y1="8.1" x2="3.3" y2="5.8" strokeWidth="1.1" />
+        <line x1="11.0" y1="8.1" x2="12.7" y2="5.8" strokeWidth="1.1" />
+        <line x1="3.3" y1="10.2" x2="1.7" y2="9.4" strokeWidth="1.1" />
+        <line x1="12.7" y1="10.2" x2="14.3" y2="9.4" strokeWidth="1.1" />
+      </g>
+
+      {/* Golden Hour (Woodblock): serene rayless low orb resting on three tapered dusk bands */}
+      <g data-sun-golden="" opacity={goldenOpacity.toFixed(3)}>
+        <path d="M 4.2 9.4 A 4.0 4.0 0 1 1 11.8 9.4" strokeWidth="1.15" />
+        <line x1="1.5" y1="9.4" x2="14.5" y2="9.4" strokeWidth="1.25" />
+        <line
+          x1="3.1"
+          y1="11.8"
+          x2="12.9"
+          y2="11.8"
+          strokeWidth="1.05"
+          opacity="0.82"
+        />
+        <line
+          x1="5.0"
+          y1="14.1"
+          x2="11.0"
+          y2="14.1"
+          strokeWidth="0.98"
+          opacity="0.58"
+        />
+      </g>
     </svg>
   );
 });
@@ -564,6 +621,14 @@ export function CelestialControl({
     sunsetMin: celestial.sunsetMin,
     solarNoonMin: celestial.solarNoonMin,
   });
+  const sunProgress =
+    Math.round(
+      computeSunProgress(
+        celestial.minutesOfDay,
+        celestial.sunriseMin,
+        celestial.sunsetMin,
+      ) * 1000,
+    ) / 1000;
   const sunAltitude =
     Math.round(
       computeSunAltitude(
@@ -605,7 +670,7 @@ export function CelestialControl({
     <span className={`inline-flex items-center justify-center w-3.5 h-3.5 ${tapPulseClass}`}>
       <span className={`inline-flex items-center justify-center w-3.5 h-3.5 ${livingSunClass}`}>
         {celestial.body === 'sun' ? (
-          <SunGlyph sunAltitude={sunAltitude} />
+          <SunGlyph sunAltitude={sunAltitude} sunProgress={sunProgress} />
         ) : (
           // Match the left crescent at the start and end of the scroll animation.
           <MoonGlyph phase={0} />
@@ -734,6 +799,7 @@ export function CelestialControl({
                       <SunGlyph
                         className="h-3.5 w-3.5"
                         sunAltitude={sunAltitude}
+                        sunProgress={sunProgress}
                       />
                     )}
                   </SliderThumb>

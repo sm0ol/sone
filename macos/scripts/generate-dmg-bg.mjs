@@ -23,7 +23,7 @@ fs.mkdirSync(buildDir, { recursive: true });
 
 // 640x400 logical points (@2x = 1280x800 pixels) Acoustic Print Four-Skies DMG Backdrop:
 // Four stark circadian cotton-paper quadrants matching Sone's canonical celestial palette:
-//   [0..25%] Dawn (#E9D8BE) | [25..50%] Daylight (#F1EDE4) | [50..75%] Golden/Dusk (#EBDAC1) | [75..100%] Moonlit (#7E8898)
+//   [0..25%] Dawn (#E8DFE2) | [25..50%] Daylight (#F1EDE4) | [50..75%] Golden (#E6CFA8) | [75..100%] Moonlit (#7E8898)
 // Circular woodblock icon seats sit dead-center on the Dawn|Daylight (25%) and Dusk|Moonlit (75%) boundaries.
 const html = `<!doctype html>
 <html>
@@ -95,9 +95,9 @@ const html = `<!doctype html>
 
       // 1. Four stark circadian sky panels (synced 1:1 with src/lighting/celestial.ts)
       const panels = [
-        { base: '#E9D8BE', glow: 'rgba(255, 226, 178, 0.34)', gx: Q * 0.45, gy: 120 }, // Dawn
+        { base: '#E8DFE2', glow: 'rgba(246, 198, 196, 0.36)', gx: Q * 0.45, gy: 120 }, // Dawn (Rose Mist)
         { base: '#F1EDE4', glow: 'rgba(255, 251, 240, 0.40)', gx: Q * 1.50, gy: 110 }, // Daylight
-        { base: '#EBDAC1', glow: 'rgba(248, 206, 146, 0.32)', gx: Q * 2.55, gy: 140 }, // Golden / Dusk
+        { base: '#E6CFA8', glow: 'rgba(246, 168, 68, 0.36)', gx: Q * 2.55, gy: 140 }, // Golden (Burnished Ochre)
         { base: '#7E8898', glow: 'rgba(214, 228, 246, 0.18)', gx: Q * 3.55, gy: 130 }, // Moonlit
       ];
 
@@ -240,37 +240,73 @@ const html = `<!doctype html>
       // 6. Four Wordless Circadian Celestial Glyphs along bottom (Dawn -> Daylight -> Golden -> Moonlit)
       function drawSunGlyph(cx, cy, style) {
         ctx.save();
+        ctx.translate(cx - 16, cy - 16);
+        ctx.scale(2.0, 2.0);
         ctx.strokeStyle = 'rgba(38, 36, 32, 0.62)';
-        ctx.lineWidth = 2.0;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
-        const isHorizon = style === 'dawn' || style === 'dusk';
-        const coreCy = style === 'dusk' ? cy + 2.0 : cy;
-        const coreR = 5.4;
-
-        ctx.beginPath();
-        ctx.arc(cx, coreCy, coreR, 0, Math.PI * 2);
-        ctx.stroke();
-
-        const rIn = 9.0;
-        const rOut = style === 'noon' ? 13.8 : 12.2;
-        for (let i = 0; i < 8; i++) {
-          if (isHorizon && (i === 1 || i === 2 || i === 3)) continue;
-          const a = (i * Math.PI) / 4;
+        if (style === 'dawn') {
+          ctx.lineWidth = 1.25;
           ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(a) * rIn, coreCy + Math.sin(a) * rIn);
-          ctx.lineTo(cx + Math.cos(a) * rOut, coreCy + Math.sin(a) * rOut);
+          ctx.moveTo(1.5, 12.1);
+          ctx.lineTo(14.5, 12.1);
           ctx.stroke();
-        }
 
-        if (isHorizon) {
-          const hY = style === 'dusk' ? cy + 8.6 : cy + 9.4;
-          ctx.lineWidth = 2.3;
+          ctx.lineWidth = 1.1;
           ctx.beginPath();
-          ctx.moveTo(cx - 14.5, hY);
-          ctx.quadraticCurveTo(cx, hY - 4.4, cx + 14.5, hY);
+          ctx.arc(8, 12.1, 3.1, Math.PI, 0, false);
           ctx.stroke();
+
+          const rays = [
+            [8, 7.0, 8, 3.9],
+            [5.0, 8.1, 3.3, 5.8],
+            [11.0, 8.1, 12.7, 5.8],
+            [3.3, 10.2, 1.7, 9.4],
+            [12.7, 10.2, 14.3, 9.4],
+          ];
+          for (const [x1, y1, x2, y2] of rays) {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+          }
+        } else if (style === 'dusk') {
+          ctx.lineWidth = 1.15;
+          ctx.stroke(new Path2D('M 4.2 9.4 A 4.0 4.0 0 1 1 11.8 9.4'));
+
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(1.5, 9.4);
+          ctx.lineTo(14.5, 9.4);
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(38, 36, 32, 0.51)';
+          ctx.lineWidth = 1.05;
+          ctx.beginPath();
+          ctx.moveTo(3.1, 11.8);
+          ctx.lineTo(12.9, 11.8);
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(38, 36, 32, 0.36)';
+          ctx.lineWidth = 0.98;
+          ctx.beginPath();
+          ctx.moveTo(5.0, 14.1);
+          ctx.lineTo(11.0, 14.1);
+          ctx.stroke();
+        } else {
+          ctx.lineWidth = 1.05;
+          ctx.beginPath();
+          ctx.arc(8, 8, 2.8, 0, Math.PI * 2);
+          ctx.stroke();
+
+          for (let i = 0; i < 8; i++) {
+            const a = (i * Math.PI) / 4;
+            ctx.beginPath();
+            ctx.moveTo(8 + Math.cos(a) * 4.8, 8 + Math.sin(a) * 4.8);
+            ctx.lineTo(8 + Math.cos(a) * 6.65, 8 + Math.sin(a) * 6.65);
+            ctx.stroke();
+          }
         }
         ctx.restore();
       }

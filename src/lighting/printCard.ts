@@ -3,8 +3,8 @@ import { STROKE_POINTS } from './printCodec';
 // Social crawlers need a raster image. Render only the public impression,
 // using the same paper, engraved rings and rust bead as native Now Playing.
 const papers = {
-  dawn: [233, 216, 190], day: [241, 237, 228],
-  golden: [235, 218, 193], moonlit: [126, 136, 152],
+  dawn: [232, 223, 226], day: [241, 237, 228],
+  golden: [230, 207, 168], moonlit: [126, 136, 152],
 };
 const width = 1200;
 const height = 630;

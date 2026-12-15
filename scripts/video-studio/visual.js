@@ -29,11 +29,11 @@
   // ---------------------------------------------------------------------------
   const SKIES = {
     dawn: {
-      base: '#EEDCC3', ink: '#262420', inkMuted: '#5C5449', accent: '#2A4B3A',
-      accentRgb: [42, 75, 58], inkRgb: [38, 36, 32], rust: '#9E4428',
-      fiberShadow: [56, 46, 36], convexBody: [232, 214, 189],
-      glow: 'rgba(244, 190, 128, 0.56)', glow2: 'rgba(236, 178, 122, 0.24)',
-      penumbra: 'rgba(92, 82, 74, 0.14)', lightX: 0.14, lightY: 0.04,
+      base: '#E8DFE2', ink: '#252226', inkMuted: '#504952', accent: '#264B3E',
+      accentRgb: [38, 75, 62], inkRgb: [37, 34, 38], rust: '#9E402E',
+      fiberShadow: [64, 60, 74], convexBody: [236, 224, 226],
+      glow: 'rgba(246, 198, 196, 0.52)', glow2: 'rgba(234, 196, 206, 0.24)',
+      penumbra: 'rgba(84, 82, 108, 0.22)', lightX: 0.14, lightY: 0.04,
       shadowDx: 1.5, shadowDy: 1.2, body: 'dawn', label: 'Dawn',
     },
     day: {
@@ -45,11 +45,11 @@
       shadowDx: 0.5, shadowDy: 1.1, body: 'sun', label: 'Daylight',
     },
     golden: {
-      base: '#EBDAC1', ink: '#262420', inkMuted: '#5B5146', accent: '#2A4B3A',
-      accentRgb: [42, 75, 58], inkRgb: [38, 36, 32], rust: '#9E4428',
-      fiberShadow: [60, 48, 36], convexBody: [228, 210, 184],
-      glow: 'rgba(245, 182, 108, 0.58)', glow2: 'rgba(235, 168, 102, 0.24)',
-      penumbra: 'rgba(84, 72, 64, 0.16)', lightX: 0.86, lightY: 0.04,
+      base: '#E6CFA8', ink: '#28211A', inkMuted: '#574736', accent: '#284A35',
+      accentRgb: [40, 74, 53], inkRgb: [40, 33, 26], rust: '#8F351A',
+      fiberShadow: [72, 50, 30], convexBody: [234, 212, 174],
+      glow: 'rgba(246, 168, 68, 0.58)', glow2: 'rgba(238, 184, 104, 0.24)',
+      penumbra: 'rgba(108, 72, 40, 0.24)', lightX: 0.86, lightY: 0.04,
       shadowDx: -1.5, shadowDy: 1.2, body: 'golden', label: 'Golden',
     },
     moonlit: {

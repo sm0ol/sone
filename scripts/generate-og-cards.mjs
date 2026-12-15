@@ -51,18 +51,18 @@ const RENDER_HTML = `<!doctype html>
 
       const SKIES = {
         dawn: {
-          base: '#EEDCC3',
-          ink: '#262420',
-          inkMuted: '#5C5449',
-          accent: '#2A4B3A',
-          accentRgb: [42, 75, 58],
-          inkRgb: [38, 36, 32],
-          rust: '#9E4428',
-          fiberShadow: [56, 46, 36],
-          convexBody: [232, 214, 189],
-          glow: 'rgba(244, 190, 128, 0.56)',
-          glow2: 'rgba(236, 178, 122, 0.24)',
-          penumbra: 'rgba(92, 82, 74, 0.14)',
+          base: '#E8DFE2',
+          ink: '#252226',
+          inkMuted: '#504952',
+          accent: '#264B3E',
+          accentRgb: [38, 75, 62],
+          inkRgb: [37, 34, 38],
+          rust: '#9E402E',
+          fiberShadow: [64, 60, 74],
+          convexBody: [236, 224, 226],
+          glow: 'rgba(246, 198, 196, 0.52)',
+          glow2: 'rgba(234, 196, 206, 0.24)',
+          penumbra: 'rgba(84, 82, 108, 0.22)',
           lightX: 0.14,
           lightY: 0.04,
           shadowDx: 1.5,
@@ -91,18 +91,18 @@ const RENDER_HTML = `<!doctype html>
           label: 'Daylight',
         },
         golden: {
-          base: '#EBDAC1',
-          ink: '#262420',
-          inkMuted: '#5B5146',
-          accent: '#2A4B3A',
-          accentRgb: [42, 75, 58],
-          inkRgb: [38, 36, 32],
-          rust: '#9E4428',
-          fiberShadow: [60, 48, 36],
-          convexBody: [228, 210, 184],
-          glow: 'rgba(245, 182, 108, 0.58)',
-          glow2: 'rgba(235, 168, 102, 0.24)',
-          penumbra: 'rgba(84, 72, 64, 0.16)',
+          base: '#E6CFA8',
+          ink: '#28211A',
+          inkMuted: '#574736',
+          accent: '#284A35',
+          accentRgb: [40, 74, 53],
+          inkRgb: [40, 33, 26],
+          rust: '#8F351A',
+          fiberShadow: [72, 50, 30],
+          convexBody: [234, 212, 174],
+          glow: 'rgba(246, 168, 68, 0.58)',
+          glow2: 'rgba(238, 184, 104, 0.24)',
+          penumbra: 'rgba(108, 72, 40, 0.24)',
           lightX: 0.86,
           lightY: 0.04,
           shadowDx: -1.5,
@@ -505,26 +505,67 @@ const RENDER_HTML = `<!doctype html>
           ctx.translate(-8, -8);
           const p = new Path2D('M 8 2.8 A 5.2 5.2 0 0 0 8 13.2 A 2.8 5.2 0 0 1 8 2.8 Z');
           ctx.stroke(p);
+        } else if (bodyKind === 'dawn') {
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(1.5, 12.1);
+          ctx.lineTo(14.5, 12.1);
+          ctx.stroke();
+
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.arc(8, 12.1, 3.1, Math.PI, 0, false);
+          ctx.stroke();
+
+          const rays = [
+            [8, 7.0, 8, 3.9],
+            [5.0, 8.1, 3.3, 5.8],
+            [11.0, 8.1, 12.7, 5.8],
+            [3.3, 10.2, 1.7, 9.4],
+            [12.7, 10.2, 14.3, 9.4],
+          ];
+          for (const [x1, y1, x2, y2] of rays) {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+          }
+        } else if (bodyKind === 'golden') {
+          ctx.lineWidth = 1.15;
+          ctx.stroke(new Path2D('M 4.2 9.4 A 4.0 4.0 0 1 1 11.8 9.4'));
+
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(1.5, 9.4);
+          ctx.lineTo(14.5, 9.4);
+          ctx.stroke();
+
+          ctx.save();
+          ctx.globalAlpha = 0.78 * 0.82;
+          ctx.lineWidth = 1.05;
+          ctx.beginPath();
+          ctx.moveTo(3.1, 11.8);
+          ctx.lineTo(12.9, 11.8);
+          ctx.stroke();
+
+          ctx.globalAlpha = 0.78 * 0.58;
+          ctx.lineWidth = 0.98;
+          ctx.beginPath();
+          ctx.moveTo(5.0, 14.1);
+          ctx.lineTo(11.0, 14.1);
+          ctx.stroke();
+          ctx.restore();
         } else {
           ctx.beginPath();
           ctx.arc(8, 8, 2.8, 0, Math.PI * 2);
           ctx.stroke();
 
-          const isHorizon = bodyKind === 'dawn' || bodyKind === 'golden';
-          const angles = isHorizon ? [0, 180, 225, 270, 315] : [0, 45, 90, 135, 180, 225, 270, 315];
-          const outer = isHorizon ? 6.05 : 6.65;
+          const angles = [0, 45, 90, 135, 180, 225, 270, 315];
           for (const deg of angles) {
             const rad = (deg * Math.PI) / 180;
             ctx.beginPath();
             ctx.moveTo(8 + Math.cos(rad) * 4.8, 8 + Math.sin(rad) * 4.8);
-            ctx.lineTo(8 + Math.cos(rad) * outer, 8 + Math.sin(rad) * outer);
-            ctx.stroke();
-          }
-          if (isHorizon) {
-            ctx.lineWidth = 1.48;
-            ctx.beginPath();
-            ctx.moveTo(1.2, 12.1);
-            ctx.quadraticCurveTo(8, 9.9, 14.8, 12.1);
+            ctx.lineTo(8 + Math.cos(rad) * 6.65, 8 + Math.sin(rad) * 6.65);
             ctx.stroke();
           }
         }

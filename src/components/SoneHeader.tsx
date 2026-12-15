@@ -5,6 +5,7 @@ import {
   CelestialControl,
   applyCelestialFlightFrame,
   computeSunAltitude,
+  computeSunProgress,
   resolveCelestialFlightTargets,
   type CelestialFlightTargets,
 } from './CelestialControl';
@@ -91,6 +92,13 @@ function SoneHeaderView({
 
   const celestialBodyRef = useRef(celestial.body);
   celestialBodyRef.current = celestial.body;
+  const sunProgress = computeSunProgress(
+    celestial.minutesOfDay,
+    celestial.sunriseMin,
+    celestial.sunsetMin,
+  );
+  const sunProgressRef = useRef(sunProgress);
+  sunProgressRef.current = sunProgress;
   const sunAltitude = computeSunAltitude(
     celestial.minutesOfDay,
     celestial.sunriseMin,
@@ -196,6 +204,7 @@ function SoneHeaderView({
       const reducedMotion = reducedMotionQuery.matches;
       const body = celestialBodyRef.current;
       const alt = sunAltitudeRef.current;
+      const prog = sunProgressRef.current;
       const { safeTop, pinnedLogoX, rightEdgeX } = cachedMetrics;
 
       if (logoT <= 0 && target === 0) {
@@ -233,7 +242,7 @@ function SoneHeaderView({
         if (glyphEl) {
           glyphEl.style.transform = 'scale(1)';
         }
-        applyCelestialFlightFrame(targets, body, 0, reducedMotion, alt);
+        applyCelestialFlightFrame(targets, body, 0, reducedMotion, alt, prog);
       } else {
         setCelOverlayVisibility(true);
         const celPosEase = easeInOutCubic(celT);
@@ -264,7 +273,14 @@ function SoneHeaderView({
         if (glyphEl) {
           glyphEl.style.transform = `scale(${glyphScale.toFixed(4)})`;
         }
-        applyCelestialFlightFrame(targets, body, celPosEase, reducedMotion, alt);
+        applyCelestialFlightFrame(
+          targets,
+          body,
+          celPosEase,
+          reducedMotion,
+          alt,
+          prog,
+        );
       }
     };
 
@@ -362,6 +378,7 @@ function SoneHeaderView({
         easeInOutCubic(celT),
         reducedMotionQuery.matches,
         sunAltitudeRef.current,
+        sunProgressRef.current,
       );
     };
 

@@ -75,10 +75,16 @@ final class SoneState {
             sky = "Moonlit"
             dark = true
         } else if hour < 8 {
-            paper = "#E9D8BE"
+            paper = "#E8DFE2"
+            ink = "#252226"
+            accent = "#264B3E"
+            rust = "#9E402E"
             sky = "Dawn"
         } else if hour >= 17 {
-            paper = "#EBDAC1"
+            paper = "#E6CFA8"
+            ink = "#28211A"
+            accent = "#284A35"
+            rust = "#8F351A"
             sky = "Golden Hour"
         }
 

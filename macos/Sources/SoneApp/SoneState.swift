@@ -87,10 +87,16 @@ final class SoneState: ObservableObject {
             self.skyPhase = "Moonlit"
             self.isDarkSky = true
         } else if hour < 8 {
-            self.paperBase = "#E9D8BE"
+            self.paperBase = "#E8DFE2"
+            self.inkHex = "#252226"
+            self.accentHex = "#264B3E"
+            self.rustHex = "#9E402E"
             self.skyPhase = "Dawn"
         } else if hour >= 17 {
-            self.paperBase = "#EBDAC1"
+            self.paperBase = "#E6CFA8"
+            self.inkHex = "#28211A"
+            self.accentHex = "#284A35"
+            self.rustHex = "#8F351A"
             self.skyPhase = "Golden Hour"
         }
 
