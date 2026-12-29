@@ -51,6 +51,30 @@ enum InstrumentKind : int32_t {
     INSTRUMENT_KIND_COUNT = 15
 };
 
+struct InstrumentTone {
+    float keys_lp_scale = 1.0f;
+    float piano_gain_mul = 1.0f;
+    float rhodes_gain_mul = 1.0f;
+    float cello_gain_mul = 1.0f;
+    float guitar_gain_mul = 1.0f;
+    float guitar_lp_hz = 0.0f;
+    bool lofi_bass = false;
+    float bass_sub_blend = 0.48f;
+    float bass_lp_hz = 640.0f;
+    float bass_gain_mul = 1.24f;
+    uint8_t pad_mode = 0; /* 0 = stock, 1 = lofi chord cushion, 2 = ambient lush cloud */
+    float pad_lp_hz = 1100.0f;
+    float pad_attack_sec = 0.9f;
+    float pad_release_sec = 3.2f;
+    float duck_depth = 0.28f;
+    float duck_rel_sec = 0.62f;
+    float duck_reverb_scale = 0.0f;
+    bool custom_drums = false;
+    bool kick_sub_thump = false;
+    float drum_gain[6] = {0.54f, 0.34f, 0.28f, 0.15f, 0.13f, 0.13f};
+    bool relax_tame = false;
+};
+
 class InstrumentEngine {
 public:
     static constexpr int kPoolVoices = 48;
@@ -83,6 +107,7 @@ public:
         set_rotor(motor_, 5.3f);
 
         /* Kick-to-keys ducking: smooth attack, slow release, no reset on retrigger. */
+        tone_ = InstrumentTone{};
         duck_att_ = 1.0f - t60_mul(0.030f);
         duck_rel_ = t60_mul(0.62f);
 
@@ -212,6 +237,12 @@ public:
         for (int i = 0; i < kPadSlots; ++i) pads_[i].gain = 0.0f;
     }
 
+    void set_style_tone(const InstrumentTone& t) {
+        tone_ = t;
+        duck_att_ = 1.0f - t60_mul(t.kick_sub_thump ? 0.012f : 0.030f);
+        duck_rel_ = t60_mul(clampf(t.duck_rel_sec, 0.12f, 1.2f));
+    }
+
     uint32_t latency_frames() const { return tame_delay_; }
     int active_voices() const { return active_; }
     float kick_duck() const { return duck_env_; }
@@ -282,11 +313,12 @@ public:
         /* Kick-to-keys ducking. Both stages are continuous, so a retrigger cannot click. */
         duck_trig_ *= duck_rel_;
         duck_env_ += (duck_trig_ - duck_env_) * duck_att_;
-        const float duck = 1.0f - 0.28f * duck_env_;
+        const float duck = 1.0f - tone_.duck_depth * duck_env_;
+        const float rev_duck = 1.0f - tone_.duck_depth * tone_.duck_reverb_scale * duck_env_;
         float l = acc_kl_ * duck + acc_rl_;
         float r = acc_kr_ * duck + acc_rr_;
-        float wl = acc_wl_;
-        float wr = acc_wr_;
+        float wl = acc_wl_ * rev_duck;
+        float wr = acc_wr_ * rev_duck;
 
         if (!is_finite_f32(l + r + wl + wr)) {
             panic();
@@ -558,7 +590,15 @@ private:
         }
         next_due_ = next;
     }
-    static bool needs_line(const Event& ev) { return ev.kind == NYLON_GUITAR || ev.kind == HARP; }
+    static bool needs_line(const Event& ev, const SampleBankRegistry& smp) {
+        if (ev.kind == HARP) return true;
+        if (ev.kind == NYLON_GUITAR) {
+            const SampleEntry* s = nullptr;
+            const SampleEntry* m = nullptr;
+            return !smp.find_melodic_pair(SONE_BANK_GUITAR, ev.midi, s, m);
+        }
+        return false;
+    }
     int free_line() const {
         for (int i = 0; i < kLines; ++i) if (!line_used_[i]) return i;
         return -1;
@@ -569,7 +609,7 @@ private:
         v.has_pending = true;
     }
     void start_event(const SampleBankRegistry& smp, const Event& ev) {
-        if (needs_line(ev) && free_line() < 0) {
+        if (needs_line(ev, smp) && free_line() < 0) {
             /* Take the string from the quietest string voice. */
             int victim = -1;
             float quiet = 1e9f;
@@ -708,20 +748,20 @@ private:
             set_noise(v, 0, 380.0f + 520.0f * v.hard, 0.6f, 0.001f, 0.030f, 0.10f * (0.4f + 0.6f * v.vel));
         }
         /* Open, natural acoustic velocity filter so real wood/string presence breathes. */
-        const float lp_hz = has
+        const float lp_hz = (has
             ? (1950.0f * static_cast<float>(pow2_d(2.55 * v.hard)) + 2.6f * v.hz)
-            : (850.0f * static_cast<float>(pow2_d(3.2 * v.hard)) + 2.5f * v.hz);
+            : (850.0f * static_cast<float>(pow2_d(3.2 * v.hard)) + 2.5f * v.hz)) * tone_.keys_lp_scale;
         set_main_filter(v, lp_hz, 0.56f);
         /* Real grand pianos have much bigger bass-string weight than peak-normalized samples. */
         const float bass_weight = 1.0f + 0.58f * clampf((58.0f - v.midi) / 22.0f, 0.0f, 1.0f);
         /* Pianist-perspective stereo image: bass strings slightly left, treble slightly right. */
-        const float key_pan = clampf((v.midi - 60.0f) / 30.0f, -1.0f, 1.0f) * 0.32f;
-        const float cur_pan = clampf((v.gr * v.gr - v.gl * v.gl) * 0.5f + key_pan, -0.75f, 0.75f);
+        const float key_pan = clampf((v.midi - 60.0f) / 30.0f, -1.0f, 1.0f) * 0.24f;
+        const float cur_pan = clampf((v.gr * v.gr - v.gl * v.gl) * 0.5f + key_pan, -0.55f, 0.55f);
         const float angle = (cur_pan + 1.0f) * 0.25f * kPiF;
         v.gl = cos_f(angle);
         v.gr = sin_f(angle);
-        v.gain = (has ? 0.44f : 0.48f) * vel_curve(v.vel) * bass_weight;
-        v.atk_inc = 1.0f / (0.0012f * sr_);
+        v.gain = (has ? 0.44f : 0.48f) * vel_curve(v.vel) * bass_weight * tone_.piano_gain_mul;
+        v.atk_inc = 1.0f / ((tone_.keys_lp_scale < 0.7f ? 0.0045f : 0.0012f) * sr_);
         v.rel_coef = t60_mul(0.28f);
         v.body = kBodyPiano;
         v.body_send = has ? 0.30f : 0.52f;
@@ -749,11 +789,11 @@ private:
         if (!has) {
             set_noise(v, 0, 620.0f, 0.6f, 0.0008f, 0.022f, 0.06f * v.vel);  /* hammer pulse */
         }
-        set_main_filter(v, (has ? 2100.0f : 1700.0f) + 5400.0f * v.hard, 0.58f);
+        set_main_filter(v, ((has ? 2100.0f : 1700.0f) + 5400.0f * v.hard) * tone_.keys_lp_scale, 0.58f);
         v.use_hp = true;
-        v.trem = 1;
+        v.trem = 0; /* grounded stereo image — zero ear-to-ear suitcase autopan ricochet */
         const float bass_weight = 1.0f + 0.44f * clampf((56.0f - v.midi) / 20.0f, 0.0f, 1.0f);
-        v.gain = (has ? 0.36f : 0.30f) * vel_curve(v.vel) * bass_weight;
+        v.gain = (has ? 0.36f : 0.30f) * vel_curve(v.vel) * bass_weight * tone_.rhodes_gain_mul;
         v.atk_inc = 1.0f / (0.001f * sr_);
         v.rel_coef = t60_mul(0.18f);
     }
@@ -773,11 +813,11 @@ private:
         v.sh_bias = has ? (0.06f + 0.12f * v.vel) : (0.10f + 0.20f * v.vel);
         v.sh_dc = fast_tanh_f(v.sh_bias);
         v.sh_norm = 1.0f / (v.sh_drive * (1.0f - v.sh_dc * v.sh_dc));
-        set_main_filter(v, 1900.0f + 5000.0f * v.hard, 0.58f);
+        set_main_filter(v, (1900.0f + 5000.0f * v.hard) * tone_.keys_lp_scale, 0.58f);
         v.use_hp = true;
-        v.trem = 2;
+        v.trem = 0;
         const float bass_weight = 1.0f + 0.42f * clampf((56.0f - v.midi) / 20.0f, 0.0f, 1.0f);
-        v.gain = (has ? 0.34f : 0.46f) * vel_curve(v.vel) * bass_weight;
+        v.gain = (has ? 0.34f : 0.46f) * vel_curve(v.vel) * bass_weight * tone_.rhodes_gain_mul;
         v.rel_coef = t60_mul(0.16f);
     }
 
@@ -801,7 +841,7 @@ private:
             t2 = 2.2f; t3 = 0.5f;
             a2 = 0.08f + 0.30f * h; a3 = 0.12f * h * h;
             twin = 0.35f; level = 0.24f; cutoff = 2500.0f + 7000.0f * h; release = 0.4f;
-            v.trem = 2;
+            v.trem = 0;
         } else if (v.kind == KALIMBA) {
             r2 = 6.27f; r3 = 17.5f;
             t1 = static_cast<float>(clampd(2.4 * pow2_d(-(midi - 60.0) / 16.0), 0.8, 3.5));
@@ -857,20 +897,34 @@ private:
             v.rel_coef = t60_mul(0.16f);
         } else {
             const bool has = add_pair(v, smp, SONE_BANK_BASS, 1.0f, false);
-            v.tail_lo = has ? 0.05f : 1.0f;
-            v.tail_hi = has ? 0.28f : 1.0f;
-            static constexpr float kPluck[5] = {1.0f, 0.354f, 0.192f, 0.125f, 0.089f};
-            const float t60 = static_cast<float>(clampd(3.2 * pow2_d(-(static_cast<double>(v.midi) - 36.0) / 20.0), 1.2, 4.0));
-            const float upper = (0.35f + 0.65f * v.hard) * (speaker ? 1.7f : 1.0f);
-            for (int k = 1; k <= 5; ++k) add_mode(v, v.hz * k, t60 / k, kPluck[k - 1] * (k > 1 ? upper : 1.0f));
-            normalize_modes(v, 0.9f);
-            if (!has) set_noise(v, 0, 280.0f, 0.6f, 0.001f, 0.018f, 0.12f * v.vel);
-            set_main_filter(v, 1100.0f + 2800.0f * v.hard + (speaker ? 600.0f : 0.0f), 0.58f);
-            v.gain = (has ? 0.44f : 0.52f) * vel_curve(v.vel);
-            v.atk_inc = 1.0f / (0.002f * sr_);
-            v.rel_coef = t60_mul(0.22f);
-            v.body = kBodyBass;
-            v.body_send = has ? 0.22f : 0.5f;
+            if (tone_.lofi_bass) {
+                v.tail_lo = has ? tone_.bass_sub_blend : 1.0f;
+                v.tail_hi = has ? maxf(0.45f, tone_.bass_sub_blend) : 1.0f;
+                add_mode(v, v.hz, 3.8f, 1.0f);
+                add_mode(v, v.hz * 2.0f, 2.2f, speaker ? 0.45f : 0.18f);
+                normalize_modes(v, 0.85f);
+                set_main_filter(v, tone_.bass_lp_hz + (speaker ? 400.0f : 0.0f), 0.62f);
+                v.gain = (has ? 0.44f : 0.52f) * tone_.bass_gain_mul * vel_curve(v.vel);
+                v.atk_inc = 1.0f / (0.005f * sr_);
+                v.rel_coef = t60_mul(0.24f);
+                v.body = kBodyBass;
+                v.body_send = 0.24f;
+            } else {
+                v.tail_lo = has ? 0.05f : 1.0f;
+                v.tail_hi = has ? 0.28f : 1.0f;
+                static constexpr float kPluck[5] = {1.0f, 0.354f, 0.192f, 0.125f, 0.089f};
+                const float t60 = static_cast<float>(clampd(3.2 * pow2_d(-(static_cast<double>(v.midi) - 36.0) / 20.0), 1.2, 4.0));
+                const float upper = (0.35f + 0.65f * v.hard) * (speaker ? 1.7f : 1.0f);
+                for (int k = 1; k <= 5; ++k) add_mode(v, v.hz * k, t60 / k, kPluck[k - 1] * (k > 1 ? upper : 1.0f));
+                normalize_modes(v, 0.9f);
+                if (!has) set_noise(v, 0, 280.0f, 0.6f, 0.001f, 0.018f, 0.12f * v.vel);
+                set_main_filter(v, 1100.0f + 2800.0f * v.hard + (speaker ? 600.0f : 0.0f), 0.58f);
+                v.gain = (has ? 0.44f : 0.52f) * vel_curve(v.vel);
+                v.atk_inc = 1.0f / (0.002f * sr_);
+                v.rel_coef = t60_mul(0.22f);
+                v.body = kBodyBass;
+                v.body_send = has ? 0.22f : 0.5f;
+            }
         }
         if (from != 0.0f && absf(from) <= 7.01f) {
             const float seconds = 0.045f + 0.040f * absf(from) / 7.0f;     /* 45..85 ms */
@@ -907,7 +961,7 @@ private:
             }
             set_main_filter(v, 1600.0f + 5200.0f * v.hard, 0.58f);
             v.body_send = 0.22f;
-            v.gain = 0.21f * vel_curve(v.vel);
+            v.gain = 0.21f * vel_curve(v.vel) * tone_.cello_gain_mul;
         } else {
             /* Fallback: bowed saws into the body formants. */
             v.algo = kAlgoCelloSaw;
@@ -940,6 +994,23 @@ private:
      * plucked-string waveform for the pluck position, so the comb of the pluck
      * position is exact. */
     void setup_string(Voice& v, const SampleBankRegistry& smp, bool harp) {
+        if (!harp && add_pair(v, smp, SONE_BANK_GUITAR, 1.0f, false)) {
+            /* Full real studio acoustic guitar recordings instead of 35 ms Karplus-Strong! */
+            v.tail_lo = 0.0f;
+            v.tail_hi = 0.0f;
+            const float lp = tone_.guitar_lp_hz > 100.0f
+                ? (tone_.guitar_lp_hz + 1200.0f * v.hard)
+                : (2200.0f + 4600.0f * v.hard);
+            set_main_filter(v, lp, 0.56f);
+            const float bass_weight = 1.0f + 0.32f * clampf((54.0f - v.midi) / 18.0f, 0.0f, 1.0f);
+            v.gain = 0.40f * vel_curve(v.vel) * bass_weight * tone_.guitar_gain_mul;
+            v.atk_inc = 1.0f / (0.0015f * sr_);
+            v.rel_coef = t60_mul(0.36f);
+            v.body = kBodyGuitar;
+            v.body_send = 0.24f;
+            v.use_hp = true;
+            return;
+        }
         const int line = free_line();
         if (line < 0) { free_voice(v); return; }
         line_used_[line] = true;
@@ -1018,7 +1089,12 @@ private:
         v.st_w = count;
 
         v.gain = (harp ? 0.24f : 0.26f) * vel_curve(v.vel);
-        v.atk_inc = 1.0f / (0.0008f * sr_);
+        if (harp && tone_.pad_mode == 2) {
+            set_main_filter(v, 2200.0f + 2400.0f * v.hard, 0.55f);
+            v.atk_inc = 1.0f / (0.008f * sr_);
+        } else {
+            v.atk_inc = 1.0f / (0.0008f * sr_);
+        }
         v.rel_coef = t60_mul(harp ? 1.1f : 0.32f);
         v.body = harp ? kBodyHarp : kBodyGuitar;
         v.body_send = harp ? 0.35f : 0.55f;
@@ -1030,20 +1106,37 @@ private:
         v.stereo = true;
         v.ph[0] = rng_.next_f32();
         v.ph[1] = rng_.next_f32();
-        v.base_inc[0] = v.hz * static_cast<float>(pow2_d(-3.0 / 1200.0)) * inv_sr_;
-        v.base_inc[1] = v.hz * static_cast<float>(pow2_d(3.5 / 1200.0)) * inv_sr_;
+        const double det = tone_.pad_mode == 1 ? 1.5 : (tone_.pad_mode == 2 ? 4.2 : 3.2);
+        v.base_inc[0] = v.hz * static_cast<float>(pow2_d(-det / 1200.0)) * inv_sr_;
+        v.base_inc[1] = v.hz * static_cast<float>(pow2_d(det / 1200.0)) * inv_sr_;
         v.inc[0] = v.base_inc[0];
         v.inc[1] = v.base_inc[1];
         const int sub = add_mode(v, v.hz * 0.5f, 0.0f, 1.0f);              /* warm sub, one octave down */
-        if (sub >= 0) v.modes[sub].gain = 0.42f;
+        if (sub >= 0) v.modes[sub].gain = tone_.pad_mode == 2 ? 0.52f : 0.42f;
         v.drift = 0.0f;
-        set_main_filter(v, analog_cutoff(v), 0.78f);
+        set_main_filter(v, analog_cutoff(v), tone_.pad_mode == 2 ? 0.62f : 0.72f);
         v.tick |= kTickPad;
-        v.gain = 0.10f * (0.35f + 0.65f * v.vel);
-        v.atk_inc = 1.0f / (0.9f * sr_);
-        v.rel_coef = t60_mul(3.2f);
+        if (tone_.pad_mode == 1) {
+            v.gain = 0.14f * (0.35f + 0.65f * v.vel);
+            v.atk_inc = 1.0f / (0.12f * sr_);
+            v.rel_coef = t60_mul(0.42f);
+        } else if (tone_.pad_mode == 2) {
+            v.gain = 0.16f * (0.25f + 0.75f * v.vel);
+            v.atk_inc = 1.0f / (clampf(tone_.pad_attack_sec, 0.4f, 4.0f) * sr_);
+            v.rel_coef = t60_mul(clampf(tone_.pad_release_sec, 1.0f, 6.0f));
+        } else {
+            v.gain = 0.10f * (0.35f + 0.65f * v.vel);
+            v.atk_inc = 1.0f / (0.9f * sr_);
+            v.rel_coef = t60_mul(3.2f);
+        }
     }
     float analog_cutoff(const Voice& v) const {
+        if (tone_.pad_mode == 1) {
+            return minf(tone_.pad_lp_hz, 240.0f + 480.0f * v.bright + 0.8f * v.hz);
+        }
+        if (tone_.pad_mode == 2) {
+            return clampf(tone_.pad_lp_hz * (0.65f + 0.65f * v.bright) + 0.6f * v.hz, 220.0f, 3800.0f);
+        }
         return 280.0f * static_cast<float>(pow2_d(3.3 * v.bright)) + 1.5f * v.hz;
     }
 
@@ -1068,33 +1161,28 @@ private:
         v.morph_w = 0.5f * rng_.next_bipolar();
         breath_targets(v);
         for (int i = 0; i < n; ++i) v.modes[i].gain = v.amp_target[i];
-        set_noise(v, 1, 1400.0f, 0.8f, 0.4f, 0.0f, 0.045f);                /* mist */
+        set_noise(v, 1, 1400.0f, 0.8f, 0.4f, 0.0f, 0.008f);                /* ultra-soft air */
         v.tick |= kTickBreath;
-        v.gain = 0.085f * (0.35f + 0.65f * v.vel);
-        v.atk_inc = 1.0f / (1.2f * sr_);
-        v.rel_coef = t60_mul(3.6f);
+        if (tone_.pad_mode == 2) {
+            v.gain = 0.14f * (0.25f + 0.75f * v.vel);
+            v.atk_inc = 1.0f / (clampf(tone_.pad_attack_sec, 0.4f, 4.0f) * 1.15f * sr_);
+            v.rel_coef = t60_mul(clampf(tone_.pad_release_sec, 1.0f, 6.0f) * 1.15f);
+        } else {
+            v.gain = 0.095f * (0.35f + 0.65f * v.vel);
+            v.atk_inc = 1.0f / (1.2f * sr_);
+            v.rel_coef = t60_mul(3.6f);
+        }
     }
-    /* Partial levels: 1/f tilt x vowel formants (oo <-> ah) x slow organic wander. */
+    /* Silky 1/f harmonic cloud (smooth warmth without narrow nasal vowel-formant reed buzz). */
     void breath_targets(Voice& v) const {
-        static constexpr float kOo[3][3] = {{300.0f, 90.0f, 1.0f}, {870.0f, 110.0f, 0.25f}, {2240.0f, 160.0f, 0.05f}};
-        static constexpr float kAh[3][3] = {{730.0f, 130.0f, 1.0f}, {1090.0f, 150.0f, 0.60f}, {2440.0f, 190.0f, 0.12f}};
-        const float morph = clampf(0.30f + 0.50f * (v.bright - 0.4f) + 0.45f * v.morph_w, 0.0f, 1.0f);
         float sum = 1e-9f;
+        const float roll = 2.15f - 0.75f * v.bright;
         for (int i = 0; i < v.n_part; ++i) {
-            const float f = v.mode_hz[i];
-            float shape = 0.03f;
-            for (int k = 0; k < 3; ++k) {
-                const float center = kOo[k][0] + (kAh[k][0] - kOo[k][0]) * morph;
-                const float width = kOo[k][1] + (kAh[k][1] - kOo[k][1]) * morph;
-                const float peak = kOo[k][2] + (kAh[k][2] - kOo[k][2]) * morph;
-                const float x = (f - center) / width;
-                shape += peak / (1.0f + x * x);
-            }
-            const float tilt = 1.0f / sqrt_f(static_cast<float>(i + 1));
-            const float w = 0.55f * v.wander[i][0] + 0.75f * v.wander[i][1];
-            /* exp(w) for |w| < ~1.6 without a libm call */
-            const float lively = 1.0f + w * (1.0f + w * (0.5f + w * 0.16667f));
-            const float a = tilt * shape * maxf(0.08f, lively);
+            const float h = static_cast<float>(i + 1);
+            const float tilt = 1.0f / pow_f(h, roll);
+            const float w = 0.35f * v.wander[i][0] + 0.45f * v.wander[i][1];
+            const float lively = clampf(1.0f + 0.45f * w, 0.35f, 1.55f);
+            const float a = tilt * lively;
             v.amp_target[i] = a;
             sum += a * a;
         }
@@ -1140,7 +1228,24 @@ private:
                     L->gain = e->peak > 1.0f ? 1.0f / e->peak : 1.0f;
                     L->fade_inv = 1.0f / maxf(8.0f, 0.02f * e->source_sample_rate);
                     static constexpr float kSampleLevel[6] = {0.54f, 0.34f, 0.28f, 0.15f, 0.13f, 0.13f};
-                    v.gain = kSampleLevel[kind] * vc;
+                    if (tone_.custom_drums) {
+                        v.gain = tone_.drum_gain[kind] * vc;
+                        if (kind == SONE_DRUM_KICK) {
+                            v.send = 0.02f;
+                            if (tone_.kick_sub_thump) {
+                                v.tail_lo = 0.26f;
+                                v.tail_hi = 0.26f;
+                                add_mode(v, 106.0f, 0.26f, 0.72f);
+                                v.tick |= kTickDrum;
+                            }
+                        } else if (kind == SONE_DRUM_SNARE || kind == SONE_DRUM_RIM) {
+                            v.send = 0.22f;
+                        } else {
+                            v.send = 0.10f;
+                        }
+                    } else {
+                        v.gain = kSampleLevel[kind] * vc;
+                    }
                     return;
                 }
             }
@@ -1707,8 +1812,10 @@ private:
         tame_slow_ += (power - tame_slow_) * tame_slow_c_;
         tame_mid_ += (power - tame_mid_) * tame_mid_c_;
         const float reference = sqrt_f(maxf(tame_slow_, 1.44e-4f));      /* floor: -38 dBFS */
-        const float crest = tame_peak_ / (reference * 6.31f);
-        const float rise = sqrt_f(tame_mid_) / (reference * 2.0f);
+        const float crest_limit = tone_.relax_tame ? 9.5f : 6.31f;
+        const float rise_limit = tone_.relax_tame ? 3.2f : 2.0f;
+        const float crest = tame_peak_ / (reference * crest_limit);
+        const float rise = sqrt_f(tame_mid_) / (reference * rise_limit);
         const float over = maxf(crest, rise) - 0.85f;
         float target = 1.0f;
         if (over > 0.0f) target = maxf(0.5f, 1.0f / sqrt_f(1.0f + over));
@@ -1767,6 +1874,7 @@ private:
     uint32_t tame_w_, tame_delay_;
     float tame_peak_, tame_slow_, tame_mid_, tame_gain_;
     float tame_peak_rel_, tame_slow_c_, tame_mid_c_, tame_att_c_, tame_rel_c_;
+    InstrumentTone tone_;
     PadTarget pads_[kPadSlots];
     Mode symp_[kSympStrings];
     Body bodies_[kBodyCount];

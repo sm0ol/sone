@@ -112,6 +112,8 @@ struct SoneEngine {
     float last_cfg_age = -1.0f;
     float last_sync_root_hz = -1.0f;
     float last_sync_locked_am = -1.0f;
+    float last_sync_body_db = -99.0f;
+    float last_sync_pres_db = -99.0f;
     double last_sync_noise_age_sec = -100.0;
     float rms_l_sq = 0.0f;
     float rms_r_sq = 0.0f;
@@ -140,6 +142,8 @@ struct SoneEngine {
         last_cfg_age = -1.0f;
         last_sync_root_hz = -1.0f;
         last_sync_locked_am = -1.0f;
+        last_sync_body_db = -99.0f;
+        last_sync_pres_db = -99.0f;
         last_sync_noise_age_sec = -100.0;
         rms_l_sq = 0.0f;
         rms_r_sq = 0.0f;
@@ -272,10 +276,13 @@ struct SoneEngine {
         } else {
             music_bus_gain.set_target(mvol);
         }
-        const float bright = clampf(sanitize_f32(cfg.brightness, 0.55f), 0.0f, 1.0f);
         const bool small_spk = cfg.output_route == SONE_ROUTE_PHONE || cfg.output_route == SONE_ROUTE_LAPTOP;
-        music_body_shelf.set_lowshelf(185.0, small_spk ? 2.2 : 3.4, sample_rate, 0.72);
-        music_presence_shelf.set_highshelf(2100.0, 1.0 + 2.6 * static_cast<double>(bright), sample_rate, 0.72);
+        const float body_db = small_spk ? minf(2.2f, composer.out_body_shelf_db) : composer.out_body_shelf_db;
+        const float pres_db = composer.out_presence_shelf_db;
+        music_body_shelf.set_lowshelf(175.0, static_cast<double>(body_db), sample_rate, 0.72);
+        music_presence_shelf.set_highshelf(2500.0, static_cast<double>(pres_db), sample_rate, 0.72);
+        last_sync_body_db = body_db;
+        last_sync_pres_db = pres_db;
         const float bin_target = (is_pure || !cfg.binaural_enabled) ? 0.0f : 1.0f;
         if (play_env.current < 1e-4f) {
             bin_bus_gain.reset(bin_target);
@@ -450,6 +457,15 @@ struct SoneEngine {
                 composer.out_tape_wow,
                 composer.out_tape_cutoff_hz
             );
+            const bool small_spk = active_cfg.output_route == SONE_ROUTE_PHONE || active_cfg.output_route == SONE_ROUTE_LAPTOP;
+            const float body_db = small_spk ? minf(2.2f, composer.out_body_shelf_db) : composer.out_body_shelf_db;
+            const float pres_db = composer.out_presence_shelf_db;
+            if (absf(body_db - last_sync_body_db) > 0.05f || absf(pres_db - last_sync_pres_db) > 0.05f) {
+                music_body_shelf.set_lowshelf(175.0, static_cast<double>(body_db), sample_rate, 0.72);
+                music_presence_shelf.set_highshelf(2500.0, static_cast<double>(pres_db), sample_rate, 0.72);
+                last_sync_body_db = body_db;
+                last_sync_pres_db = pres_db;
+            }
         }
 
         /* Sync harmonic root & rhythm-locked AM rate only when changed or at 15s comfort ticks */

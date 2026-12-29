@@ -358,19 +358,19 @@ struct Atmosphere {
             event_in = sr * rng.next_exp(19);
         } else if (id == SONE_ATMOS_FIRE) {
             if (!cluster)
-                cluster = rng.range_int(1, 5);
-            v.hz = rng.range(350, 2800);
-            v.end_hz = v.hz * .43;
-            tail = rng.range(.0014f, .013f);
-            amp = rng.range(.025f, .15f);
-            attack = .00035f;
-            event_in = sr * rng.next_exp(--cluster ? 32 : 2.3f);
+                cluster = rng.range_int(1, 4);
+            v.hz = rng.range(900, 3200);
+            v.end_hz = v.hz;
+            tail = rng.range(.00045f, .0022f);
+            amp = rng.range(.020f, .095f);
+            attack = .00018f;
+            event_in = sr * rng.next_exp(--cluster ? 28 : 2.1f);
         } else {
-            v.hz = rng.range(800, 3400);
-            v.end_hz = v.hz * .7;
-            tail = rng.range(.0006f, .0028f);
-            amp = rng.range(.02f, .11f);
-            attack = .00022f;
+            v.hz = rng.range(1200, 3600);
+            v.end_hz = v.hz;
+            tail = rng.range(.00035f, .0014f);
+            amp = rng.range(.016f, .075f);
+            attack = .00015f;
             event_in = sr * rng.next_exp(1.9f);
         }
         v.decay = exp_d(-1 / (sr * tail));
@@ -386,9 +386,7 @@ struct Atmosphere {
                 continue;
             v.hz += v.sweep * (v.end_hz - v.hz);
             v.onset += v.attack * (1 - v.onset);
-            double resonance = v.phase.sine(v.hz / sr);
-            if (id != SONE_ATMOS_RAIN)
-                resonance = .55 * resonance + .45 * rng.next_bipolar();
+            double resonance = (id == SONE_ATMOS_RAIN) ? v.phase.sine(v.hz / sr) : rng.next_bipolar();
             float y = static_cast<float>(v.env * v.onset * resonance);
             l += (1 - v.pan) * y;
             r += (1 + v.pan) * y;
@@ -497,11 +495,11 @@ struct Atmosphere {
         float cover = grains.process(sample_l, sample_r);
         carry_l = flush_denormal(carry_l * carry_decay);
         carry_r = flush_denormal(carry_r * carry_decay);
-        float bed = 1 - .82f * cover;
-        l = bed * a + event_l * (1 - .55f * cover) + .78f * sample_l + carry_l;
-        r = bed * b + event_r * (1 - .55f * cover) + .78f * sample_r + carry_r;
-        last_l = .78f * sample_l + carry_l;
-        last_r = .78f * sample_r + carry_r;
+        float bed = 1 - .92f * cover;
+        l = bed * a + event_l * (1 - cover) + .92f * sample_l + carry_l;
+        r = bed * b + event_r * (1 - cover) + .92f * sample_r + carry_r;
+        last_l = .92f * sample_l + carry_l;
+        last_r = .92f * sample_r + carry_r;
         hp.process(l, r);
         dip.process(l, r);
         tone_lp.process(l, r);

@@ -29,8 +29,7 @@ namespace sone {
 
 class GenerativeComposer {
 public:
-    /* Room and tape profile of the current ensemble (smoothed). The engine
-     * passes these to HadamardReverb::set_params and TapeWarmth::set_params. */
+    /* Room, tape, and music-bus EQ profile of the current style (smoothed). */
     float out_reverb_rt60;
     float out_reverb_shimmer;
     float out_tape_drive;
@@ -38,6 +37,8 @@ public:
     float out_reverb_predelay_ms;
     float out_reverb_damping_hz;
     float out_tape_cutoff_hz;
+    float out_body_shelf_db;
+    float out_presence_shelf_db;
 
     void init(float sample_rate, uint64_t seed) {
         mem_zero(this, sizeof(*this));
@@ -69,6 +70,8 @@ public:
         out_reverb_predelay_ms = e.predelay;
         out_reverb_damping_hz = e.damping;
         out_tape_cutoff_hz = e.tape_cut;
+        out_body_shelf_db = 3.2f;
+        out_presence_shelf_db = 0.0f;
         static constexpr float kPadStart[kPads] = {45.0f, 57.0f, 64.0f, 71.0f};
         for (int i = 0; i < kPads; ++i) {
             pad_midi_[i] = kPadStart[i];
@@ -129,7 +132,11 @@ public:
             for (int i = 0; i < kPads; ++i) inst.set_pad_target(i, pad_midi_[i], c_.brightness, false, 0.0f);
             return;
         }
-        if (!started_) start_session();
+        if (!started_) {
+            start_session();
+            snap_room();
+        }
+        sync_style_tone(inst);
         if (!running_) {
             running_ = true;
             next_step_time_ = time_;      /* resume on the next frame */
@@ -232,6 +239,11 @@ private:
     enum : uint8_t { sIntro, sA, sA1, sB, sA2, sDev, sReturn, sOutro, sBridge, kSecCount };
     enum : uint8_t { gFunctional, gModal, gTonnetz, kGenCount };
     enum : uint8_t { rDrums, rBass, rComp, rLead, rAnswer, rTexture, kRoleCount };
+    enum : uint8_t { skLofi = 0, skAmbient = 1, skAcoustic = 2 };
+    struct StyleProfile {
+        uint8_t kind;   /* skLofi, skAmbient, skAcoustic */
+        uint8_t sub;    /* 0..3 within each genre */
+    };
     enum : uint8_t { csBlock, csStabs, csArp, csLattice };
     enum : uint8_t { bsNone, bsSustain, bsSparse, bsLofi };
     enum : uint8_t { txDroplets, txFill, txSwell, txInterlock, txOffbeat };
@@ -541,6 +553,197 @@ private:
         return c_.route == SONE_ROUTE_LAPTOP || c_.route == SONE_ROUTE_PHONE || c_.route == SONE_ROUTE_SPEAKERS;
     }
 
+    /* Maps the active ensemble + user settings cleanly to one of our 3 tuned engines
+     * (Lo-Fi Beats: 2A/1B/5A/Crisp-86, Ambient: A1/A2/A3/A4, Acoustic: P1/P2/P3-B/P4). */
+    StyleProfile resolve_profile(int ens) const {
+        if (c_.source == SONE_SOURCE_LOFI) {
+            if (c_.palette == SONE_PALETTE_NOCTURNE || c_.timbre == SONE_TIMBRE_FELT_PIANO || c_.mode == SONE_MODE_RELAX) {
+                return {skLofi, 0}; /* 2A: Rainy Cafe Felt Lo-Fi */
+            }
+            if (c_.mode == SONE_MODE_ADHD_GAMMA) {
+                return {skLofi, 3}; /* Crisp Focus Chillhop (86 BPM cousin of 5A) */
+            }
+            if (c_.mode == SONE_MODE_ADHD_BETA || c_.timbre == SONE_TIMBRE_LAYERED_KEYS || c_.palette == SONE_PALETTE_HEARTH) {
+                return {skLofi, 2}; /* 5A: Upbeat Chillhop */
+            }
+            return {skLofi, 1};     /* 1B: Velvet Lofi Girl (Pure Silky Rhodes) */
+        }
+        if (c_.source == SONE_SOURCE_AMBIENT && c_.palette != SONE_PALETTE_FELT && c_.chapter != SONE_CHAPTER_FELT_PIANO) {
+            if (c_.chapter == SONE_CHAPTER_DEEP_SUB_OCEAN || (c_.chapter == SONE_CHAPTER_AUTO && c_.mode == SONE_MODE_RELAX)) {
+                return {skAmbient, 0};  /* A1: Deep Ocean Cloud */
+            }
+            if (c_.chapter == SONE_CHAPTER_CRYSTALLINE_PULSE || (ens == eHalo && c_.mode == SONE_MODE_ADHD_GAMMA)) {
+                return {skAmbient, 3};  /* A4: Glass Horizon */
+            }
+            if (c_.chapter == SONE_CHAPTER_FIFTHS_SHIMMER || ens == eHalo || c_.mode == SONE_MODE_ADHD_BETA) {
+                return {skAmbient, 2};  /* A3: Celestial Shimmer */
+            }
+            return {skAmbient, 1};      /* A2: Silk & Strings */
+        }
+        if (c_.palette == SONE_PALETTE_FELT || c_.chapter == SONE_CHAPTER_FELT_PIANO ||
+            c_.palette == SONE_PALETTE_LATTICE || ens == eFelt || ens == eLattice) {
+            if (c_.palette == SONE_PALETTE_LATTICE || ens == eLattice || c_.mode == SONE_MODE_ADHD_GAMMA) {
+                return {skAcoustic, 3}; /* P4: Sunlit Chimes & Piano */
+            }
+            if (c_.chapter == SONE_CHAPTER_FELT_PIANO || c_.mode == SONE_MODE_RELAX) {
+                return {skAcoustic, 0}; /* P1: Hearthside Felt */
+            }
+            if (c_.drums && (c_.mode == SONE_MODE_ADHD_BETA || c_.hybrid >= 0.55f)) {
+                return {skAcoustic, 2}; /* P3-B: Chamber Folk Groove */
+            }
+            return {skAcoustic, 1};     /* P2: Chamber Study */
+        }
+        if (ens == eTide || ens == eHalo) {
+            if (c_.chapter == SONE_CHAPTER_DEEP_SUB_OCEAN || (c_.chapter == SONE_CHAPTER_AUTO && c_.mode == SONE_MODE_RELAX)) {
+                return {skAmbient, 0};  /* A1: Deep Ocean Cloud */
+            }
+            if (c_.chapter == SONE_CHAPTER_CRYSTALLINE_PULSE || (ens == eHalo && c_.mode == SONE_MODE_ADHD_GAMMA)) {
+                return {skAmbient, 3};  /* A4: Glass Horizon */
+            }
+            if (c_.chapter == SONE_CHAPTER_FIFTHS_SHIMMER || ens == eHalo || c_.mode == SONE_MODE_ADHD_BETA) {
+                return {skAmbient, 2};  /* A3: Celestial Shimmer */
+            }
+            return {skAmbient, 1};      /* A2: Silk & Strings */
+        }
+        /* Hybrid with Hearth/Ember/Nocturne: route into the corresponding clean Lo-Fi profile. */
+        if (ens == eNocturne || c_.mode == SONE_MODE_RELAX) return {skLofi, 0};
+        if (c_.mode == SONE_MODE_ADHD_GAMMA) return {skLofi, 3};
+        if (c_.mode == SONE_MODE_ADHD_BETA || ens == eHearth) return {skLofi, 2};
+        return {skLofi, 1};
+    }
+
+    StyleProfile active_profile() const {
+        const int ens = started_ ? pieces_[ph_[cur_].piece].ens : eFelt;
+        return resolve_profile(ens);
+    }
+
+    void room_targets(
+        StyleProfile sp,
+        float& rt60, float& shimmer, float& drive, float& wow,
+        float& predelay, float& damping, float& tape_cut,
+        float& body_db, float& pres_db
+    ) const {
+        wow = 0.0f; /* zero pitch wobble */
+        if (sp.kind == skLofi) {
+            shimmer = 0.0f; predelay = 18.0f;
+            if (sp.sub == 0) {        /* 2A: Rainy Cafe Felt */
+                rt60 = 1.95f; drive = 0.34f; damping = 3400.0f; tape_cut = 4200.0f; body_db = 3.8f; pres_db = -1.2f;
+            } else if (sp.sub == 1) { /* 1B: Velvet Lofi Girl */
+                rt60 = 1.65f; drive = 0.44f; damping = 3400.0f; tape_cut = 4000.0f; body_db = 4.2f; pres_db = -1.2f;
+            } else if (sp.sub == 2) { /* 5A: Upbeat Chillhop */
+                rt60 = 1.40f; drive = 0.36f; damping = 3800.0f; tape_cut = 5800.0f; body_db = 3.4f; pres_db = -0.2f;
+            } else {                  /* Crisp Focus Chillhop (86 BPM) */
+                rt60 = 1.35f; drive = 0.32f; damping = 4200.0f; tape_cut = 6400.0f; body_db = 3.2f; pres_db = 0.2f;
+            }
+        } else if (sp.kind == skAmbient) {
+            predelay = 34.0f; drive = 0.16f;
+            if (sp.sub == 0) {        /* A1: Deep Ocean Cloud */
+                rt60 = 7.2f; shimmer = 0.16f; damping = 3200.0f; tape_cut = 8500.0f; body_db = 3.8f; pres_db = -0.8f;
+            } else if (sp.sub == 1) { /* A2: Silk & Strings */
+                rt60 = 5.8f; shimmer = 0.22f; damping = 4000.0f; tape_cut = 10500.0f; body_db = 3.2f; pres_db = -0.2f;
+            } else if (sp.sub == 2) { /* A3: Celestial Shimmer */
+                rt60 = 5.8f; shimmer = 0.34f; damping = 4800.0f; tape_cut = 12000.0f; body_db = 3.0f; pres_db = 0.2f;
+            } else {                  /* A4: Glass Horizon */
+                rt60 = 4.6f; shimmer = 0.28f; damping = 5600.0f; tape_cut = 13500.0f; body_db = 2.6f; pres_db = 0.6f;
+            }
+        } else { /* skAcoustic */
+            predelay = 24.0f; shimmer = 0.0f;
+            if (sp.sub == 0) {        /* P1: Hearthside Felt */
+                rt60 = 3.1f; drive = 0.16f; damping = 4600.0f; tape_cut = 11500.0f; body_db = 3.2f; pres_db = -0.2f;
+            } else if (sp.sub == 1) { /* P2: Chamber Study */
+                rt60 = 2.7f; drive = 0.16f; damping = 5400.0f; tape_cut = 12800.0f; body_db = 3.2f; pres_db = 0.4f;
+            } else if (sp.sub == 2) { /* P3-B: Chamber Folk Groove */
+                rt60 = 2.5f; drive = 0.20f; damping = 5000.0f; tape_cut = 11800.0f; body_db = 3.2f; pres_db = 0.2f;
+            } else {                  /* P4: Sunlit Chimes & Piano */
+                rt60 = 2.5f; shimmer = 0.14f; drive = 0.14f; damping = 6400.0f; tape_cut = 14000.0f; body_db = 2.4f; pres_db = 1.0f;
+            }
+        }
+    }
+
+    void snap_room() {
+        room_targets(active_profile(),
+            out_reverb_rt60, out_reverb_shimmer, out_tape_drive, out_tape_wow,
+            out_reverb_predelay_ms, out_reverb_damping_hz, out_tape_cutoff_hz,
+            out_body_shelf_db, out_presence_shelf_db);
+    }
+
+    void sync_style_tone(InstrumentEngine& inst) const {
+        const StyleProfile sp = active_profile();
+        InstrumentTone t{};
+        if (sp.kind == skLofi) {
+            t.lofi_bass = true;
+            t.pad_mode = 1;
+            t.custom_drums = true;
+            t.kick_sub_thump = true;
+            t.relax_tame = true;
+            t.guitar_lp_hz = 1900.0f;
+            t.guitar_gain_mul = 0.85f;
+            t.rhodes_gain_mul = 1.24f;
+            t.piano_gain_mul = 1.10f;
+            t.duck_reverb_scale = 0.65f;
+            if (sp.sub == 0) {        /* 2A: Rainy Cafe Felt */
+                t.keys_lp_scale = 0.58f;
+                t.bass_sub_blend = 0.48f; t.bass_lp_hz = 620.0f; t.bass_gain_mul = 1.22f;
+                t.pad_lp_hz = 560.0f;
+                t.duck_depth = 0.30f; t.duck_rel_sec = 0.28f;
+                t.drum_gain[0] = 0.74f; t.drum_gain[1] = 0.46f; t.drum_gain[2] = 0.44f;
+                t.drum_gain[3] = 0.21f; t.drum_gain[4] = 0.18f; t.drum_gain[5] = 0.16f;
+            } else if (sp.sub == 1) { /* 1B: Velvet Lofi Girl */
+                t.keys_lp_scale = 0.74f;
+                t.bass_sub_blend = 0.48f; t.bass_lp_hz = 640.0f; t.bass_gain_mul = 1.24f;
+                t.pad_lp_hz = 620.0f;
+                t.duck_depth = 0.42f; t.duck_rel_sec = 0.24f;
+                t.drum_gain[0] = 0.86f; t.drum_gain[1] = 0.64f; t.drum_gain[2] = 0.44f;
+                t.drum_gain[3] = 0.27f; t.drum_gain[4] = 0.22f; t.drum_gain[5] = 0.19f;
+            } else if (sp.sub == 2) { /* 5A: Upbeat Chillhop */
+                t.keys_lp_scale = 0.84f;
+                t.bass_sub_blend = 0.42f; t.bass_lp_hz = 740.0f; t.bass_gain_mul = 1.24f;
+                t.pad_lp_hz = 720.0f;
+                t.duck_depth = 0.38f; t.duck_rel_sec = 0.20f;
+                t.drum_gain[0] = 0.86f; t.drum_gain[1] = 0.62f; t.drum_gain[2] = 0.44f;
+                t.drum_gain[3] = 0.26f; t.drum_gain[4] = 0.21f; t.drum_gain[5] = 0.19f;
+            } else {                  /* Crisp Focus Chillhop (86 BPM) */
+                t.keys_lp_scale = 0.90f;
+                t.bass_sub_blend = 0.40f; t.bass_lp_hz = 780.0f; t.bass_gain_mul = 1.22f;
+                t.pad_lp_hz = 760.0f;
+                t.duck_depth = 0.36f; t.duck_rel_sec = 0.18f;
+                t.drum_gain[0] = 0.84f; t.drum_gain[1] = 0.60f; t.drum_gain[2] = 0.44f;
+                t.drum_gain[3] = 0.25f; t.drum_gain[4] = 0.20f; t.drum_gain[5] = 0.19f;
+            }
+        } else if (sp.kind == skAmbient) {
+            t.pad_mode = 2;
+            t.duck_depth = 0.0f;
+            if (sp.sub == 0) {        /* A1: Deep Ocean Cloud */
+                t.pad_lp_hz = 720.0f; t.pad_attack_sec = 2.6f; t.pad_release_sec = 4.4f;
+            } else if (sp.sub == 1) { /* A2: Silk & Strings */
+                t.pad_lp_hz = 1050.0f; t.pad_attack_sec = 2.1f; t.pad_release_sec = 3.8f;
+            } else if (sp.sub == 2) { /* A3: Celestial Shimmer */
+                t.pad_lp_hz = 1300.0f; t.pad_attack_sec = 1.8f; t.pad_release_sec = 3.4f;
+            } else {                  /* A4: Glass Horizon */
+                t.pad_lp_hz = 1650.0f; t.pad_attack_sec = 1.4f; t.pad_release_sec = 2.8f;
+            }
+        } else { /* skAcoustic */
+            t.custom_drums = true;
+            t.kick_sub_thump = false;
+            t.duck_depth = 0.14f;
+            t.duck_rel_sec = 0.30f;
+            if (sp.sub == 0) {        /* P1: Hearthside Felt */
+                t.keys_lp_scale = 0.72f; t.piano_gain_mul = 1.24f; t.cello_gain_mul = 1.45f;
+            } else if (sp.sub == 1) { /* P2: Chamber Study */
+                t.keys_lp_scale = 0.90f; t.piano_gain_mul = 1.20f; t.cello_gain_mul = 1.40f;
+            } else if (sp.sub == 2) { /* P3-B: Chamber Folk Groove */
+                t.keys_lp_scale = 0.86f; t.piano_gain_mul = 1.18f; t.cello_gain_mul = 1.35f; t.guitar_gain_mul = 0.98f;
+                t.drum_gain[0] = 0.68f; t.drum_gain[1] = 0.32f; t.drum_gain[2] = 0.48f;
+                t.drum_gain[3] = 0.15f; t.drum_gain[4] = 0.13f; t.drum_gain[5] = 0.22f;
+            } else {                  /* P4: Sunlit Chimes & Piano */
+                t.keys_lp_scale = 1.15f; t.piano_gain_mul = 1.14f;
+                t.drum_gain[0] = 0.46f; t.drum_gain[1] = 0.28f; t.drum_gain[2] = 0.34f;
+                t.drum_gain[3] = 0.14f; t.drum_gain[4] = 0.12f; t.drum_gain[5] = 0.18f;
+            }
+        }
+        inst.set_style_tone(t);
+    }
+
     /* ---------------------------------------------------- neo-Riemannian space */
     /* Triad id = root + 12 * minor. Operations P, L, R, N, S. */
     static int tonnetz_op(int id, int op) {
@@ -591,7 +794,7 @@ private:
                 case SONE_CHAPTER_WARM_ANALOG_CLOUD: return eTide;
                 case SONE_CHAPTER_FIFTHS_SHIMMER: return eHalo;
                 case SONE_CHAPTER_DEEP_SUB_OCEAN: return eTide;
-                case SONE_CHAPTER_CRYSTALLINE_PULSE: return eLattice;
+                case SONE_CHAPTER_CRYSTALLINE_PULSE: return eHalo;
                 case SONE_CHAPTER_FELT_PIANO: return eFelt;
                 default: break;
             }
@@ -909,7 +1112,10 @@ private:
         };
         /* Bias hook choice slightly by mode energy (spacious hooks for Drift, buoyant hooks for Pulse/Lucid). */
         int idx;
-        if (density < 0.42f) {
+        if (c_.source == SONE_SOURCE_LOFI) {
+            static constexpr int kLofiHooks[6] = {0, 3, 5, 8, 10, 11};
+            idx = kLofiHooks[r.range_int(0, 5)];
+        } else if (density < 0.42f) {
             static constexpr int kCalm[6] = {0, 3, 5, 8, 10, 11};
             idx = kCalm[r.range_int(0, 5)];
         } else if (density > 0.62f) {
@@ -1013,7 +1219,6 @@ private:
         np.r_motif.seed(s, 0x6D6F7466ull);
         np.r_groove.seed(s, 0x67727576ull);
         const EnsDef& e = kEns[np.ens];
-        const bool ambient = e.motion < 0.4f;
 
         /* Groove family: explicit pin, else the family of the ensemble. */
         np.groove = e.drum_fam;
@@ -1081,7 +1286,7 @@ private:
         Rng& f = np.r_form;
         int n = 0;
         auto add = [&](uint8_t sec, int phrases) { if (n < 12) np.secs[n++] = SecPlan{sec, static_cast<uint8_t>(phrases)}; };
-        if (!prev || f.chance(0.5f)) add(sIntro, 1);
+        /* Start directly on Section A so the full musical texture & beat welcome the listener immediately. */
         add(sA, f.chance(0.7f) ? 2 : 1);
         if (f.chance(0.85f)) add(sA1, f.chance(0.4f) ? 2 : 1);
         if (f.chance(0.90f)) add(sB, f.chance(0.5f) ? 2 : 1);
@@ -1313,7 +1518,8 @@ private:
             const int low = kBase[b] + sl.ch.root + notes[0];
             const int high = kBase[b] + sl.ch.root + notes[n - 1];
             const int floor_note = type == vtSpread ? e.comp_lo - 7 : e.comp_lo;
-            if (low < floor_note || low < 36 || high > e.comp_hi + 3) continue;
+            const int ceil_note = 69; /* Keep chord voicings cleanly below the singing lead register */
+            if (low < floor_note || low < 36 || high > ceil_note) continue;
             int8_t* v = tmp_v_[tmp_n_];
             for (int i = 0; i < n; ++i) v[i] = static_cast<int8_t>(kBase[b] + sl.ch.root + notes[i]);
             tmp_cnt_[tmp_n_] = static_cast<uint8_t>(n);
@@ -1554,7 +1760,6 @@ private:
             int bar = sec == sBridge ? 1 : 0;
             int turn = 0;
             const int seq = r.chance(0.55f) ? 1 : -1;
-            const bool harmonic_bloom = (sec == sB || sec == sReturn || sec == sDev);
             while (bar < ph.bars && turn < 8) {
                 const bool answer = (turn & 1) == 1;
                 const Motif& base = p.motif[(sec == sB || (sec == sDev && (turn & 2))) ? 1 : 0];
@@ -1576,30 +1781,10 @@ private:
                 }
                 develop(base, var, op, amount);
                 const int role = (answer && sec != sBridge && sec != sOutro) ? rAnswer : rLead;
-                const EnsDef& voice = (flags & nfSecondEns) ? kEns[pieces_[ph.piece2].ens] : e;
-                const int center = role == rLead ? voice.lead_center : voice.answer_center;
+                const int center = role == rLead ? 76 : 74;
                 const float vel = (role == rLead ? 0.72f : 0.60f) * (0.76f + 0.34f * ph.energy);
                 const int before = ph.n_notes;
                 place_motif(ph, var, bar, role, center, vel, flags);
-                /* Lush 3rd/6th double-stop harmony on accented peak notes in B / Return / Dev! */
-                if (harmonic_bloom && role == rLead && (voice.lead == FELT_PIANO || voice.lead == MODELED_RHODES)) {
-                    const int added_end = ph.n_notes;
-                    for (int ni = before; ni < added_end; ++ni) {
-                        const PNote lead_n = ph.notes[ni];
-                        if ((lead_n.flags & nfChordTone) && lead_n.dur >= 4 && lead_n.midi >= 64) {
-                            const Slot& sl = ph.slots[slot_at(ph, lead_n.step)];
-                            /* Find a sweet consonant 3rd or 6th below (3, 4, 8, or 9 semitones down inside scale) */
-                            static constexpr int kHarm[4] = {4, 3, 9, 8};
-                            for (int h = 0; h < 4; ++h) {
-                                const int hm = lead_n.midi - kHarm[h];
-                                if (has(sl.scale, hm)) {
-                                    add_note(ph, lead_n.step, lead_n.dur, hm, (lead_n.vel / 127.0f) * 0.62f, rLead, 0);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
                 if (melody_coverage(ph) > max_sound + 0.06f && turn > 0) { ph.n_notes = static_cast<uint8_t>(before); break; }
                 const int span_bars = (var.span + 15) / 16;
                 const int gap = melody_coverage(ph) >= want_sound ? 1 : (r.chance(0.35f) ? 1 : 0);
@@ -1655,57 +1840,9 @@ private:
         plan_texture(p, ph, r);
     }
     void plan_texture(const Piece& p, Phrase& ph, Rng& r) {
-        const EnsDef& e = kEns[p.ens];
-        const float en = ph.energy;
-        if (ph.is_bridge) {
-            /* The thread: one long guide tone per chord on the next ensemble's lead. */
-            const EnsDef& next = kEns[pieces_[ph.piece2].ens];
-            for (int i = 0; i < ph.n_slots; i += 2) {
-                const Slot& sl = ph.slots[i];
-                add_note(ph, sl.start, sl.len > 24 ? 24 : sl.len, degree_to_midi(sl, next.lead_center - 5, 0, true), 0.40f, rTexture, nfSecondEns | nfSwap);
-            }
-            return;
-        }
-        switch (e.tex_style) {
-            case txSwell:
-                for (int i = 0; i < ph.n_slots; ++i) {
-                    const Slot& sl = ph.slots[i];
-                    if (ph.sec == sIntro && i == 0) continue;
-                    if (!r.chance(0.55f + 0.3f * en)) continue;
-                    add_note(ph, sl.start, sl.len, degree_to_midi(sl, e.tex_center, r.range_int(0, 1), true), 0.36f + 0.25f * en, rTexture, 0);
-                }
-                break;
-            case txDroplets:
-                for (int bar = 0; bar < ph.bars; ++bar) {
-                    if (!r.chance(0.30f + 0.35f * en)) continue;
-                    const int step = bar * 16 + 2 * r.range_int(1, 7);
-                    const Slot& sl = ph.slots[slot_at(ph, step)];
-                    add_note(ph, step, 6, degree_to_midi(sl, e.tex_center, r.range_int(-2, 3), true), 0.30f + 0.2f * r.next_f32(), rTexture, 0);
-                    if (r.chance(0.4f)) add_note(ph, step + 3, 6, degree_to_midi(sl, e.tex_center, r.range_int(1, 5), false), 0.26f, rTexture, 0);
-                }
-                break;
-            case txFill: {
-                /* A rising figure over the last chord of the phrase. */
-                if (!r.chance(0.35f + 0.4f * en)) break;
-                const int start = (ph.bars - 1) * 16 + 8;
-                const Slot& sl = ph.slots[slot_at(ph, start)];
-                const int count = r.range_int(3, 5);
-                for (int i = 0; i < count; ++i)
-                    add_note(ph, start + i * 2, 5, degree_to_midi(sl, e.tex_center, i * 2 - 2, i == count - 1), 0.34f + 0.05f * i, rTexture, 0);
-                break;
-            }
-            case txOffbeat:
-                for (int bar = 0; bar < ph.bars; ++bar) {
-                    if (!r.chance(0.25f + 0.3f * en)) continue;
-                    static constexpr uint8_t kOffbeat[3] = {6, 10, 14};
-                    const int step = bar * 16 + kOffbeat[r.range_int(0, 2)];
-                    const Slot& sl = ph.slots[slot_at(ph, step)];
-                    add_note(ph, step, 3, degree_to_midi(sl, e.tex_center, 0, true), 0.36f, rTexture, 0);
-                    add_note(ph, step, 3, degree_to_midi(sl, e.tex_center, 2, true), 0.32f, rTexture, 0);
-                }
-                break;
-            default: break;      /* txInterlock is generated per step */
-        }
+        (void)p; (void)ph; (void)r;
+        /* Curated genre textures are scheduled cleanly in schedule_step without colliding clutter. */
+        return;
     }
 
     /* ----------------------------------------------------------- groove plan */
@@ -1716,6 +1853,44 @@ private:
         const float en = ph.energy;
         const int fam = p.groove;
         ph.drum_fam = static_cast<uint8_t>(fam);
+        const StyleProfile sp = resolve_profile(p.ens);
+        if (sp.kind == skLofi) {
+            static constexpr uint8_t kLofiSkel[3][4][16] = {
+                /* 0: Rainy Cafe Intimate Pocket (2A) */
+                {{8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 1},
+                 {0, 0, 0, 0, 8, 0, 0, 0, 0, 1, 0, 0, 8, 0, 0, 1},
+                 {7, 0, 4, 0, 6, 0, 4, 0, 7, 0, 4, 0, 6, 0, 4, 1},
+                 {4, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3, 0, 4, 0, 3, 0}},
+                /* 1: Classic Lofi Girl Boom-Bap (1B) */
+                {{9, 0, 0, 0, 0, 0, 0, 3, 0, 0, 8, 0, 0, 0, 0, 2},
+                 {0, 0, 0, 0, 9, 0, 0, 2, 0, 2, 0, 0, 9, 0, 0, 2},
+                 {8, 0, 5, 0, 7, 0, 5, 2, 8, 0, 5, 0, 7, 0, 5, 2},
+                 {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0}},
+                /* 2: Upbeat Chillhop + 16th Shaker (5A / Crisp-86) */
+                {{9, 0, 0, 0, 0, 0, 6, 0, 0, 0, 8, 0, 0, 0, 0, 2},
+                 {0, 0, 0, 0, 9, 0, 0, 2, 0, 3, 0, 0, 9, 0, 0, 2},
+                 {8, 0, 6, 0, 8, 0, 6, 2, 8, 0, 6, 0, 8, 0, 6, 2},
+                 {5, 2, 4, 2, 5, 2, 4, 2, 5, 2, 4, 2, 5, 2, 4, 2}},
+            };
+            const int dp = sp.sub == 0 ? 0 : (sp.sub >= 2 ? 2 : 1);
+            ph.drum_fam = static_cast<uint8_t>(dp == 1 ? dfBoomBap : dfHalftime);
+            for (int lane = 0; lane < 4; ++lane) {
+                for (int st = 0; st < 16; ++st) {
+                    const int d = kLofiSkel[dp][lane][st];
+                    int vel = 0;
+                    if (d >= 5) vel = 54 + d * 8;
+                    else if (d >= 1) { if (r.next_f32() < d * 0.16f + 0.15f) vel = 36 + d * 7; }
+                    ph.drum[lane][st] = static_cast<uint8_t>(vel);
+                }
+            }
+            for (int st = 0; st < 16; ++st) { ph.comp[st] = 0; ph.bass[st] = 0; }
+            ph.bass[0] = 1;
+            if (ph.drum[0][6] > 0) ph.bass[6] = 2;
+            else if (ph.drum[0][7] > 0) ph.bass[7] = 1;
+            if (ph.drum[0][10] > 0) ph.bass[10] = static_cast<uint8_t>(r.chance(0.70f) ? 1 : 2);
+            else ph.bass[8] = 1;
+            return;
+        }
         for (int lane = 0; lane < 4; ++lane) {
             for (int st = 0; st < 16; ++st) {
                 const int d = kSkel[fam][lane][st];
@@ -1776,10 +1951,8 @@ private:
     static uint8_t section_drum_mask(int sec, int fam) {
         if (fam == dfNone) return 0;
         switch (sec) {
-            case sIntro: return fam == dfShaker ? 0x08 : 0x00;
-            case sA: return fam == dfBrush ? 0x0F : 0x0D;
-            case sOutro: return 0x0C;
-            case sBridge: return 0x00;
+            case sBridge: return 0x05;
+            case sOutro: return 0x07;
             default: return 0x0F;
         }
     }
@@ -1978,7 +2151,15 @@ private:
     /* ---------------------------------------------------------- step sequencer */
     uint32_t when(uint32_t base, int role, int st, float extra_sec) const {
         float t = kPocket[role] + 0.6f * (drift_shared_[0] + drift_shared_[1]) + 0.4f * (drift_ind_[role][0] + drift_ind_[role][1]) + extra_sec;
-        if (st & 1) t += swing_sec_;
+        const StyleProfile sp = active_profile();
+        if (sp.kind == skLofi) {
+            const float sw8 = sp.sub == 0 ? 0.18f : (sp.sub == 1 ? 0.20f : 0.17f);
+            const float sw16 = sp.sub >= 2 ? 0.12f : 0.14f;
+            if ((st & 3) == 2) t += sw8 * step_sec_;
+            else if (st & 1) t += sw16 * step_sec_;
+        } else if (st & 1) {
+            t += swing_sec_;
+        }
         const float frames = static_cast<float>(base) + t * sr_;
         return frames < 0.0f ? 0u : static_cast<uint32_t>(frames);
     }
@@ -2082,7 +2263,6 @@ private:
     }
 
     void schedule_step(const Phrase& ph, int s, uint32_t base, InstrumentEngine& inst) {
-        const Piece& piece = pieces_[ph.piece];
         Rng& rg = pieces_[ph.piece].r_groove;
         const int st = s & 15;
         if (st == 0) plan_bar(ph, s / 16, rg);
@@ -2100,295 +2280,415 @@ private:
             fade = (ph.switch_step != 255 && s >= ph.switch_step) ? 0.55f + 0.35f * x : 1.0f - 0.6f * x;
         }
         const float dur_step = step_sec_;
+        const StyleProfile sp = resolve_profile(pieces_[ph.piece].ens);
+        const int rel_step = s - sl.start;
+        const float rem_dur = static_cast<float>(sl.len - rel_step) * dur_step * 0.96f;
 
-        /* --- comp (mode-blended pianist accompaniment: flowing broken-chord in Drift/Steady,
-         *     buoyant melodic-EDM piano pulse in Pulse/Lucid; tight 3-4ms pro hand sync!) */
-        const float comp_vel = (0.46f + 0.26f * en) * fade;
-        const bool is_keys = e.comp == FELT_PIANO || e.comp == MODELED_RHODES || e.comp == WURLITZER;
-        const bool edm_pulse = (c_.mode == SONE_MODE_ADHD_BETA || c_.mode == SONE_MODE_ADHD_GAMMA);
-        switch (e.comp_style) {
-            case csBlock:
-            case csStabs: {
-                if (sl.n == 0) break;
-                const InstrumentKind ck = static_cast<InstrumentKind>(e.comp);
-                const float tight_roll = 0.0035f; /* 3.5 ms/note (~12 ms max total: crisp, zero hand lag!) */
-                int lh = sl.bass_midi;
-                while (lh > 48) lh -= 12;
-                while (lh < 36) lh += 12;
-                /* Use the chord's true 5th above lh (never lh+7 on a 1st-inversion slash chord!). */
-                const int fifth_pc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
-                int lh5 = lh + pc(fifth_pc - lh);
-                if (lh5 < lh + 3) lh5 += 12;
-                const int lh8 = lh + 12;
-                const int rel_step = s - sl.start;
-                const float rem_dur = static_cast<float>(sl.len - rel_step) * dur_step * 0.96f;
+        if (sp.kind == skAmbient) {
+            /* CHORD-LOCKED AMBIENT ENGINE (A1 Deep Ocean, A2 Silk & Strings, A3 Celestial Shimmer, A4 Glass Horizon) */
+            const float slot_dur = static_cast<float>(sl.len) * dur_step;
+            const float wet = 1.05f;
+            const float pad_gain = sp.sub == 0 ? 0.68f : (sp.sub == 1 ? 0.64f : (sp.sub == 2 ? 0.52f : 0.46f));
+            const float breath_blend = sp.sub == 0 ? 0.42f : (sp.sub == 1 ? 0.48f : 0.50f);
+            const float sub_gain = sp.sub == 0 ? 0.70f : (sp.sub == 1 ? 0.62f : (sp.sub == 2 ? 0.56f : 0.50f));
+            const float cello_gain = sp.sub == 0 ? 0.48f : (sp.sub == 1 ? 0.50f : 0.0f);
+            const float accent_gain = sp.sub == 0 ? 0.34f : (sp.sub == 1 ? 0.46f : (sp.sub == 2 ? 0.64f : 0.66f));
 
-                if (is_keys && !edm_pulse) {
-                    /* FLOWING BROKEN-CHORD / ROLLING LOFI GIRL PIANO (Drift & Steady) */
-                    if (slot_start) {
-                        /* Warm left-hand root + clean right-hand shell landing TOGETHER */
-                        float off_sec = 0.0f;
-                        if (sl.v[0] > lh + 3) {
-                            inst.trigger_note(ck, static_cast<float>(lh), human(comp_vel * 0.94f),
-                                rem_dur, -0.22f, bright, 0.20f * e.wet, speaker, when(base, rComp, st, 0.0f));
-                            off_sec = tight_roll;
-                        }
-                        for (int i = 0; i < sl.n; ++i) {
-                            const float v = comp_vel * (i == sl.n - 1 ? 0.96f : 0.78f + 0.04f * i);
-                            inst.trigger_note(ck, sl.v[i], human(v), minf(rem_dur, 10.0f * dur_step),
-                                -0.14f + 0.10f * i, bright, 0.20f * e.wet, speaker,
-                                when(base, rComp, st, off_sec + tight_roll * i));
-                        }
-                    } else if (!ph.is_bridge) {
-                        /* Gentle rolling 8th-note inner motion so the piano flows like water */
-                        int note_a = -1, note_b = -1;
-                        float vel_mul = 0.0f;
-                        float ndur = 3.2f * dur_step;
-                        const int pat = piece.piano_style & 3;
-                        const int n_top = sl.n - 1;
-                        const int v0 = sl.v[0];
-                        const int v1 = sl.v[n_top >= 1 ? 1 : 0];
-                        const int vt = sl.v[n_top];
-                        if (pat == 0) {
-                            /* Classic Lofi Girl rolling 1-5-v0-v1-vt-v1-5-v0 */
-                            switch (st) {
-                                case 2:  note_a = lh5; vel_mul = 0.56f; break;
-                                case 4:  note_a = v0;  vel_mul = 0.62f; break;
-                                case 6:  note_a = v1;  vel_mul = 0.58f; break;
-                                case 8:  note_a = vt;  vel_mul = 0.64f; ndur = 4.0f * dur_step; break;
-                                case 10: note_a = v1;  vel_mul = 0.52f; break;
-                                case 12: note_a = lh5; vel_mul = 0.56f; break;
-                                case 14: note_a = v0;  vel_mul = 0.50f; break;
-                                default: break;
-                            }
-                        } else if (pat == 1) {
-                            /* Porter / Nurture acoustic arpeggio with open breath at bar end */
-                            switch (st) {
-                                case 2:  note_a = lh5; vel_mul = 0.56f; break;
-                                case 4:  note_a = (lh8 < v1) ? lh8 : v0; vel_mul = 0.62f; break;
-                                case 6:  note_a = v1;  vel_mul = 0.60f; break;
-                                case 8:  note_a = vt;  vel_mul = 0.66f; ndur = 4.5f * dur_step; break;
-                                case 10: note_a = v0;  vel_mul = 0.52f; break;
-                                case 12: note_a = lh5; vel_mul = 0.54f; break;
-                                default: break;
-                            }
-                        } else if (pat == 2) {
-                            /* Warm ballad syncopated inner pulse */
-                            switch (st) {
-                                case 4:  note_a = lh5; vel_mul = 0.58f; break;
-                                case 6:  note_a = v0; note_b = v1; vel_mul = 0.64f; ndur = 4.0f * dur_step; break;
-                                case 10: note_a = vt;  vel_mul = 0.60f; break;
-                                case 12: note_a = lh5; vel_mul = 0.54f; break;
-                                case 14: note_a = v1;  vel_mul = 0.52f; break;
-                                default: break;
-                            }
-                        } else {
-                            /* Intimate dotted-8th ripple */
-                            switch (st) {
-                                case 3:  note_a = lh5; vel_mul = 0.58f; break;
-                                case 6:  note_a = v1;  vel_mul = 0.64f; break;
-                                case 8:  note_a = lh; note_b = vt; vel_mul = 0.60f; ndur = 4.0f * dur_step; break;
-                                case 12: note_a = v0;  vel_mul = 0.54f; break;
-                                case 14: note_a = v1;  vel_mul = 0.50f; break;
-                                default: break;
-                            }
-                        }
-                        if (note_a > 0) {
-                            const float pan_a = clampf((static_cast<float>(note_a) - 60.0f) / 32.0f, -0.35f, 0.35f);
-                            inst.trigger_note(ck, static_cast<float>(note_a), human(comp_vel * vel_mul),
-                                minf(rem_dur, ndur), pan_a, bright * 0.92f, 0.22f * e.wet, speaker,
-                                when(base, rComp, st, 0.0f));
-                        }
-                        if (note_b > 0 && note_b != note_a) {
-                            const float pan_b = clampf((static_cast<float>(note_b) - 60.0f) / 32.0f, -0.35f, 0.35f);
-                            inst.trigger_note(ck, static_cast<float>(note_b), human(comp_vel * vel_mul * 0.92f),
-                                minf(rem_dur, ndur), pan_b, bright * 0.94f, 0.22f * e.wet, speaker,
-                                when(base, rComp, st, tight_roll));
-                        }
+            if (slot_start && sl.n > 0) {
+                const float pad_dur = slot_dur * 0.90f;
+                int sub_m = 36 + sl.ch.root;
+                if (sub_m > 43) sub_m -= 12;
+                inst.trigger_note(SUB_BASS, static_cast<float>(sub_m), sub_gain * fade, pad_dur,
+                    0.0f, bright * 0.65f, 0.14f, speaker, when(base, rBass, st, 0.0f));
+
+                for (int i = 0; i < sl.n; ++i) {
+                    const float pan = -0.26f + (sl.n > 1 ? 0.52f * static_cast<float>(i) / static_cast<float>(sl.n - 1) : 0.26f);
+                    const float v_a = pad_gain * fade * (i == 0 ? 0.92f : 0.80f);
+                    inst.trigger_note(ANALOG_POLY_PAD, static_cast<float>(sl.v[i]), v_a, pad_dur,
+                        pan, bright, 0.68f * wet, speaker, when(base, rComp, st, 0.06f * i));
+                    if (i == 0 || i == sl.n - 1 || i == 1) {
+                        inst.trigger_note(BREATH_PAD, static_cast<float>(sl.v[i]), v_a * breath_blend, pad_dur,
+                            -pan * 0.7f, bright, 0.78f * wet, speaker, when(base, rComp, st, 0.12f * i));
+                    }
+                }
+                if (cello_gain > 0.01f) {
+                    int cello_m = 48 + sl.ch.root + ((si & 1) ? kQual[sl.ch.qual].fifth : 0);
+                    while (cello_m > 58) cello_m -= 12;
+                    while (cello_m < 43) cello_m += 12;
+                    inst.trigger_note(CHAMBER_CELLO, static_cast<float>(cello_m), cello_gain * fade,
+                        slot_dur * 0.88f, -0.14f, bright * 0.72f, 0.72f * wet, speaker, when(base, rAnswer, st, 0.35f));
+                }
+            }
+            if (sl.n > 0 && c_.melody) {
+                if (sp.sub == 0) {
+                    if (rel_step == 12) {
+                        const int top = sl.v[sl.n - 1] + 12;
+                        inst.trigger_note(VIBRAPHONE, static_cast<float>(top <= 84 ? top : top - 12),
+                            human(accent_gain * 0.65f * fade), 6.0f, 0.18f, bright * 0.6f, 0.92f * wet, speaker, when(base, rLead, st, 0.0f));
+                    }
+                } else if (sp.sub == 1) {
+                    if (rel_step == 4 || rel_step == 16 || rel_step == 24) {
+                        const int idx = (rel_step == 4) ? (sl.n - 1) : ((rel_step == 16) ? (sl.n > 1 ? 1 : 0) : (sl.n - 1));
+                        int m = sl.v[idx] + (rel_step == 24 ? 12 : 0);
+                        while (m > 82) m -= 12;
+                        const InstrumentKind ak = (rel_step == 16) ? VIBRAPHONE : FELT_PIANO;
+                        inst.trigger_note(ak, static_cast<float>(m), human(accent_gain * (rel_step == 4 ? 0.92f : 0.76f) * fade),
+                            4.2f, (rel_step == 16) ? 0.22f : -0.14f, bright * 0.72f, 0.76f * wet, speaker, when(base, rLead, st, 0.0f));
+                    }
+                } else if (sp.sub == 2) {
+                    if ((rel_step % 4) == 0) {
+                        static constexpr int kSeq[8] = {0, 2, 1, 3, 2, 3, 1, 2};
+                        const int idx = kSeq[(rel_step / 4) & 7] % sl.n;
+                        const int lift = ((rel_step / 4) == 3 || (rel_step / 4) == 5) ? 12 : 0;
+                        int m = sl.v[idx] + lift;
+                        while (m > 86) m -= 12;
+                        const float pan = -0.24f + 0.48f * static_cast<float>(idx) / static_cast<float>(sl.n);
+                        inst.trigger_note(HARP, static_cast<float>(m), human(accent_gain * ((rel_step % 8) == 0 ? 0.96f : 0.74f) * fade),
+                            4.0f, pan, bright * 0.80f, 0.85f * wet, speaker, when(base, rComp, st, 0.0f));
+                    }
+                    if (rel_step == 8 || rel_step == 20) {
+                        int m = sl.v[sl.n - 1] + 12;
+                        while (m > 88) m -= 12;
+                        inst.trigger_note(VIBRAPHONE, static_cast<float>(m), human(accent_gain * 0.70f * fade),
+                            5.0f, (rel_step == 8) ? -0.20f : 0.20f, bright * 0.85f, 0.92f * wet, speaker, when(base, rLead, st, 0.0f));
                     }
                 } else {
-                    /* BRIGHTER MELODIC-EDM PIANO PULSE (Pulse & Lucid — buoyant 3-3-2 syncopated lift!) */
-                    const int pat = piece.piano_style & 1;
-                    /* Pattern 0: 0 (full), 3 (arp), 6 (push), 10 (push), 12 (warm), 14 (sparkle pickup)
-                     * Pattern 1: 0 (full), 4 (arp), 6 (push), 8 (bass+top), 12 (push), 14 (pickup) */
-                    int hit = 0; /* 1=full chord, 2=upper push, 3=single sparkle arp */
-                    if (slot_start || st == 0) hit = 1;
-                    else if (pat == 0) {
-                        if (st == 6 || st == 10) hit = 2;
-                        else if (st == 3 || st == 12 || st == 14) hit = 3;
-                    } else {
-                        if (st == 6 || st == 12) hit = 2;
-                        else if (st == 4 || st == 8 || st == 14) hit = 3;
+                    if ((rel_step % 4) == 0 || (rel_step % 8) == 6) {
+                        const int step_k = rel_step / 2;
+                        const int idx = (step_k * 2 + (step_k / sl.n)) % sl.n;
+                        const bool hi = (rel_step % 8) == 6;
+                        int m = sl.v[idx] + (hi ? 12 : 0);
+                        while (m > 88) m -= 12;
+                        const InstrumentKind ak = hi ? CELESTA : ((rel_step % 8) == 0 ? FELT_PIANO : VIBRAPHONE);
+                        inst.trigger_note(ak, static_cast<float>(m), human(accent_gain * (hi ? 0.72f : 0.90f) * fade),
+                            3.2f, hi ? 0.22f : -0.16f, minf(1.0f, bright * 0.95f), 0.74f * wet, speaker, when(base, rComp, st, 0.0f));
                     }
-                    if (hit == 1) {
-                        const float dur = 4.5f * dur_step;
-                        float off_sec = 0.0f;
-                        if (sl.v[0] > lh + 3) {
-                            inst.trigger_note(ck, static_cast<float>(lh), human(comp_vel * 0.96f),
-                                minf(rem_dur, 6.0f * dur_step), -0.20f, bright, 0.18f * e.wet, speaker,
-                                when(base, rComp, st, 0.0f));
-                            off_sec = tight_roll;
+                }
+            }
+            return;
+        }
+
+        if (sp.kind == skAcoustic) {
+            /* PURE ORGANIC PIANO & ACOUSTIC ENGINE (P1 Felt, P2 Chamber Study, P3-B Chamber Folk, P4 Sunlit Chimes) */
+            const float wet = sp.sub == 0 ? 0.82f : (sp.sub == 1 ? 0.74f : (sp.sub == 2 ? 0.66f : 0.72f));
+            const float cv = (0.62f + 0.22f * en) * fade;
+            int lh = sl.bass_midi;
+            while (lh > 48) lh -= 12;
+            while (lh < 36) lh += 12;
+            const int fifth_pc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
+            int lh5 = lh + pc(fifth_pc - lh);
+            if (lh5 < lh + 3) lh5 += 12;
+
+            if (sp.sub == 0) {
+                /* P1: Hearthside Felt (Drift) */
+                if (slot_start && sl.n > 0) {
+                    inst.trigger_note(FELT_PIANO, static_cast<float>(lh), human(cv * 0.86f),
+                        rem_dur, -0.14f, bright * 0.84f, 0.30f * wet, speaker, when(base, rComp, st, 0.0f));
+                    for (int i = 0; i < sl.n; ++i) {
+                        inst.trigger_note(FELT_PIANO, static_cast<float>(sl.v[i]), human(cv * (0.72f + 0.05f * i)),
+                            minf(rem_dur, 14.0f * dur_step), -0.10f + 0.07f * i, bright * 0.88f, 0.30f * wet, speaker,
+                            when(base, rComp, st, 0.022f * (i + 1)));
+                    }
+                    int cm = 48 + sl.ch.root;
+                    if (cm > 55) cm -= 12;
+                    inst.trigger_note(CHAMBER_CELLO, static_cast<float>(cm), human(0.58f * fade),
+                        rem_dur * 0.92f, 0.14f, bright * 0.78f, 0.44f * wet, speaker, when(base, rAnswer, st, 0.06f));
+                } else if (st == 8 && sl.n > 1) {
+                    inst.trigger_note(FELT_PIANO, static_cast<float>(lh5), human(cv * 0.46f),
+                        6.0f * dur_step, -0.06f, bright * 0.80f, 0.34f * wet, speaker, when(base, rComp, st, 0.0f));
+                    inst.trigger_note(FELT_PIANO, static_cast<float>(sl.v[sl.n - 1]), human(cv * 0.50f),
+                        6.5f * dur_step, 0.08f, bright * 0.82f, 0.34f * wet, speaker, when(base, rComp, st, 0.018f));
+                }
+            } else if (sp.sub == 1) {
+                /* P2: Chamber Study (Steady) */
+                if (slot_start && sl.n > 0) {
+                    inst.trigger_note(FELT_PIANO, static_cast<float>(lh), human(cv * 0.90f),
+                        rem_dur, -0.14f, bright * 0.90f, 0.26f * wet, speaker, when(base, rComp, st, 0.0f));
+                    for (int i = 0; i < sl.n; ++i) {
+                        inst.trigger_note(FELT_PIANO, static_cast<float>(sl.v[i]), human(cv * (0.76f + 0.05f * i)),
+                            minf(rem_dur, 10.0f * dur_step), -0.10f + 0.07f * i, bright * 0.92f, 0.26f * wet, speaker,
+                            when(base, rComp, st, 0.012f * (i + 1)));
+                    }
+                    int cm = 48 + sl.ch.root + ((si & 1) ? kQual[sl.ch.qual].fifth : 0);
+                    while (cm > 58) cm -= 12;
+                    while (cm < 43) cm += 12;
+                    inst.trigger_note(CHAMBER_CELLO, static_cast<float>(cm), human(0.56f * fade),
+                        rem_dur * 0.90f, 0.16f, bright * 0.82f, 0.40f * wet, speaker, when(base, rAnswer, st, 0.05f));
+                    inst.trigger_note(UPRIGHT_BASS, static_cast<float>(sl.bass_midi), human(0.52f * fade),
+                        minf(rem_dur, 12.0f * dur_step), 0.0f, bright * 0.72f, 0.08f, speaker, when(base, rBass, st, 0.0f));
+                } else if (sl.n > 0) {
+                    int na = -1; float vm = 0.0f;
+                    const int v0 = sl.v[0], v1 = sl.v[sl.n > 1 ? 1 : 0], vt = sl.v[sl.n - 1];
+                    switch (st) {
+                        case 2:  na = lh5; vm = 0.50f; break;
+                        case 4:  na = v0;  vm = 0.56f; break;
+                        case 6:  na = v1;  vm = 0.54f; break;
+                        case 8:  na = vt;  vm = 0.60f; break;
+                        case 10: na = v1;  vm = 0.48f; break;
+                        case 12: na = lh5; vm = 0.52f; break;
+                        case 14: na = v0;  vm = 0.46f; break;
+                        default: break;
+                    }
+                    if (na > 0) {
+                        inst.trigger_note(FELT_PIANO, static_cast<float>(na), human(cv * vm),
+                            3.6f * dur_step, clampf((na - 60.0f) / 36.0f, -0.22f, 0.22f), bright * 0.86f,
+                            0.28f * wet, speaker, when(base, rComp, st, 0.0f));
+                    }
+                }
+            } else if (sp.sub == 2) {
+                /* P3-B: Chamber Folk Groove (Pulse — warm piano + cello + strummed acoustic guitar + light beat) */
+                if (sl.n > 0) {
+                    int g_root = 40 + pc(sl.ch.root - 4);
+                    while (g_root < 40) g_root += 12;
+                    while (g_root > 52) g_root -= 12;
+                    auto strum_guitar = [&](float vmul, float dur_s, bool upstroke) {
+                        const float gmul = 0.58f;
+                        const float step_roll = upstroke ? 0.011f : 0.018f;
+                        if (!upstroke) {
+                            inst.trigger_note(NYLON_GUITAR, static_cast<float>(g_root), human(cv * vmul * gmul * 0.95f),
+                                dur_s, -0.10f, bright * 0.78f, 0.24f * wet, speaker, when(base, rComp, st, 0.0f));
                         }
                         for (int i = 0; i < sl.n; ++i) {
-                            const float v = comp_vel * (i == sl.n - 1 ? 1.04f : 0.84f);
-                            inst.trigger_note(ck, sl.v[i], human(v), minf(rem_dur, dur),
-                                -0.16f + 0.11f * i, minf(1.0f, bright + 0.08f), 0.18f * e.wet, speaker,
-                                when(base, rComp, st, off_sec + tight_roll * i));
+                            const int idx = upstroke ? (sl.n - 1 - i) : i;
+                            int m = sl.v[idx];
+                            while (m > 66) m -= 12;
+                            while (m < 45) m += 12;
+                            inst.trigger_note(NYLON_GUITAR, static_cast<float>(m), human(cv * vmul * gmul * (0.76f + 0.05f * idx)),
+                                dur_s, -0.08f + 0.06f * idx, bright * 0.76f, 0.24f * wet, speaker,
+                                when(base, rComp, st, (upstroke ? 0.0f : step_roll) + step_roll * i));
                         }
-                    } else if (hit == 2) {
-                        const float dur = 3.2f * dur_step;
-                        const int start_i = sl.n > 3 ? 1 : 0;
-                        if (st == 6) {
-                            inst.trigger_note(ck, static_cast<float>(lh5), human(comp_vel * 0.62f),
-                                dur, -0.16f, bright, 0.16f * e.wet, speaker, when(base, rComp, st, 0.0f));
+                    };
+                    if (slot_start || st == 0) {
+                        strum_guitar(1.0f, minf(rem_dur, 10.0f * dur_step), false);
+                        inst.trigger_note(FELT_PIANO, static_cast<float>(lh), human(cv * 0.85f),
+                            rem_dur, -0.12f, bright * 0.84f, 0.26f * wet, speaker, when(base, rComp, st, 0.0f));
+                        for (int i = 0; i < sl.n; ++i) {
+                            inst.trigger_note(FELT_PIANO, static_cast<float>(sl.v[i]), human(cv * (0.72f + 0.04f * i)),
+                                minf(rem_dur, 10.0f * dur_step), -0.08f + 0.06f * i, bright * 0.86f, 0.26f * wet, speaker,
+                                when(base, rComp, st, 0.010f * (i + 1)));
                         }
-                        for (int i = start_i; i < sl.n; ++i) {
-                            const float v = comp_vel * (st == 6 ? 0.84f : 0.72f);
-                            inst.trigger_note(ck, sl.v[i], human(v), minf(rem_dur, dur),
-                                -0.12f + 0.11f * i, minf(1.0f, bright + 0.10f), 0.18f * e.wet, speaker,
-                                when(base, rComp, st, tight_roll * (i - start_i)));
+                        int cm = 48 + sl.ch.root + ((si & 1) ? kQual[sl.ch.qual].fifth : 0);
+                        while (cm > 58) cm -= 12;
+                        while (cm < 43) cm += 12;
+                        inst.trigger_note(CHAMBER_CELLO, static_cast<float>(cm), human(0.54f * fade),
+                            rem_dur * 0.90f, 0.14f, bright * 0.80f, 0.36f * wet, speaker, when(base, rAnswer, st, 0.04f));
+                        inst.trigger_note(UPRIGHT_BASS, static_cast<float>(sl.bass_midi), human(0.68f * fade),
+                            7.5f * dur_step, 0.0f, bright * 0.72f, 0.05f, speaker, when(base, rBass, st, 0.0f));
+                    } else {
+                        if (st == 6) strum_guitar(0.62f, 3.6f * dur_step, true);
+                        else if (st == 10) strum_guitar(0.72f, 4.2f * dur_step, false);
+                        else if (st == 14) strum_guitar(0.46f, 2.2f * dur_step, true);
+                        if (st == 4 || st == 8 || st == 12) {
+                            const int n_idx = (st == 4) ? 0 : ((st == 8) ? sl.n - 1 : (sl.n > 1 ? 1 : 0));
+                            inst.trigger_note(FELT_PIANO, static_cast<float>(sl.v[n_idx]), human(cv * 0.54f),
+                                3.4f * dur_step, 0.06f, bright * 0.84f, 0.26f * wet, speaker, when(base, rComp, st, 0.0f));
                         }
-                    } else if (hit == 3) {
-                        const int n_top = sl.n - 1;
-                        const int note = (st == 3 || st == 4) ? lh5 : ((st == 14) ? sl.v[n_top] : sl.v[n_top >= 1 ? 1 : 0]);
-                        inst.trigger_note(ck, static_cast<float>(note), human(comp_vel * 0.58f),
-                            2.4f * dur_step, 0.12f, minf(1.0f, bright + 0.08f), 0.20f * e.wet, speaker,
-                            when(base, rComp, st, 0.0f));
+                        if (st == 10) {
+                            inst.trigger_note(UPRIGHT_BASS, static_cast<float>(sl.bass_midi), human(0.58f * fade),
+                                5.0f * dur_step, 0.0f, bright * 0.70f, 0.05f, speaker, when(base, rBass, st, 0.0f));
+                        }
                     }
                 }
-                break;
+                if (c_.drums && !ph.is_bridge) {
+                    if (st == 0) inst.trigger_drum(SONE_DRUM_KICK, human(0.84f * fade), 0.0f, 1500.0f, false, when(base, rDrums, st, 0.0f));
+                    else if (st == 10) inst.trigger_drum(SONE_DRUM_KICK, human(0.68f * fade), 0.0f, 1450.0f, false, when(base, rDrums, st, 0.0f));
+                    if (st == 4 || st == 12) inst.trigger_drum(SONE_DRUM_RIM, human(0.78f * fade), 0.05f, 4000.0f, false, when(base, rDrums, st, 0.008f));
+                    if ((st & 1) == 0) inst.trigger_drum(SONE_DRUM_SHAKER, human(((st & 3) == 0 ? 0.60f : 0.38f) * fade), -0.12f, 5800.0f, false, when(base, rDrums, st, 0.0f));
+                }
+            } else {
+                /* P4: Sunlit Chimes & Piano (Lucid) */
+                if (sl.n > 0) {
+                    if (slot_start || st == 0) {
+                        inst.trigger_note(FELT_PIANO, static_cast<float>(lh), human(cv * 0.90f),
+                            minf(rem_dur, 8.0f * dur_step), -0.14f, minf(1.0f, bright * 1.05f), 0.22f * wet, speaker, when(base, rComp, st, 0.0f));
+                        for (int i = 0; i < sl.n; ++i) {
+                            inst.trigger_note(FELT_PIANO, static_cast<float>(sl.v[i]), human(cv * (0.78f + 0.05f * i)),
+                                minf(rem_dur, 6.5f * dur_step), -0.10f + 0.07f * i, minf(1.0f, bright * 1.08f), 0.22f * wet, speaker,
+                                when(base, rComp, st, 0.008f * (i + 1)));
+                        }
+                        inst.trigger_note(UPRIGHT_BASS, static_cast<float>(sl.bass_midi), human(0.56f * fade),
+                            minf(rem_dur, 8.0f * dur_step), 0.0f, bright * 0.82f, 0.06f, speaker, when(base, rBass, st, 0.0f));
+                    } else if (st == 6 || st == 12) {
+                        const int s_i = sl.n > 2 ? 1 : 0;
+                        for (int i = s_i; i < sl.n; ++i) {
+                            inst.trigger_note(FELT_PIANO, static_cast<float>(sl.v[i]), human(cv * (st == 6 ? 0.64f : 0.56f)),
+                                3.6f * dur_step, -0.06f + 0.06f * i, minf(1.0f, bright * 1.06f), 0.24f * wet, speaker,
+                                when(base, rComp, st, 0.006f * (i - s_i)));
+                        }
+                    }
+                    if (st == 2 || st == 4 || st == 8 || st == 10 || st == 14) {
+                        const int k = st / 2;
+                        const int idx = (k * 2 + (s / 16)) % sl.n;
+                        const bool is_cel = (st == 2 || st == 10 || st == 14);
+                        int cm = sl.v[idx] + 12;
+                        while (cm > 88) cm -= 12;
+                        inst.trigger_note(is_cel ? CELESTA : VIBRAPHONE, static_cast<float>(cm),
+                            human(cv * (is_cel ? 0.78f : 0.72f)), 3.2f, is_cel ? 0.18f : -0.18f,
+                            minf(1.0f, bright * 1.05f), 0.36f * wet, speaker, when(base, rTexture, st, 0.0f));
+                    }
+                }
+                if (c_.drums && !ph.is_bridge) {
+                    if (st == 0 || st == 8) inst.trigger_drum(SONE_DRUM_KICK, human((st == 0 ? 0.62f : 0.44f) * fade), 0.0f, 1700.0f, false, when(base, rDrums, st, 0.0f));
+                    if (st == 12) inst.trigger_drum(SONE_DRUM_RIM, human(0.46f * fade), 0.08f, 4800.0f, false, when(base, rDrums, st, 0.0f));
+                    if ((st & 1) == 0) inst.trigger_drum(SONE_DRUM_SHAKER, human(((st & 3) == 0 ? 0.58f : 0.36f) * fade), -0.14f, 7000.0f, false, when(base, rDrums, st, 0.0f));
+                }
             }
-            case csArp: {
-                const int v = ph.comp[st];
-                if (v == 0 || sl.n == 0) break;
-                if (slot_start) arp_i_ = 0;
-                /* 3 organic harp broken-chord patterns instead of a mechanical up-down triangle loop. */
-                static constexpr uint8_t kHarpPat[3][6] = {
-                    {0, 2, 1, 3, 2, 3},
-                    {0, 1, 3, 2, 1, 3},
-                    {0, 2, 3, 1, 2, 0}
+
+            /* Singing acoustic melody cleanly above the accompaniment */
+            for (int i = 0; i < ph.n_notes; ++i) {
+                const PNote& n = ph.notes[i];
+                if (n.step != s || n.role == rTexture) continue;
+                const bool lead = (n.role == rLead);
+                InstrumentKind mk = FELT_PIANO;
+                if (sp.sub == 1) mk = lead ? FELT_PIANO : HARP;
+                else if (sp.sub == 3) mk = lead ? FELT_PIANO : VIBRAPHONE;
+                const float dur = static_cast<float>(n.dur) * dur_step * 0.96f;
+                const float vel = human(static_cast<float>(n.vel) / 127.0f * (sp.sub == 0 ? 0.80f : 0.86f) * (ph.is_bridge ? 0.85f : 1.0f));
+                if (!c_.melody) continue;
+                inst.trigger_note(mk, static_cast<float>(n.midi), vel, dur, lead ? -0.06f : 0.10f,
+                    bright, 0.34f * wet, speaker, when(base, n.role, st, 0.0f));
+            }
+            return;
+        }
+
+        /* CLEAN LO-FI BEATS ENGINE (2A Rainy Cafe Felt, 1B Velvet Lofi Girl Rhodes, 5A Upbeat Chillhop, Crisp-86) */
+        {
+            const float wet = sp.sub == 0 ? 0.54f : (sp.sub == 1 ? 0.48f : 0.42f);
+            const float comp_mul = sp.sub == 0 ? 1.18f : 1.22f;
+            const float cv = (0.46f + 0.26f * en) * fade * comp_mul;
+            const float roll = sp.sub == 0 ? 0.024f : (sp.sub == 1 ? 0.020f : 0.014f);
+            const float rev_send = 0.22f * wet;
+            const float pad_lvl = sp.sub == 0 ? 0.40f : (sp.sub == 1 ? 0.42f : 0.30f);
+            const InstrumentKind lck = sp.sub == 0 ? FELT_PIANO : (sp.sub == 1 ? MODELED_RHODES : WURLITZER);
+            const int bar_idx = s / 16;
+
+            int lh = sl.bass_midi;
+            while (lh > 48) lh -= 12;
+            while (lh < 36) lh += 12;
+
+            if (sl.n > 0) {
+                auto trigger_full_chord = [&](float vmul, float dur_s, float roll_s) {
+                    float off_sec = 0.0f;
+                    bool safe_lh = (sl.v[0] >= lh + 5);
+                    for (int i = 0; i < sl.n && safe_lh; ++i) {
+                        const int diff = sl.v[i] - lh;
+                        const int pcd = pc(diff);
+                        if (diff <= 13 && (pcd == 1 || pcd == 11)) safe_lh = false;
+                        if (diff == 0) safe_lh = false;
+                    }
+                    if (safe_lh) {
+                        inst.trigger_note(lck, static_cast<float>(lh), human(cv * vmul * 0.88f),
+                            dur_s, -0.10f, bright * 0.85f, rev_send, speaker, when(base, rComp, st, 0.0f));
+                        off_sec = roll_s;
+                    }
+                    for (int i = 0; i < sl.n; ++i) {
+                        const float v = cv * vmul * (i == sl.n - 1 ? 0.94f : 0.78f + 0.04f * i);
+                        inst.trigger_note(lck, static_cast<float>(sl.v[i]), human(v), dur_s,
+                            -0.10f + 0.07f * i, bright * 0.90f, rev_send, speaker,
+                            when(base, rComp, st, off_sec + roll_s * i));
+                    }
+                    /* Chord-locked dark analog cushion strictly on root + 5th (zero chord-change clashes!) */
+                    if (slot_start && pad_lvl > 0.01f) {
+                        int pad_r = 48 + sl.ch.root;
+                        if (pad_r > 57) pad_r -= 12;
+                        int pad_5 = pad_r + kQual[sl.ch.qual].fifth;
+                        const float pvel = clampf(pad_lvl * 1.35f * fade, 0.05f, 0.90f);
+                        inst.trigger_note(ANALOG_POLY_PAD, static_cast<float>(pad_r), pvel,
+                            rem_dur * 0.92f, -0.12f, 0.35f, 0.28f * wet, speaker, when(base, rComp, st, 0.0f));
+                        inst.trigger_note(ANALOG_POLY_PAD, static_cast<float>(pad_5), pvel * 0.80f,
+                            rem_dur * 0.92f, 0.12f, 0.32f, 0.28f * wet, speaker, when(base, rComp, st, 0.0f));
+                    }
                 };
-                const int pat = piece.piano_style % 3;
-                const int raw_idx = kHarpPat[pat][arp_i_ % 6];
-                const int idx = raw_idx < sl.n ? raw_idx : sl.n - 1;
-                ++arp_i_;
-                const int oct_lift = (en > 0.72f && st == 8 && idx == sl.n - 1) ? 12 : 0;
-                const int midi = sl.v[idx] + oct_lift;
-                inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(midi), human(comp_vel * static_cast<float>(v) / 86.0f),
-                    3.2f, -0.32f + 0.64f * static_cast<float>(idx) / static_cast<float>(sl.n), bright, 0.38f * e.wet, speaker, when(base, rComp, st, 0.0f));
-                break;
-            }
-            default: { /* csLattice */
-                const int v = ph.comp[st];
-                if (v == 0 || sl.n == 0) break;
-                if (slot_start && (s % 32) == 0) lat_i_ = 0;
-                const int idx = (lat_i_ * 2 + (lat_i_ / sl.n)) % sl.n;       /* stride 2, shifts each cycle */
-                const bool accent = (lat_i_ % 4) == 0;
-                ++lat_i_;
-                inst.trigger_note(static_cast<InstrumentKind>(e.comp), static_cast<float>(sl.v[idx] + (accent && idx == sl.n - 1 && en > 0.75f ? 12 : 0)),
-                    human(comp_vel * (accent ? 0.96f : 0.74f) * static_cast<float>(v) / 92.0f), 0.75f,
-                    (lat_i_ & 1) ? -0.26f : 0.26f, bright * 0.92f, 0.32f * e.wet, speaker, when(base, rComp, st, 0.0f));
-                break;
-            }
-        }
-        /* Interlocking texture voice: warm vibraphone sparkle woven gently against the marimba pulse. */
-        if (e.tex_style == txInterlock && !ph.is_bridge && ph.sec != sIntro && sl.n > 0) {
-            if (((s * 3) % 8) < 2 && ((s + 3) % (en > 0.75f ? 2 : 4)) == 0) {
-                const int idx = (s / 3) % sl.n;
-                inst.trigger_note(static_cast<InstrumentKind>(e.tex), static_cast<float>(sl.v[idx] + 12), human(0.22f + 0.14f * en), 1.4f,
-                    0.36f, bright * 0.90f, 0.42f * e.wet, speaker, when(base, rTexture, st, 0.0f));
-            }
-        }
-
-        /* --- bass */
-        if (e.bass_style != bsNone) {
-            const InstrumentKind bk = static_cast<InstrumentKind>(e.bass);
-            const float bv = (0.55f + 0.25f * en) * fade;
-            if (e.bass_style == bsSustain) {
-                if (slot_start || ((s - sl.start) % 32) == 0) {
-                    const int left = sl.len - (s - sl.start);
-                    inst.trigger_note(bk, sl.bass_midi, human(bv * (slot_start ? 1.0f : 0.8f)), minf(12.0f, static_cast<float>(left > 32 ? 32 : left) * dur_step * 0.96f),
-                        0.0f, bright, 0.05f, speaker, when(base, rBass, st, 0.0f));
-                }
-            } else if (e.bass_style == bsSparse) {
-                if (slot_start) {
-                    inst.trigger_note(bk, sl.bass_midi, human(bv), static_cast<float>(sl.len > 10 ? 10 : sl.len) * dur_step, 0.0f, bright, 0.06f, speaker, when(base, rBass, st, 0.0f));
-                } else if (st == 10 && rg.chance(0.3f * en)) {
-                    const int fpc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
-                    int fifth = sl.bass_midi + pc(fpc - sl.bass_midi);
-                    if (fifth > 50) fifth -= 12;
-                    inst.trigger_note(bk, static_cast<float>(fifth), human(bv * 0.7f), 3.0f * dur_step, 0.0f, bright, 0.06f, speaker, when(base, rBass, st, 0.0f));
-                }
-            } else {
-                const int kind = slot_start ? 1 : ph.bass[st];
-                if (kind != 0) {
-                    int midi = sl.bass_midi;
-                    float vel = bv;
-                    if (kind == 2) {
-                        const int fpc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
-                        midi = sl.bass_midi + pc(fpc - sl.bass_midi);
-                        if (midi > 50) midi -= 12;
-                        vel *= 0.8f;
-                    } else if (kind == 3) { midi = sl.bass_midi + 12 <= 52 ? sl.bass_midi + 12 : sl.bass_midi; vel *= 0.75f; }
-                    else if (kind == 4) {
-                        /* Clean diatonic scale approach to the next bass note (never chromatic clash!). */
-                        const int next = si + 1 < ph.n_slots ? ph.slots[si + 1].bass_midi : (next_ready_ ? ph_[1 - cur_].slots[0].bass_midi : sl.bass_midi);
-                        const int dir = next >= sl.bass_midi ? -1 : 1;
-                        if (has(sl.scale, next + dir)) midi = next + dir;
-                        else if (has(sl.scale, next + 2 * dir)) midi = next + 2 * dir;
-                        else midi = sl.bass_midi;
-                        vel *= 0.7f;
+                auto trigger_upper_push = [&](float vmul, float dur_s) {
+                    const int start_i = sl.n > 3 ? 1 : 0;
+                    for (int i = start_i; i < sl.n; ++i) {
+                        const float v = cv * vmul * (i == sl.n - 1 ? 0.90f : 0.76f);
+                        inst.trigger_note(lck, static_cast<float>(sl.v[i]), human(v), dur_s,
+                            -0.08f + 0.06f * i, bright * 0.82f, rev_send, speaker,
+                            when(base, rComp, st, 0.008f * (i - start_i)));
                     }
-                    int gap = 1;
-                    while (gap < 8 && ph.bass[(st + gap) & 15] == 0) ++gap;
-                    inst.trigger_note(bk, static_cast<float>(midi), human(vel), static_cast<float>(gap) * dur_step * 0.9f, 0.0f, bright, 0.04f, speaker, when(base, rBass, st, 0.0f));
+                };
+
+                if (slot_start || st == 0) {
+                    trigger_full_chord(1.0f, minf(rem_dur, 14.5f * dur_step), roll);
+                } else if (!ph.is_bridge) {
+                    if (sp.sub == 0) {        /* 2A: Rainy Cafe Felt — spacious warm sustain + soft echo on 10 */
+                        if (st == 10 && (bar_idx & 1) == 0) {
+                            const int n0 = sl.v[sl.n > 1 ? 1 : 0], n1 = sl.v[sl.n - 1];
+                            inst.trigger_note(lck, static_cast<float>(n0), human(cv * 0.44f), 4.5f * dur_step, -0.04f, bright * 0.78f, rev_send * 1.1f, speaker, when(base, rComp, st, 0.0f));
+                            if (n1 != n0) inst.trigger_note(lck, static_cast<float>(n1), human(cv * 0.48f), 5.0f * dur_step, 0.06f, bright * 0.80f, rev_send * 1.1f, speaker, when(base, rComp, st, 0.016f));
+                        }
+                    } else if (sp.sub == 1) { /* 1B: Velvet Lofi Girl — lush sustain + max 1 gentle breath */
+                        if (st == ((bar_idx & 1) ? 10 : 6)) trigger_upper_push(0.52f, minf(rem_dur, 5.0f * dur_step));
+                    } else {                  /* 5A / Crisp-86: Upbeat Chillhop stabs on 6 & 10 */
+                        if (st == 6) trigger_upper_push(0.68f, 3.0f * dur_step);
+                        else if (st == 10) trigger_upper_push(0.56f, 3.0f * dur_step);
+                        else if (st == 14 && (bar_idx & 1) == 1) trigger_upper_push(0.48f, 2.0f * dur_step);
+                    }
                 }
             }
-        }
 
-        /* --- drums */
-        if (c_.drums && ph.drum_fam != dfNone && ph.drum_mask != 0) {
-            static constexpr int8_t kLane1[kDrumFamCount] = {0, SONE_DRUM_SNARE, SONE_DRUM_RIM, SONE_DRUM_RIM, SONE_DRUM_SNARE, SONE_DRUM_SNARE, SONE_DRUM_RIM};
-            static constexpr float kLanePan[4] = {0.0f, 0.08f, -0.22f, 0.30f};
-            static constexpr float kLaneLate[4] = {0.0f, 0.008f, -0.004f, 0.003f};
-            const bool brush = ph.drum_fam == dfBrush;
-            for (int lane = 0; lane < 4; ++lane) {
-                const int v = bar_drum_[lane][st];
-                if (v == 0 || !(ph.drum_mask & (1u << lane))) continue;
-                int kind = SONE_DRUM_KICK;
-                if (lane == 1) kind = kLane1[ph.drum_fam];
-                else if (lane == 2) kind = (brush && v >= 76) ? SONE_DRUM_HAT_OPEN : SONE_DRUM_HAT_CLOSED;
-                else if (lane == 3) kind = ph.drum_fam == dfBoomBap ? SONE_DRUM_HAT_OPEN : SONE_DRUM_SHAKER;
-                const float vel = human(static_cast<float>(v) / 127.0f * (0.72f + 0.36f * en));
-                const float soft = lane == 0 ? 900.0f + 2600.0f * c_.brightness : 2200.0f + 9000.0f * c_.brightness * (0.4f + 0.6f * en);
-                inst.trigger_drum(kind, vel, kLanePan[lane], soft, brush && lane != 0, when(base, rDrums, st, kLaneLate[lane]));
+            /* Warm rounded bass locked tightly to the kick */
+            const int bkind = slot_start ? 1 : ph.bass[st];
+            if (bkind != 0) {
+                int midi = sl.bass_midi;
+                float bv = (0.55f + 0.25f * en) * fade;
+                if (bkind == 2) {
+                    const int fpc = pc(sl.ch.root + kQual[sl.ch.qual].fifth);
+                    midi = sl.bass_midi + pc(fpc - sl.bass_midi);
+                    if (midi > 50) midi -= 12;
+                    bv *= 0.82f;
+                }
+                int gap = 1;
+                while (gap < 8 && ph.bass[(st + gap) & 15] == 0) ++gap;
+                inst.trigger_note(UPRIGHT_BASS, static_cast<float>(midi), human(bv),
+                    static_cast<float>(gap) * dur_step * 0.9f, 0.0f, bright, 0.04f, speaker, when(base, rBass, st, 0.0f));
             }
-        }
 
-        /* --- melody and texture */
-        for (int i = 0; i < ph.n_notes; ++i) {
-            const PNote& n = ph.notes[i];
-            if (n.step != s) continue;
-            const EnsDef& voice = (n.flags & nfSecondEns) ? kEns[pieces_[ph.piece2].ens] : kEns[piece.ens];
-            int kind;
-            float pan, send;
-            if (n.role == rTexture) {
-                kind = (n.flags & nfSwap) ? voice.lead : voice.tex;
-                pan = (i & 1) ? 0.40f : -0.40f;
-                send = 0.50f;
-            } else {
+            /* Swung lo-fi drums */
+            if (c_.drums && ph.drum_mask != 0) {
+                static constexpr float kLofiPan[4] = {0.0f, 0.04f, -0.14f, 0.16f};
+                const float snare_late = sp.sub == 0 ? 0.012f : (sp.sub == 1 ? 0.014f : 0.010f);
+                const float kLofiLate[4] = {0.0f, snare_late, -0.002f, 0.004f};
+                const float kick_lp = sp.sub >= 2 ? 2100.0f : 1800.0f;
+                const float snare_lp = sp.sub >= 2 ? 5000.0f : 4400.0f;
+                const float hat_lp = sp.sub >= 2 ? 6400.0f : 5600.0f;
+                const bool use_shaker = (sp.sub == 0 || sp.sub >= 2);
+                const bool layer_rim = (sp.sub == 0);
+                for (int lane = 0; lane < 4; ++lane) {
+                    const int v = bar_drum_[lane][st];
+                    if (v == 0 || !(ph.drum_mask & (1u << lane))) continue;
+                    int kind = SONE_DRUM_KICK;
+                    float soft = kick_lp;
+                    if (lane == 1) { kind = SONE_DRUM_SNARE; soft = snare_lp; }
+                    else if (lane == 2) { kind = SONE_DRUM_HAT_CLOSED; soft = hat_lp; }
+                    else if (lane == 3) { kind = use_shaker ? SONE_DRUM_SHAKER : SONE_DRUM_HAT_OPEN; soft = hat_lp; }
+                    const float vel = human(static_cast<float>(v) / 127.0f * (0.86f + 0.22f * en) * fade);
+                    inst.trigger_drum(kind, vel, kLofiPan[lane], soft, false, when(base, rDrums, st, kLofiLate[lane]));
+                    if (lane == 1 && layer_rim && (st == 4 || st == 12)) {
+                        inst.trigger_drum(SONE_DRUM_RIM, vel * 0.76f, -0.06f, snare_lp * 0.88f, false, when(base, rDrums, st, kLofiLate[lane] - 0.002f));
+                    }
+                }
+            }
+
+            /* Singing sparse lo-fi melody cleanly separated above the chords */
+            const InstrumentKind lead_k = sp.sub == 0 ? FELT_PIANO : MODELED_RHODES;
+            const InstrumentKind ans_k = sp.sub == 1 ? MODELED_RHODES : NYLON_GUITAR;
+            const float m_mul = sp.sub == 0 ? 0.84f : 0.86f;
+            for (int i = 0; i < ph.n_notes; ++i) {
+                const PNote& n = ph.notes[i];
+                if (n.step != s || n.role == rTexture) continue;
                 const bool lead = (n.role == rLead) != ((n.flags & nfSwap) != 0);
-                kind = lead ? voice.lead : voice.answer;
-                pan = n.role == rLead ? -0.12f : 0.28f;
-                send = n.role == rLead ? 0.35f : 0.40f;
+                const InstrumentKind mk = lead ? lead_k : ans_k;
+                const float dur = static_cast<float>(n.dur) * dur_step * 0.96f;
+                const float vel = human(static_cast<float>(n.vel) / 127.0f * (ph.is_bridge ? 0.85f : 1.0f) * m_mul);
+                if (!c_.melody) continue;
+                inst.trigger_note(mk, static_cast<float>(n.midi), vel, dur, n.role == rLead ? -0.06f : 0.08f,
+                    bright, (n.role == rLead ? 0.34f : 0.38f) * wet, speaker, when(base, n.role, st, 0.0f));
             }
-            const bool sustained = kind == CHAMBER_CELLO;
-            const float dur = static_cast<float>(n.dur) * dur_step * (sustained ? 1.05f : 0.92f);
-            /* The velocity draw comes before the gate, so the toggle does not move the stream. */
-            const float vel = human(static_cast<float>(n.vel) / 127.0f * (ph.is_bridge ? 0.85f : 1.0f));
-            if (!c_.melody && n.role != rTexture) continue;
-            inst.trigger_note(static_cast<InstrumentKind>(kind), n.midi, vel, dur, pan, bright, send * voice.wet, speaker, when(base, n.role, st, 0.0f));
+            return;
         }
+        (void)e;
     }
 
     /* ------------------------------------------------------- asynchronous pads */
@@ -2463,40 +2763,24 @@ private:
         pad_midi_[i] = static_cast<float>(midi);
     }
     void update_pads(InstrumentEngine& inst, float dt) {
-        const Phrase& ph = ph_[cur_];
-        const EnsDef& e = kEns[pieces_[ph.piece].ens];
-        float target = e.pad_level;
-        if (ph.is_bridge) {
-            const float x = clampf(static_cast<float>(pos_) / static_cast<float>(ph.bars * 16), 0.0f, 1.0f);
-            target = maxf(0.6f, e.pad_level + (kEns[pieces_[ph.piece2].ens].pad_level - e.pad_level) * x);   /* pads carry the bridge */
-        }
-        pad_level_ += (target - pad_level_) * clampf(dt / 2.5f, 0.0f, 1.0f);
-        const uint8_t breath = kEns[pieces_[(ph.is_bridge && pos_ >= ph.switch_step) ? ph.piece2 : ph.piece].ens].pad_breath;
-        /* Phase between steps, for a smooth envelope at any block size. */
-        const float since = static_cast<float>(time_ - (next_step_time_ - static_cast<double>(step_sec_)));
-        for (int i = 0; i < kPads; ++i) {
-            float phase = pad_phase_[i] + clampf(since, 0.0f, step_sec_) / kPadCycle[i];
-            if (phase > 1.0f) phase = 1.0f;
-            float env;
-            if (phase < 0.38f) env = 0.5f - 0.5f * cos_f(kPiF * phase / 0.38f);           /* inhale */
-            else if (phase < 0.55f) env = 1.0f;                                           /* hold */
-            else if (phase < 0.92f) env = 0.5f + 0.5f * cos_f(kPiF * (phase - 0.55f) / 0.37f);   /* exhale */
-            else env = 0.0f;                                                              /* rest: retune here */
-            inst.set_pad_target(i, pad_midi_[i], c_.brightness, (breath >> i) & 1u, env * pad_level_);
-        }
+        (void)dt;
+        /* All three tuned engines use chord-locked pads (or pure acoustics) so asynchronous
+         * 14–31 s drone voices never rub against chord changes. */
+        for (int i = 0; i < kPads; ++i) inst.set_pad_target(i, pad_midi_[i], c_.brightness, false, 0.0f);
     }
     void update_room(float dt) {
-        const Phrase& ph = ph_[cur_];
-        const EnsDef* e = &kEns[pieces_[ph.piece].ens];
-        if (ph.is_bridge && pos_ * 2 >= ph.bars * 16) e = &kEns[pieces_[ph.piece2].ens];
-        const float a = clampf(dt / 4.0f, 0.0f, 1.0f);
-        out_reverb_rt60 += (e->rt60 - out_reverb_rt60) * a;
-        out_reverb_shimmer += (e->shimmer - out_reverb_shimmer) * a;
-        out_tape_drive += (e->drive - out_tape_drive) * a;
-        out_tape_wow += (e->wow - out_tape_wow) * a;
-        out_reverb_predelay_ms += (e->predelay - out_reverb_predelay_ms) * a;
-        out_reverb_damping_hz += (e->damping - out_reverb_damping_hz) * a;
-        out_tape_cutoff_hz += (e->tape_cut - out_tape_cutoff_hz) * a;
+        float rt60, shim, drv, wow, pre, damp, cut, body, pres;
+        room_targets(active_profile(), rt60, shim, drv, wow, pre, damp, cut, body, pres);
+        const float a = clampf(dt / 2.5f, 0.0f, 1.0f);
+        out_reverb_rt60 += (rt60 - out_reverb_rt60) * a;
+        out_reverb_shimmer += (shim - out_reverb_shimmer) * a;
+        out_tape_drive += (drv - out_tape_drive) * a;
+        out_tape_wow += (wow - out_tape_wow) * a;
+        out_reverb_predelay_ms += (pre - out_reverb_predelay_ms) * a;
+        out_reverb_damping_hz += (damp - out_reverb_damping_hz) * a;
+        out_tape_cutoff_hz += (cut - out_tape_cutoff_hz) * a;
+        out_body_shelf_db += (body - out_body_shelf_db) * a;
+        out_presence_shelf_db += (pres - out_presence_shelf_db) * a;
     }
 
     /* ------------------------------------------------------------------ state */
@@ -2515,7 +2799,6 @@ private:
     Chord now_chord_;
     float drift_shared_[2], drift_ind_[kRoleCount][2];
     float pad_phase_[kPads], pad_midi_[kPads], pad_level_;
-    int arp_i_, lat_i_;
     int8_t prev_v_[5], prev_voicing_bass_, prev_bass_;
     uint8_t prev_n_;
     uint8_t motif_recent_[3], motif_recent_i_;

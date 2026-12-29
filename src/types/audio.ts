@@ -536,7 +536,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       enabled: true,
       modRateHz: 14,
       depth: 0.42,
-      spatialMotion: true,
+      spatialMotion: false,
     },
     noise: {
       brown: 0.14,
@@ -579,7 +579,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       enabled: true,
       modRateHz: 18,
       depth: 0.72,
-      spatialMotion: true,
+      spatialMotion: false,
     },
     noise: {
       brown: 0.16,
@@ -622,7 +622,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       enabled: true,
       modRateHz: 20,
       depth: 0.78,
-      spatialMotion: true,
+      spatialMotion: false,
     },
     noise: {
       brown: 0.24,
@@ -665,7 +665,7 @@ export const MODE_PRESETS: Record<MentalMode, AudioMixConfig> = {
       enabled: true,
       modRateHz: 6,
       depth: 0.28,
-      spatialMotion: true,
+      spatialMotion: false,
     },
     noise: {
       brown: 0.08,
